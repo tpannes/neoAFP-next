@@ -76,7 +76,7 @@ export class AfpViewer extends HTMLElement {
     this.thumbs.header.append(this.#collapseButton('collapseLeft', 'panel.hideThumbnails', () => this.#showPanel('thumbs', false)));
     this.details.header.append(this.#collapseButton('collapseRight', 'panel.hideDetails', () => this.#showPanel('details', false)));
     applyTranslations(this);
-    await Promise.all([this.tle.attach(client), this.nop.attach(client), this.structure.attach(client, app)]);
+    await Promise.all([this.tle.attach(client, app), this.nop.attach(client), this.structure.attach(client, app)]);
     this.views = new Map([['pages', this.pages], ['tle', this.tle], ['nop', this.nop], ['structure', this.structure]]);
     this.#alignHeaders(center);
 
@@ -145,6 +145,12 @@ export class AfpViewer extends HTMLElement {
     this.fileSelect.className = 'file-select';
     this.fileSelect.dataset.i18nAttr = 'aria-label:docs.label,title:docs.label';
     this.fileSelect.addEventListener('change', () => this.openDocument(this.fileSelect.value));
+    // Files with pending changes (feature 002), marked in the dropdown in the edit switch's color.
+    this.editedFiles = new Set();
+    this.addEventListener('pendingchange', (e) => {
+      if (e.detail.count > 0) this.editedFiles.add(e.detail.fileId); else this.editedFiles.delete(e.detail.fileId);
+      this.#markEditedFiles();
+    });
     const modes = document.createElement('div');
     modes.className = 'segmented';
     modes.setAttribute('role', 'tablist');
@@ -317,10 +323,26 @@ export class AfpViewer extends HTMLElement {
 
   /** Fills the file dropdown: name, number of documents and pages. */
   #fillFiles() {
-    this.fileSelect.replaceChildren(...this.documents.map((d) => new Option(
-      t('docs.option', { name: d.path, documents: d.documentCount, pages: d.pageCount }), d.id, false, d.id === this.doc?.id,
-    )));
+    this.fileSelect.replaceChildren(...this.documents.map((d) => {
+      const o = new Option('', d.id, false, d.id === this.doc?.id);
+      o.dataset.label = t('docs.option', { name: d.path, documents: d.documentCount, pages: d.pageCount });
+      return o;
+    }));
+    this.#markEditedFiles();
     this.#update();
+  }
+
+  /**
+   * Marks the files with pending changes in the dropdown: the edit switch's color, and a dot
+   * before the name for browsers that do not color the entries of a dropdown (Safari).
+   */
+  #markEditedFiles() {
+    for (const o of this.fileSelect.options) {
+      const edited = this.editedFiles.has(o.value);
+      o.classList.toggle('edited', edited);
+      o.textContent = `${edited ? '● ' : ''}${o.dataset.label}`;
+    }
+    this.fileSelect.classList.toggle('edited', this.editedFiles.has(this.fileSelect.value));
   }
 
   /**
@@ -348,8 +370,10 @@ export class AfpViewer extends HTMLElement {
     if (!doc) return;
     this.doc = doc;
     this.fileSelect.value = doc.id;
+    this.#markEditedFiles();
+    this.app.setFileInfo({ documents: doc.documentCount, pages: doc.pageCount });
     this.thumbs.setDocument(this.client, this.pages.renderer, doc.id, doc.pageCount);
-    this.tle.setDocument(doc.id, doc.name);
+    await this.tle.setDocument(doc.id, doc.name);
     this.nop.setDocument(doc.id, doc.name);
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);

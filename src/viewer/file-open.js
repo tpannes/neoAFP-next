@@ -105,3 +105,23 @@ export function enableDrop(target, onFiles) {
     if (files.length) onFiles(files, folder ? 'folder' : 'file');
   });
 }
+
+/**
+ * Receives the files the operating system hands to the installed app (double-click on a .afp,
+ * .ovl, .psg or .pseg file, "Open with"; manifest.webmanifest `file_handlers`). Only Chromium
+ * browsers (Chrome, Edge, Brave) offer this, after neoAFP was installed as an app; elsewhere
+ * nothing happens. The files are read on the device like files from the file picker.
+ * @param {(files: {blob: File, name: string, path: string}[]) => void} callback Receives the files.
+ * @returns {void}
+ */
+export function onLaunchFiles(callback) {
+  if (!('launchQueue' in window)) return;
+  window.launchQueue.setConsumer(async (params) => {
+    if (!params.files?.length) return;
+    const files = await Promise.all(params.files.map(async (handle) => {
+      const file = await handle.getFile();
+      return { blob: file, name: file.name, path: file.name };
+    }));
+    callback(files);
+  });
+}

@@ -13,16 +13,18 @@ import { buildBytes } from '../fixtures/synthetic/us1-missing-resources.fixture.
 
 /**
  * Builds a resource file with the font, code page, page segment and overlay the page needs.
+ * @param {('font'|'segment'|'overlay')[]} [parts] The resources to include (default: all).
  * @returns {Uint8Array} AFP bytes.
  */
-function resources() {
+function resources(parts = ['font', 'segment', 'overlay']) {
   const text = (name, ...cs) => group(ID.BPT, name, field(ID.PTX, bytes(...cs)));
   const segment = resource('S1MISSNG', 0xfb, group(ID.BPS, 'S1MISSNG', text('PT000002', SCFL(1), AMB(360), AMI(0), TRN('CAB'))));
   const units = bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2));
   const overlay = resource('O1MISSNG', 0xfc, group(ID.BMO, 'O1MISSNG',
     group(ID.BAG, 'AEG1', field(ID.PGD, bytes(units, uint(2880, 3), uint(1440, 3), uint(0, 3)))),
     field('D3EEEE', bytes(0x40))));
-  return resourceGroup(fontCharacterSet('C0MISSNG'), codePage('T1MISSNG'), segment, overlay);
+  return resourceGroup(...(parts.includes('font') ? [fontCharacterSet('C0MISSNG'), codePage('T1MISSNG')] : []),
+    ...(parts.includes('segment') ? [segment] : []), ...(parts.includes('overlay') ? [overlay] : []));
 }
 
 test('adding the missing resources invalidates the pages and renders them fully', async () => {
@@ -54,4 +56,24 @@ test('messages about missing fonts name the document ("{file}: …" is filled)',
   const withFile = ws.getDiagnostics({ fileId: doc.id }).filter((d) => (en[d.messageKey] ?? '').includes('{file}'));
   assert.ok(withFile.some((d) => d.code === 'fontSubstituted'));
   for (const d of withFile) assert.equal(d.params.file, 'missing.afp', d.code);
+});
+
+test('the list of missing resources shows only those still missing after files are added', async () => {
+  const ws = createWorkspace();
+  const [doc] = await ws.addFiles([createBufferSource(buildBytes(), 'missing.afp')], 'file');
+  await ws.getRenderModel(doc.id, 1);
+  const missing = async () => (await ws.getFileDetails(doc.id)).missingResources;
+  const all = await missing();
+  assert.ok(all.includes('S1MISSNG') && all.includes('O1MISSNG'), all.join());
+  // Only the page segment arrives: the others are reported again when the page is drawn.
+  await ws.addFiles([createBufferSource(resources(['segment']), 'segment.afp')], 'file');
+  await ws.getRenderModel(doc.id, 1);
+  const rest = await missing();
+  assert.ok(!rest.includes('S1MISSNG'), rest.join());
+  assert.ok(rest.includes('O1MISSNG'), rest.join());
+  assert.deepEqual(rest, all.filter((n) => n !== 'S1MISSNG'));
+  // The rest arrives: nothing is missing.
+  await ws.addFiles([createBufferSource(resources(['font', 'overlay']), 'rest.afp')], 'file');
+  await ws.getRenderModel(doc.id, 1);
+  assert.deepEqual(await missing(), []);
 });

@@ -22,6 +22,9 @@
   --warning: #b45309;
   --warning-soft: #fff6e6;
   --warning-icon: #ca8a04; /* yellow; only for icons (too light for text) */
+  --edit-mark: #fff3bf; /* edited table cells (feature 002) */
+  --edit-mark-line: #e0b100;
+  --edit-on: #d97706; /* edit switch turned on */
   --error: #b91c1c;
   --info: #2563eb;
   --safe: #15803d;
@@ -65,6 +68,9 @@
     --warning: #f59e0b;
     --warning-soft: #2c2312;
     --warning-icon: #facc15;
+    --edit-mark: #3a3216;
+    --edit-mark-line: #a88a1c;
+    --edit-on: #f59e0b;
     --error: #f87171;
     --info: #60a5fa;
     --safe: #4ade80;
@@ -102,6 +108,9 @@
   --warning: #f59e0b;
   --warning-soft: #2c2312;
   --warning-icon: #facc15;
+  --edit-mark: #3a3216;
+  --edit-mark-line: #a88a1c;
+  --edit-on: #f59e0b;
   --error: #f87171;
   --info: #60a5fa;
   --safe: #4ade80;
@@ -209,6 +218,21 @@ neoafp-app {
 .file-select {
   max-width: min(520px, calc(100vw - 32px));
   text-overflow: ellipsis;
+}
+
+/* Files with pending changes (feature 002): the edit switch's color, in the closed dropdown
+   (the shown file) and in its list. */
+.file-select.edited {
+  color: var(--edit-on);
+  border-color: var(--edit-on);
+}
+
+.file-select option {
+  color: var(--text);
+}
+
+.file-select option.edited {
+  color: var(--edit-on);
 }
 
 /* Wider windows keep the top bar on one line: when space runs out, only the file dropdown
@@ -439,6 +463,19 @@ input:not([type]) {
 .columns-menu {
   max-height: 360px;
   overflow: auto;
+}
+
+.columns-menu-heading {
+  padding: 6px 8px 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.columns-menu label + .columns-menu-heading {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
 }
 
 .columns-menu label {
@@ -1995,6 +2032,11 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
 }
 
 /* The version at the right end of the status bar (FR-100). */
+.status-bar .file-info {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .status-bar .app-version {
   font-size: 11px;
   white-space: nowrap;
@@ -3108,4 +3150,292 @@ resources-view > .empty-state {
 .param-note {
   font-family: var(--font-ui);
   color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ editor (feature 002) */
+
+/* The switch and the tools are separate items of the toolbar: the switch stays next to the
+   search box when the tools wrap to the next line. */
+.edit-bar {
+  display: contents;
+}
+
+.edit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  white-space: nowrap;
+}
+
+.edit-toggle:hover {
+  background: var(--surface-alt);
+}
+
+/* The on/off switch: a pill track with a sliding knob. */
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background-color 0.18s ease;
+}
+
+.switch-track > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.18s ease;
+}
+
+.edit-toggle[aria-checked="true"] .switch-track {
+  background: var(--edit-on);
+}
+
+.edit-toggle[aria-checked="true"] .switch-track > span {
+  transform: translateX(14px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-track > span {
+    transition: none;
+  }
+}
+
+.edit-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.edit-tools[hidden] {
+  display: none;
+}
+
+
+.edit-dialog {
+  width: min(92vw, 560px);
+  padding: 20px 24px 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+
+.edit-dialog::backdrop {
+  background: rgba(10, 16, 28, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.edit-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 1.1rem;
+  text-wrap: balance;
+}
+
+.edit-dialog form {
+  display: grid;
+  gap: 12px;
+}
+
+.edit-dialog-intro {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.edit-field label {
+  display: grid;
+  gap: 4px;
+}
+
+.edit-field-checkbox label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-field input[type="text"],
+.edit-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.edit-field input.mono {
+  font-family: var(--font-mono);
+}
+
+.edit-field fieldset {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.edit-field legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.edit-field fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-dialog-output:empty {
+  display: none;
+}
+
+.edit-dialog-output {
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+}
+
+.edit-dialog-output.error {
+  background: var(--warning-soft);
+  color: var(--error);
+}
+
+.edit-dialog-output p {
+  margin: 0 0 6px;
+}
+
+.edit-dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.replace-preview {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.replace-preview td {
+  padding: 2px 6px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.replace-preview td:nth-child(3) {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+
+/* Owner columns of the TLE table (page group/page, level, pages): no TLEs, never edited. They
+   get a light tint, muted text and a separator line before the TLE columns. */
+.data-table-row > span.fixed-col {
+  background: color-mix(in srgb, var(--surface-alt) 70%, transparent);
+  color: var(--text-muted);
+}
+
+.data-table-head.fixed-col {
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.data-table-row > span.last-fixed,
+.data-table-head.last-fixed {
+  border-right: 2px solid var(--border);
+}
+
+.data-table-row > span.edit-changed,
+.data-table-row > span.edit-added,
+.data-table-row > span.edit-deleted {
+  background: var(--edit-mark);
+  box-shadow: inset 3px 0 0 var(--edit-mark-line);
+}
+
+.data-table-row > span.edit-deleted {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.replace-preview td:first-child {
+  white-space: nowrap;
+}
+
+/* Cell editing in tables (feature 002) */
+.data-table-row > span.cell-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.data-table-row > span.editing {
+  padding: 0 2px;
+  overflow: visible;
+}
+
+/* The cell editor: editable text in the cell (no input field, see data-table.js). */
+.cell-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(var(--row-height) - 2px);
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  line-height: calc(var(--row-height) - 4px);
+  white-space: pre;
+  overflow: hidden;
+  cursor: text;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.cell-editor.invalid {
+  border-color: var(--error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 30%, transparent);
+}
+
+/* Floating tools next to the edited cell: Clear and Delete. */
+.cell-tools {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.cell-tools button {
+  min-height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.cell-tools button:hover {
+  background: var(--surface-alt);
+}
+
+.cell-tools button.danger:hover {
+  color: var(--error);
 }

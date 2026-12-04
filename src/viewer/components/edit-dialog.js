@@ -1,0 +1,177 @@
+/**
+ * Dialogs of the editor (feature 002-afp-editor, contracts/ui.md): a small modal form built from a
+ * list of fields, and a confirmation. Escape or Cancel closes them without a result. Messages
+ * from the library (refused values) are shown inside the dialog, which stays open, so the user
+ * can correct the input.
+ */
+
+import { t } from '../i18n/i18n.js';
+
+/**
+ * @typedef {object} DialogField
+ * @property {string} key Result key.
+ * @property {string} label Label text (already translated).
+ * @property {'text'|'select'|'checkbox'|'radio'} type Input type.
+ * @property {string|boolean} [value] Initial value.
+ * @property {{value: string, label: string}[]} [options] Choices (select, radio).
+ * @property {string[]} [suggestions] Suggested texts (text: a datalist).
+ */
+
+let lists = 0;
+
+/**
+ * Opens a form dialog.
+ * @param {{title: string, intro?: string, body?: Node, fields: DialogField[], okLabel?: string,
+ *   preview?: (values: object) => Promise<string|Node>, submit: (values: object) => Promise<void>}} spec
+ *   Title, introduction, extra content, fields, label of the OK button, optional preview (button
+ *   "Preview" shows its result) and the action run on OK (it may throw an error whose message
+ *   is shown).
+ * @returns {Promise<boolean>} True when the action ran, false when cancelled.
+ */
+export function formDialog(spec) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'edit-dialog';
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const h = document.createElement('h2');
+    h.textContent = spec.title;
+    form.append(h);
+    if (spec.intro) {
+      const p = document.createElement('p');
+      p.className = 'edit-dialog-intro';
+      p.textContent = spec.intro;
+      form.append(p);
+    }
+    if (spec.body) form.append(spec.body);
+    const inputs = new Map();
+    for (const f of spec.fields) {
+      const row = document.createElement('div');
+      row.className = `edit-field edit-field-${f.type}`;
+      if (f.type === 'radio') {
+        const set = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = f.label;
+        set.append(legend);
+        const group = `r${++lists}`;
+        for (const o of f.options) {
+          const l = document.createElement('label');
+          const r = document.createElement('input');
+          r.type = 'radio';
+          r.name = group;
+          r.value = o.value;
+          r.checked = o.value === f.value;
+          l.append(r, ` ${o.label}`);
+          set.append(l);
+        }
+        inputs.set(f.key, () => set.querySelector('input:checked')?.value ?? null);
+        row.append(set);
+      } else {
+        const label = document.createElement('label');
+        const text = document.createElement('span');
+        text.textContent = f.label;
+        let input;
+        if (f.type === 'select') {
+          input = document.createElement('select');
+          for (const o of f.options) input.append(new Option(o.label, o.value, false, o.value === f.value));
+        } else {
+          input = document.createElement('input');
+          input.type = f.type === 'checkbox' ? 'checkbox' : 'text';
+          if (f.type === 'checkbox') input.checked = Boolean(f.value);
+          else input.value = f.value ?? '';
+          if (f.suggestions?.length) {
+            const list = document.createElement('datalist');
+            list.id = `edit-list-${++lists}`;
+            list.append(...f.suggestions.map((s) => new Option(s)));
+            input.setAttribute('list', list.id);
+            label.append(list);
+          }
+          input.spellcheck = false;
+        }
+        if (f.type === 'checkbox') label.append(input, text); else label.append(text, input);
+        inputs.set(f.key, () => (f.type === 'checkbox' ? input.checked : input.value));
+        row.append(label);
+      }
+      form.append(row);
+    }
+    const out = document.createElement('div');
+    out.className = 'edit-dialog-output';
+    out.setAttribute('role', 'status');
+    const buttons = document.createElement('div');
+    buttons.className = 'edit-dialog-buttons';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = t('edit.cancel');
+    cancel.addEventListener('click', () => dialog.close());
+    const ok = document.createElement('button');
+    ok.type = 'submit';
+    ok.className = 'primary';
+    ok.textContent = spec.okLabel ?? t('edit.ok');
+    if (spec.preview) {
+      const preview = document.createElement('button');
+      preview.type = 'button';
+      preview.textContent = t('edit.preview');
+      preview.addEventListener('click', async () => {
+        out.classList.remove('error');
+        try {
+          out.replaceChildren(await spec.preview(values()));
+        } catch (e) {
+          out.classList.add('error');
+          out.textContent = errorText(e);
+        }
+      });
+      buttons.append(preview);
+    }
+    buttons.append(cancel, ok);
+    form.append(out, buttons);
+    dialog.append(form);
+    const values = () => Object.fromEntries([...inputs].map(([k, get]) => [k, get()]));
+    let done = false;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      ok.disabled = true;
+      out.classList.remove('error');
+      try {
+        await spec.submit(values());
+        done = true;
+        dialog.close();
+      } catch (err) {
+        out.classList.add('error');
+        out.textContent = errorText(err);
+      } finally {
+        ok.disabled = false;
+      }
+    });
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(done);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    form.querySelector('input:not([type=radio]):not([type=checkbox]), select')?.focus();
+  });
+}
+
+/**
+ * Asks a yes/no question.
+ * @param {string} text Question.
+ * @param {string} okLabel Label of the confirming button.
+ * @returns {Promise<boolean>} True when confirmed.
+ */
+export function confirmDialog(text, okLabel) {
+  return formDialog({ title: text, fields: [], okLabel, submit: async () => {} });
+}
+
+/**
+ * Turns an error from the library into a message for the user.
+ * @param {Error & {code?: string, reason?: string}} e Error (from the worker: name, message, code …).
+ * @returns {string} Message.
+ */
+export function errorText(e) {
+  if (e?.code === 'notEncodable') return t('edit.error.notEncodable', { char: e.char ?? '', codePage: e.codePage ?? '' });
+  if (e?.code === 'tooLong') return t('edit.error.tooLong', { length: e.length ?? '', max: e.max ?? '' });
+  if (e?.reason === 'noOwner') return t('edit.error.noOwner');
+  if (e?.reason === 'noSearch') return t('tleEdit.searchMissing');
+  if (e?.reason === 'nameExists') return t('tleEdit.nameExists', { name: e.existing ?? '' });
+  return t('edit.error.other', { message: e?.message ?? String(e) });
+}

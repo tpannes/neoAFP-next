@@ -5,6 +5,7 @@
 
 import { initI18n } from './i18n/i18n.js';
 import { WorkerClient } from './worker-client.js';
+import { onLaunchFiles } from './file-open.js';
 import './components/app-shell.js';
 import './views/afp-viewer.js';
 import './views/resources-view.js';
@@ -26,6 +27,16 @@ async function start() {
   app.registerScreen('resources', resources);
   resources.attach(client, app);
   app.showScreen('viewer');
+  // Files opened by double-click in the installed app (one window per launch). A single
+  // resource without an AFP file opens straight in the Resource-Explorer's fullscreen view.
+  onLaunchFiles(async (files) => {
+    await app.openFiles(files, 'file');
+    if ((await client.call('listDocuments')).length) return;
+    const list = await client.call('getResources');
+    if (list.length !== 1) return;
+    app.showScreen('resources');
+    await resources.openResource(list[0].id);
+  });
 }
 
 start().catch((error) => {

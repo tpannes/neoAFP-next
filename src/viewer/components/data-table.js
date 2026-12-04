@@ -5,23 +5,71 @@
  * the header moves with them.
  *
  * Set `columns` ({ key, label, width, className? }) and `rows`; `cell(row, key)` returns a cell's
- * text. Sorting compares numbers numerically and text naturally ("A2" before "A10"), ignoring
+ * text; an optional `decorate(span, row, key)` may change a drawn cell (the editor's marks and
+ * selection boxes, feature 002). Each row element keeps its row as `dataRow`, each cell its
+ * column key as `data-key`. Sorting compares numbers numerically and text naturally ("A2" before "A10"), ignoring
  * case; empty values come last.
- * Events: `select` (detail: { row }) and `activate` (detail: { row }, double click or Enter).
+ * Events: `select` (detail: { row }) and `activate` (detail: { row }, double click or Enter; the
+ * double click is taken at its second mousedown, see connectedCallback).
  *
  * Remote rows (T230): with `setRemote({ total, load })` the table holds only the rows it has
  * shown; `load(start, count)` fetches a block of rows (from the library worker) when the user
  * scrolls to rows not yet loaded, which show empty meanwhile. Sorting is then done by the owner:
  * a click on a column title fires `sortchange` (detail: { sort }) and the owner calls
  * `setRemote` again with the sorted rows.
+ *
+ * Cell editing (the editor, feature 002): the owner sets `canEdit(row, key)` ('inline', 'dialog'
+ * or false), `commitEdit(row, key, text)` (async; throws an Error whose message is shown at the
+ * cell), `openDialog(row, key)` and `deleteCell(row, key)`, and turns `cellCursor` on. Then a
+ * double click, Enter or F2 edits a cell in place: Enter saves, Tab and Shift+Tab save and move
+ * to the next or previous editable cell, Escape cancels, a click elsewhere saves, and a cell
+ * that scrolls out of view is saved. Left and Right move the cell cursor, Delete deletes the
+ * cell's content through `deleteCell`. Cells that need more than one field open `openDialog`.
+ * While a cell that has content is edited, a small floating toolbar next to it offers Clear (save
+ * an empty value) and Delete (through `deleteCell`), like the text tools of office programs.
  */
 
 /** Rows fetched at once in remote mode. */
 const BLOCK = 200;
 
 import './virtual-list.js';
+import { t, applyTranslations } from '../i18n/i18n.js';
+import { iconButton } from '../icons.js';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * The selected text range in an editable element, as character positions.
+ * @param {HTMLElement} el Editable element (one text node).
+ * @returns {[number, number]|null} Start and end, or null if the selection is elsewhere.
+ */
+function caretOf(el) {
+  const sel = getSelection();
+  if (!sel?.rangeCount || !el.contains(sel.anchorNode)) return null;
+  const r = sel.getRangeAt(0);
+  const at = (node, offset) => (node === el ? [...el.childNodes].slice(0, offset).reduce((n, c) => n + c.textContent.length, 0) : offset);
+  return [at(r.startContainer, r.startOffset), at(r.endContainer, r.endOffset)];
+}
+
+/**
+ * Selects a text range in an editable element.
+ * @param {HTMLElement} el Editable element (one text node).
+ * @param {[number, number]} range Start and end positions.
+ * @returns {void}
+ */
+function setCaret(el, [from, to]) {
+  const text = el.firstChild;
+  const r = document.createRange();
+  if (text?.nodeType === Node.TEXT_NODE) {
+    r.setStart(text, Math.min(from, text.length));
+    r.setEnd(text, Math.min(to, text.length));
+  } else {
+    r.selectNodeContents(el);
+  }
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
 
 export class DataTable extends HTMLElement {
   /** Builds header and body. */
@@ -40,11 +88,94 @@ export class DataTable extends HTMLElement {
     this.list = document.createElement('virtual-list');
     this.remote = null;
     this.list.renderRow = (row, el) => this.#renderRow(this.remote ? this.#remoteRow(row) : row, el);
+    this.canEdit = () => false;
+    this.cellCursor = false;
+    this.activeKey = null;
+    this.editor = null;
+    // Cell editing: these listeners run before the list's own (capture), so Enter edits a cell
+    // instead of opening the page.
+    // A double click edits a cell. Every click selects the row and redraws its cells, so by the
+    // time of the dblclick event the clicked cell is gone; Safari then sends no dblclick at all.
+    // Editing therefore starts at the second mousedown, while the cell is still there.
+    // The same holds for opening a row (event `activate`) with a double click on other cells.
+    this.addEventListener('mousedown', (e) => {
+      if (e.detail !== 2 || e.button !== 0 || this.editor?.input.contains(e.target)) return;
+      const at = this.#cellAt(e.target);
+      if (!at) return;
+      if (this.canEdit(at.row, at.key)) {
+        e.preventDefault(); // keeps the focus in the editor
+        this.startEdit(at.index, at.key);
+      } else if (!this.editor) {
+        this.list.select(at.index);
+        this.dispatchEvent(new CustomEvent('activate', { detail: { row: at.row } }));
+      }
+    }, true);
+    // The list's own double click would open the row a second time (where the browser sends it).
+    this.addEventListener('dblclick', (e) => e.stopPropagation(), true);
+    this.addEventListener('click', (e) => {
+      const at = this.#cellAt(e.target);
+      if (at && this.cellCursor && this.canEdit(at.row, at.key)) this.activeKey = at.key;
+    }, true);
+    this.list.addEventListener('keydown', (e) => this.#onCursorKey(e), true);
     const rowOf = (item) => (this.remote ? this.remote.rows.get(item) ?? null : item);
-    this.list.addEventListener('select', (e) => this.dispatchEvent(new CustomEvent('select', { detail: { row: rowOf(e.detail.item) } })));
-    this.list.addEventListener('activate', (e) => this.dispatchEvent(new CustomEvent('activate', { detail: { row: rowOf(e.detail.item) } })));
+    this.list.addEventListener('select', (e) => e.detail && this.dispatchEvent(new CustomEvent('select', { detail: { row: rowOf(e.detail.item) } })));
+    this.list.addEventListener('activate', (e) => e.detail && this.dispatchEvent(new CustomEvent('activate', { detail: { row: rowOf(e.detail.item) } })));
     this.scroller.append(this.header, this.list);
     this.append(this.scroller);
+    // The floating tools follow the edited cell when the table scrolls.
+    this.addEventListener('scroll', () => this.#placeTools(), true);
+  }
+
+  /**
+   * Builds the floating tools of the edited cell (once).
+   * @returns {HTMLElement} Toolbar.
+   */
+  #cellTools() {
+    if (this.tools) return this.tools;
+    const bar = document.createElement('div');
+    bar.className = 'cell-tools';
+    bar.setAttribute('role', 'toolbar');
+    bar.dataset.i18nAttr = 'aria-label:edit.cellTools';
+    bar.setAttribute('aria-label', t('edit.cellTools'));
+    const clear = iconButton('eraser', 'edit.clearCell', { iconOnly: true });
+    clear.addEventListener('click', () => {
+      if (!this.editor) return;
+      this.editor.input.textContent = '';
+      this.finishEdit('save');
+    });
+    const remove = iconButton('trash', 'edit.deleteCell', { iconOnly: true, className: 'danger' });
+    remove.addEventListener('click', async () => {
+      const editor = this.editor;
+      if (!editor) return;
+      await this.finishEdit('cancel');
+      await this.deleteCell?.(editor.row, editor.key);
+    });
+    bar.append(clear, remove);
+    // A click on the tools must not take the focus from the field (that would save it first).
+    bar.addEventListener('pointerdown', (e) => e.preventDefault());
+    for (const type of ['click', 'dblclick']) bar.addEventListener(type, (e) => e.stopPropagation());
+    applyTranslations(bar);
+    bar.hidden = true;
+    this.append(bar);
+    this.tools = bar;
+    return bar;
+  }
+
+  /** Puts the floating tools above the edited cell (below it near the top of the table). */
+  #placeTools() {
+    const bar = this.tools;
+    if (!bar || bar.hidden || !this.editor) return;
+    const cell = this.editor.input.getBoundingClientRect();
+    const area = this.list.getBoundingClientRect();
+    if (!this.editor.input.isConnected || cell.bottom < area.top || cell.top > area.bottom) {
+      bar.style.visibility = 'hidden';
+      return;
+    }
+    bar.style.visibility = '';
+    const { width, height } = bar.getBoundingClientRect();
+    const above = cell.top - height - 6;
+    bar.style.top = `${above >= area.top ? above : cell.bottom + 6}px`;
+    bar.style.left = `${Math.max(area.left + 4, Math.min(cell.right - width, area.right - width - 4))}px`;
   }
 
   /**
@@ -170,6 +301,220 @@ export class DataTable extends HTMLElement {
   }
 
   /**
+   * The cell under an element.
+   * @param {EventTarget} target Clicked element.
+   * @returns {{index: number, key: string, row: object}|null} Row position, column key and row.
+   */
+  #cellAt(target) {
+    const span = target?.closest?.('[data-key]');
+    const rowEl = span?.closest('.vl-row');
+    if (!span || !rowEl?.dataRow) return null;
+    return { index: Number(rowEl.dataset.index), key: span.dataset.key, row: rowEl.dataRow };
+  }
+
+  /**
+   * The row at a position, loading its block in remote mode when needed.
+   * @param {number} index Position.
+   * @returns {Promise<object|null>} Row.
+   */
+  async #rowAt(index) {
+    if (!this.remote) return this.list.items[index] ?? null;
+    const known = this.remote.rows.get(index);
+    if (known) return known;
+    const block = Math.floor(index / BLOCK) * BLOCK;
+    const rows = await this.remote.load(block, BLOCK);
+    rows.forEach((r, i) => this.remote.rows.set(block + i, r));
+    return this.remote.rows.get(index) ?? null;
+  }
+
+  /**
+   * Loads the rows shown again, keeping positions, selection and scrolling (after an edit).
+   * @returns {void}
+   */
+  reloadRows() {
+    if (!this.remote) return;
+    this.remote.rows.clear();
+    this.remote.pending.clear();
+    this.list.refresh();
+  }
+
+  /**
+   * Keys of the cell cursor (edit mode): Left/Right move it, Enter or F2 edit, Delete deletes.
+   * @param {KeyboardEvent} e Key event.
+   * @returns {void}
+   */
+  #onCursorKey(e) {
+    if (!this.cellCursor || this.editor || e.target !== this.list) return;
+    const index = this.list.selectedIndex;
+    const row = index >= 0 ? (this.remote ? this.remote.rows.get(index) : this.list.items[index]) : null;
+    if (!row) return;
+    const keys = this.columns.map((c) => c.key).filter((k) => this.canEdit(row, k));
+    if (!keys.length) return;
+    if (!keys.includes(this.activeKey)) this.activeKey = keys[0];
+    const at = keys.indexOf(this.activeKey);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      this.activeKey = keys[Math.max(0, Math.min(keys.length - 1, at + (e.key === 'ArrowRight' ? 1 : -1)))];
+      this.list.refresh();
+      this.#scrollToKey(this.activeKey);
+    } else if (e.key === 'Enter' || e.key === 'F2') {
+      this.startEdit(index, this.activeKey);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      this.deleteCell?.(row, this.activeKey);
+    } else {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /**
+   * Scrolls sideways so that a column is in view.
+   * @param {string} key Column key.
+   * @returns {void}
+   */
+  #scrollToKey(key) {
+    let left = 0;
+    for (const c of this.columns) {
+      if (c.key === key) {
+        if (left < this.scroller.scrollLeft) this.scroller.scrollLeft = left;
+        else if (left + c.width > this.scroller.scrollLeft + this.scroller.clientWidth) this.scroller.scrollLeft = left + c.width - this.scroller.clientWidth;
+        return;
+      }
+      left += c.width;
+    }
+  }
+
+  /**
+   * Starts editing a cell in place (or opens the owner's dialog for cells that need it).
+   * @param {number} index Row position.
+   * @param {string} key Column key.
+   * @returns {Promise<void>} Resolves when the editor is open.
+   */
+  async startEdit(index, key) {
+    if (this.editor?.index === index && this.editor.key === key) return;
+    if (this.editor) await this.finishEdit('save');
+    if (this.editor) return; // the open cell could not be saved
+    const row = await this.#rowAt(index);
+    const mode = row ? this.canEdit(row, key) : false;
+    if (!mode) return;
+    this.activeKey = key;
+    if (this.list.selectedIndex !== index) this.list.select(index);
+    if (mode === 'dialog') {
+      this.openDialog?.(row, key);
+      return;
+    }
+    // An editable text element, not an <input>: Safari offers its password AutoFill (the key
+    // icon) for input fields that look like a user name (a column "USERNAME"), even with
+    // autocomplete="off" or as a search field; it never does for editable text.
+    const input = document.createElement('span');
+    input.className = 'cell-editor';
+    input.contentEditable = 'plaintext-only';
+    if (input.contentEditable !== 'plaintext-only') input.contentEditable = 'true';
+    input.setAttribute('role', 'textbox');
+    input.spellcheck = false;
+    input.setAttribute('autocorrect', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.enterKeyHint = 'done';
+    const value = this.cell(row, key);
+    input.textContent = value === null || value === undefined ? '' : String(value);
+    input.setAttribute('aria-label', this.columns.find((c) => c.key === key)?.label ?? key);
+    const editor = { index, key, row, input, original: input.textContent, busy: false };
+    this.editor = editor;
+    // Clear and Delete only for a cell that has content (a TLE).
+    const tools = this.deleteCell ? this.#cellTools() : null;
+    if (tools) tools.hidden = value === null || value === undefined;
+    // Keys stay in the field (the list would move the selection), except the ones that end editing.
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') this.finishEdit('save');
+      else if (e.key === 'Escape') this.finishEdit('cancel');
+      else if (e.key === 'Tab') this.finishEdit(e.shiftKey ? 'previous' : 'next');
+      else return;
+      e.preventDefault();
+    });
+    // The field's own events stay in it ('select' is also the name of the list's row event).
+    for (const type of ['click', 'dblclick', 'pointerdown', 'select']) input.addEventListener(type, (e) => e.stopPropagation());
+    // One line of plain text: line breaks (pasted or typed) become spaces.
+    input.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault();
+    });
+    input.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = (e.clipboardData?.getData('text/plain') ?? '').replace(/[\r\n]+/g, ' ');
+      document.execCommand('insertText', false, text);
+    });
+    input.addEventListener('blur', () => {
+      // A click elsewhere saves; a redraw that moves the field elsewhere does not end editing.
+      setTimeout(() => {
+        if (this.editor === editor && !editor.busy && document.activeElement !== input) this.finishEdit('save', { refocus: false });
+      }, 0);
+    });
+    this.#scrollToKey(key);
+    this.list.refresh();
+    input.focus();
+    setCaret(input, [0, input.textContent.length]);
+    this.#placeTools();
+  }
+
+  /**
+   * Ends cell editing.
+   * @param {'save'|'cancel'|'next'|'previous'} how Save, cancel, or save and move.
+   * @param {{refocus?: boolean}} [options] Give the focus back to the table (not after a click elsewhere).
+   * @returns {Promise<void>} Resolves when done; the editor stays open if saving failed.
+   */
+  async finishEdit(how, { refocus = true } = {}) {
+    const editor = this.editor;
+    if (!editor || editor.busy) return;
+    const text = editor.input.textContent;
+    if (how !== 'cancel' && text !== editor.original) {
+      editor.busy = true;
+      try {
+        await this.commitEdit(editor.row, editor.key, text);
+      } catch (e) {
+        editor.busy = false;
+        editor.input.classList.add('invalid');
+        editor.input.title = e.message;
+        editor.input.setAttribute('aria-invalid', 'true');
+        this.dispatchEvent(new CustomEvent('editerror', { detail: { message: e.message } }));
+        editor.input.focus();
+        return;
+      }
+    }
+    this.editor = null;
+    if (this.tools) this.tools.hidden = true;
+    this.list.refresh();
+    if (refocus) this.list.focus();
+    if (how === 'next' || how === 'previous') await this.#move(editor.index, editor.key, how === 'next' ? 1 : -1);
+  }
+
+  /**
+   * Edits the next or previous cell that can be edited in place (along the row, then the next row).
+   * @param {number} index Row position.
+   * @param {string} key Column key.
+   * @param {1|-1} step Direction.
+   * @returns {Promise<void>} Resolves when the next editor is open.
+   */
+  async #move(index, key, step) {
+    const keys = this.columns.map((c) => c.key);
+    let i = index;
+    let k = keys.indexOf(key) + step;
+    const total = this.remote ? this.remote.total : this.list.items.length;
+    for (let guard = 0; guard < keys.length * 3 && i >= 0 && i < total; guard++) {
+      if (k < 0 || k >= keys.length) {
+        i += step;
+        k = step > 0 ? 0 : keys.length - 1;
+        continue;
+      }
+      const row = await this.#rowAt(i);
+      if (row && this.canEdit(row, keys[k]) === 'inline') {
+        await this.startEdit(i, keys[k]);
+        return;
+      }
+      k += step;
+    }
+  }
+
+  /**
    * Draws one row.
    * @param {object} row Row.
    * @param {HTMLElement} el Row element.
@@ -177,6 +522,11 @@ export class DataTable extends HTMLElement {
    */
   #renderRow(row, el) {
     el.classList.add('data-table-row');
+    // A cell being edited whose row scrolls out of view is saved.
+    if (this.editor && el.contains(this.editor.input) && Number(el.dataset.index) !== this.editor.index) {
+      this.finishEdit('save', { refocus: false });
+    }
+    el.dataRow = row;
     if (!row) {
       el.replaceChildren(...this.columns.map(() => document.createElement('span')));
       return;
@@ -187,6 +537,24 @@ export class DataTable extends HTMLElement {
       span.textContent = v === null || v === undefined ? '' : String(v);
       span.title = span.textContent;
       if (c.className) span.className = c.className;
+      span.dataset.key = c.key;
+      this.decorate?.(span, row, c.key);
+      const index = Number(el.dataset.index);
+      if (this.editor && this.editor.index === index && this.editor.key === c.key) {
+        // Moving the field to the redrawn cell keeps its focus and cursor.
+        const { input } = this.editor;
+        const focused = document.activeElement === input;
+        const range = focused ? caretOf(input) : null;
+        span.replaceChildren(input);
+        span.classList.add('editing');
+        if (focused) {
+          input.focus();
+          if (range) setCaret(input, range);
+        }
+        requestAnimationFrame(() => this.#placeTools());
+      } else if (this.cellCursor && index === this.list.selectedIndex && c.key === this.activeKey) {
+        span.classList.add('cell-active');
+      }
       return span;
     }));
   }

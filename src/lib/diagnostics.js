@@ -98,6 +98,15 @@ export class DiagnosticCollector {
   }
 
   /**
+   * Removes the diagnostics that match a test (e.g. "resource missing" once it was added).
+   * @param {(d: object) => boolean} test Returns true for diagnostics to remove.
+   * @returns {void}
+   */
+  remove(test) {
+    this.items = this.items.filter((d) => !test(d));
+  }
+
+  /**
    * Removes all diagnostics of one file, or all diagnostics.
    * @param {string} [fileId] File whose diagnostics to remove; all when omitted.
    * @returns {void}

@@ -9,7 +9,9 @@
  */
 
 /** Notes by major version, e.g. { 2: ['…', '…'] }. Version 1 has none. */
-export const RELEASE_NOTES = {};
+export const RELEASE_NOTES = {
+  2: ['tleEditor', 'installApp'],
+};
 
 /**
  * The major part of a version.

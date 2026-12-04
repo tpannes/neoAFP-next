@@ -67,6 +67,10 @@ How much code was written, how many tokens it took and what it cost up to versio
 - **Work with index values and comments.** TLEs appear as a table with one row per page group
   and one column per index name; NOPs as a list with their page, encoding and text. Sort,
   filter, hide columns or ISIS Papyrus tagging records, and export both as JSON or CSV.
+- **Edit index values.** Turn on edit mode for a file to change, delete or add TLEs in the TLE
+  browser, for single page groups or thousands at once, also with a plain-text search and
+  replace with preview. Edits are always saved as a new file; the original is never
+  changed.
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
   EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
   (headings, paragraphs, tables, figures with their alternate text), with each tagged element
@@ -81,6 +85,18 @@ How much code was written, how many tokens it took and what it cost up to versio
 - **Use it in your language.** The interface speaks English, German, French, Spanish, Italian,
   Dutch, Simplified Chinese and Japanese, follows your browser's language, and has a light and
   a dark theme.
+
+## Install as an app
+
+In Chrome, Edge and Brave on the desktop, neoAFP can be installed as an app: open
+[neoafp.com](https://neoafp.com) and choose **Install neoAFP** in the browser menu (in Chrome
+under *Cast, save and share*) or click the install icon in the address bar. neoAFP then has its
+own window and appears among your programs. Double-click an `.afp`, `.ovl`, `.psg` or `.pseg`
+file, or use *Open with → neoAFP*, and it opens in a new neoAFP window; the browser asks once
+whether neoAFP may open these files. A file with a single resource opens straight in the
+Resource-Explorer's preview. The files are read on your device as before, and the app always
+loads the current version of neoAFP. Safari and Firefox cannot associate file types with web
+apps; there, drop the files onto the window or use the Open buttons.
 
 ## Supported formats
 

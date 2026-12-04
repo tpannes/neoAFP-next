@@ -43,6 +43,9 @@ import { getFields as fieldsOf, findFieldAtOffset as fieldAtOffset, getField as 
 import { hexRows, printable, DEFAULT_CODE_PAGE } from './meta/hex.js';
 import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tle.js';
 import { TleTable, pagesWithin } from './meta/tle-table.js';
+import { EditSession } from './edit/session.js';
+import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
+import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
@@ -66,6 +69,23 @@ const MAX_FONT_FILE = 64 * 1024 * 1024;
 
 /** Code page override categories (FR-037). */
 const OVERRIDE_CATEGORIES = ['nop', 'tle', 'text'];
+
+/**
+ * The TLE table rows the changes of a session touch.
+ * @param {EditSession} session Session.
+ * @param {TleTable} table Table.
+ * @returns {Set<number>} Rows.
+ */
+function touchedTleRows(session, table) {
+  const rows = new Set();
+  for (const change of session.changes) {
+    for (const t of change.data?.tles ?? []) {
+      if (t.add) rows.add(t.add.row);
+      else if (t.i !== undefined) rows.add(table.rowOfTle[t.i]);
+    }
+  }
+  return rows;
+}
 /** Begin Document, Begin Named Page Group and Tag Logical Element (MO:DCA Reference). */
 const BDT_ID = 0xd3a8a8;
 const BNG_ID = 0xd3a8ad;
@@ -144,6 +164,8 @@ export class Workspace {
     this.files = new Map();
     this.nextId = 1;
     this.codePageOverrides = { nop: null, tle: null, text: null };
+    /** Edit sessions by file id (feature 002-afp-editor): a file is editable only while it has one. */
+    this.editSessions = new Map();
   }
 
   /**
@@ -173,8 +195,15 @@ export class Workspace {
       this.onProgress({ phase: 'classify', fileId: file.id, done: i + 1, total: sources.length });
     }
     if (newResources && this.documentState.size) {
-      // Resources that were missing may now exist: re-render (FR-021).
+      // Resources that were missing may now exist: re-render (FR-021). The "resource missing"
+      // messages are dropped and may be reported again: rendering reports those still missing,
+      // so the Details panel lists only these.
       const documents = [...this.documentState.keys()];
+      for (const documentId of documents) {
+        this.diagnostics.remove((d) => d.fileId === documentId && d.code === 'missingResource');
+        const reported = this.renderReported?.get(documentId);
+        if (reported) for (const key of reported) if (JSON.parse(key)[1] === 'missingResource') reported.delete(key);
+      }
       this.documentState.clear();
       this.sheetCache?.clear();
       for (const documentId of documents) this.onPagesInvalidated({ documentId, pageNumbers: 'all' });
@@ -311,6 +340,7 @@ export class Workspace {
    */
   removeAll() {
     this.files.clear();
+    this.editSessions.clear();
     this.diagnostics.clear();
     this.catalog.clear();
     this.resourceCache.clear();
@@ -1172,11 +1202,251 @@ export class Workspace {
             const cp = st.codePagesOf(i, override);
             return { name: printable(decodeBytes(cp.name, st.nameBytes(i))), value: printable(decodeBytes(cp.value, st.valueBytes(i))) };
           };
-          return new TleTable(store, decodeAt, (row) => pagesWithin(file.index, row));
+          const table = new TleTable(store, decodeAt, (row) => pagesWithin(file.index, row));
+          // Pending edits stay visible after the table is rebuilt for another code page.
+          const session = this.editSessions.get(fileId);
+          if (session?.count) table.applyEdits(tleEdits(session), touchedTleRows(session, table));
+          return table;
         })(),
       };
     }
     return file.tleTable.table;
+  }
+
+  // ------------------------------------------------------------------ editing (feature 002)
+
+  /**
+   * Turns edit mode on for one AFP file (FR-001, FR-002). Other files stay read-only.
+   * @param {string} fileId File id.
+   * @returns {{active: boolean, count: number, redoCount: number, changes: {kind: string, label: string}[], copyName: string}} Edit state.
+   */
+  startEdit(fileId) {
+    const file = this.getFileRecord(fileId);
+    if (!file.index) throw Object.assign(new Error('only indexed AFP files can be edited'), { code: 'notAllowed' });
+    if (!this.editSessions.has(fileId)) this.editSessions.set(fileId, new EditSession(fileId));
+    return this.getEditState(fileId);
+  }
+
+  /**
+   * Turns edit mode off (FR-007): only without pending changes, or when they are discarded.
+   * @param {string} fileId File id.
+   * @param {{discard?: boolean}} [options] Discard pending changes.
+   * @returns {Promise<{active: boolean}>} Edit state.
+   * @throws {Error} Code `pendingChanges` if there are changes and `discard` is not set.
+   */
+  async stopEdit(fileId, options = {}) {
+    const session = this.editSessions.get(fileId);
+    if (session?.count && !options.discard) throw Object.assign(new Error('there are pending changes'), { code: 'pendingChanges' });
+    if (session?.count) await this.discardChanges(fileId);
+    this.editSessions.delete(fileId);
+    return { active: false };
+  }
+
+  /**
+   * The edit state of a file (FR-003).
+   * @param {string} fileId File id.
+   * @returns {{active: boolean, count: number, redoCount: number, changes: {kind: string, label: string}[], copyName: string}} State.
+   */
+  getEditState(fileId) {
+    const file = this.getFileRecord(fileId);
+    const session = this.editSessions.get(fileId);
+    return {
+      active: !!session, count: session?.count ?? 0, redoCount: session?.redoCount ?? 0, changes: (session?.changes ?? []).map(({ kind, label }) => ({ kind, label })),
+      copyName: copyName(file.name),
+    };
+  }
+
+  /**
+   * The session of a file in edit mode.
+   * @param {string} fileId File id.
+   * @returns {EditSession} Session.
+   * @throws {Error} Code `notEditing` if edit mode is off for the file.
+   */
+  #session(fileId) {
+    const session = this.editSessions.get(fileId);
+    if (!session) throw Object.assign(new Error('edit mode is off for this file'), { code: 'notEditing' });
+    return session;
+  }
+
+  /**
+   * Shows the folded edits in the TLE table again (after undo, redo or discard).
+   * @param {string} fileId File id.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #refreshEdits(fileId) {
+    const file = this.getFileRecord(fileId);
+    if (!file.tleTable) return;
+    const table = await file.tleTable.table;
+    const session = this.editSessions.get(fileId);
+    table.applyEdits(session ? tleEdits(session) : { values: new Map(), added: new Map() }, []);
+  }
+
+  /**
+   * Undoes the last pending change (FR-003).
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} Edit state.
+   */
+  async undo(fileId) {
+    this.#session(fileId).undo();
+    await this.#refreshEdits(fileId);
+    return this.getEditState(fileId);
+  }
+
+  /**
+   * Applies the last undone change again (FR-003).
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} Edit state.
+   */
+  async redo(fileId) {
+    this.#session(fileId).redo();
+    await this.#refreshEdits(fileId);
+    return this.getEditState(fileId);
+  }
+
+  /**
+   * Discards all pending changes (FR-003).
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} Edit state.
+   */
+  async discardChanges(fileId) {
+    this.#session(fileId).discard();
+    await this.#refreshEdits(fileId);
+    return this.getEditState(fileId);
+  }
+
+  /**
+   * Builds the edited copy (FR-004, FR-005, FR-008); the original is only read.
+   * @param {string} fileId File id.
+   * @returns {Promise<{blob: Blob, name: string}>} The copy and its suggested name.
+   */
+  async buildCopy(fileId) {
+    const file = this.getFileRecord(fileId);
+    const session = this.#session(fileId);
+    const blob = await assembleCopy(file, session.fold(), {
+      onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
+    });
+    return { blob, name: copyName(file.name) };
+  }
+
+  /**
+   * Context for TLE edits.
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} {file, store, table, session, override}.
+   */
+  async #tleContext(fileId) {
+    const session = this.#session(fileId);
+    const file = this.getFileRecord(fileId);
+    const table = await this.#tleTable(fileId);
+    return { file, store: await this.#tleStore(file), table, session, override: this.codePageOverrides.tle };
+  }
+
+  /**
+   * Table rows given as a list or as a view (filter and sort of the TLE browser: all shown rows).
+   * @param {TleTable} table Table.
+   * @param {{rows?: number[], view?: {filter?: string, sort?: object|null}}} which Rows.
+   * @returns {number[]} Row numbers.
+   */
+  #tleRows(table, which) {
+    return which?.view ? [...table.rowsOf(which.view)] : [...(which?.rows ?? [])];
+  }
+
+  /**
+   * The TLEs of one cell of the TLE table, for editing each on its own (FR-010).
+   * @param {string} fileId File id.
+   * @param {number} row Table row.
+   * @param {string} name Attribute name.
+   * @returns {Promise<{id: string, value: string}[]>} TLEs with their current values.
+   */
+  async getTleCell(fileId, row, name) {
+    return cellTles(await this.#tleContext(fileId), row, name);
+  }
+
+  /**
+   * Changes or deletes single TLEs (FR-010, FR-012) as one change.
+   * @param {string} fileId File id.
+   * @param {{id: string, value: string|null}[]} sets TLE ids (from getTleCell) and new values (null = delete).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state.
+   */
+  async setTleValues(fileId, sets, label = 'TLE') {
+    await applyTleChange(await this.#tleContext(fileId), sets.some((t) => t.value !== null) ? 'tle.set' : 'tle.delete', label, sets);
+    return this.getEditState(fileId);
+  }
+
+  /**
+   * Sets one value for an attribute in many rows (FR-011); rows without it get a new TLE.
+   * @param {string} fileId File id.
+   * @param {{rows?: number[], view?: object}} which Rows.
+   * @param {string} name Attribute name.
+   * @param {string} value Value.
+   * @returns {Promise<object>} Edit state and the number of TLEs touched (`touched`).
+   */
+  async setTleColumn(fileId, which, name, value) {
+    const ctx = await this.#tleContext(fileId);
+    const touched = await setTleColumn(ctx, this.#tleRows(ctx.table, which), name, value);
+    return { ...this.getEditState(fileId), touched };
+  }
+
+  /**
+   * Deletes the TLEs of an attribute in many rows (FR-012).
+   * @param {string} fileId File id.
+   * @param {{rows?: number[], view?: object}} which Rows.
+   * @param {string} name Attribute name.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deleteTleColumn(fileId, which, name) {
+    const ctx = await this.#tleContext(fileId);
+    const sets = this.#tleRows(ctx.table, which).flatMap((row) => cellTles(ctx, row, name).map((t) => ({ id: t.id, value: null })));
+    const touched = await applyTleChange(ctx, 'tle.delete', `${name} ✕`, sets);
+    return { ...this.getEditState(fileId), touched };
+  }
+
+  /**
+   * Adds a TLE with a new name to many rows (FR-013), after each owner's existing TLEs. Only names
+   * the file does not have yet (ignoring case) can be added, so no owner gets a name twice
+   * (maintainer decision 2026-12-03); values of an existing name are set with setTleColumn.
+   * @param {string} fileId File id.
+   * @param {{rows?: number[], view?: object}} which Rows.
+   * @param {string} name Attribute name.
+   * @param {string} value Value.
+   * @returns {Promise<object>} Edit state and `touched`.
+   * @throws {NotAllowedError} Reason `nameExists` (field `existing`: the name in the file) if the
+   *   name exists.
+   */
+  async addTle(fileId, which, name, value) {
+    const ctx = await this.#tleContext(fileId);
+    const key = name.trim().toLowerCase();
+    const existing = ctx.table.columns.find((c) => c.trim().toLowerCase() === key);
+    if (existing !== undefined) {
+      throw Object.assign(new NotAllowedError(`a TLE named "${existing}" exists`, 'nameExists'), { existing });
+    }
+    const adds = this.#tleRows(ctx.table, which).map((row) => ({ row, name, value }));
+    const touched = await applyTleChange(ctx, 'tle.add', `+ ${name} = ${value}`, [], adds);
+    return { ...this.getEditState(fileId), touched };
+  }
+
+  /**
+   * Previews a search and replace over TLE values (FR-014): plain text, no placeholders.
+   * @param {string} fileId File id.
+   * @param {{search: string, replacement: string, ignoreCase?: boolean, columns?: string[]|null, which: object}} spec
+   *   Text to find, replacement, case, columns (null = all) and rows.
+   * @returns {Promise<{count: number, empty: number, samples: object[]}>} Preview.
+   */
+  async previewTleReplace(fileId, spec) {
+    const ctx = await this.#tleContext(fileId);
+    return previewTleReplace(ctx, { ...spec, rows: this.#tleRows(ctx.table, spec.which) });
+  }
+
+  /**
+   * Applies a search and replace over TLE values as one change (FR-014).
+   * @param {string} fileId File id.
+   * @param {object} spec As previewTleReplace.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async applyTleReplace(fileId, spec) {
+    const ctx = await this.#tleContext(fileId);
+    const touched = await applyTleReplace(ctx, { ...spec, rows: this.#tleRows(ctx.table, spec.which) });
+    return { ...this.getEditState(fileId), touched };
   }
 
   /**

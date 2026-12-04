@@ -1,0 +1,23 @@
+{
+  "name": "neoAFP Viewer",
+  "short_name": "neoAFP",
+  "description": "View AFP print files and their resources in the browser. Files never leave the device.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#0056cc",
+  "icons": [
+    { "src": "src/viewer/assets/icons/neoafp-app-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "src/viewer/assets/icons/neoafp-app-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "src/viewer/assets/icons/neoafp-app-icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": { "application/vnd.ibm.modcap": [".afp", ".ovl", ".psg", ".pseg"] }
+    }
+  ],
+  "launch_handler": { "client_mode": "navigate-new" }
+}
