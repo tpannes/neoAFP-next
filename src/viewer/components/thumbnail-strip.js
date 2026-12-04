@@ -6,12 +6,15 @@
  * colors and fading in one after the other, as a hint of what will appear here.
  *
  * Its toolbar (as tall as the view toolbar beside it, --view-header-height set by afp-viewer.js,
- * so the columns line up) zooms the thumbnails out and in (− and +, in steps of ZOOM_STEPS, 120 px
- * wide by default) and chooses whether a row
- * shows a page or a sheet — the sheets as printed (formdef/sheets.js, the real duplex and N-up of
- * the form definition), front and back side by side, a back only where it carries a page.
- * Clicking a sheet goes to its first page; the sheet holding the current page is marked. Both
- * choices are kept as preferences (thumbWidth, thumbMode).
+ * so the columns line up) chooses whether a row shows a page or a sheet — the sheets as printed
+ * (formdef/sheets.js, the real duplex and N-up of the form definition), front and back side by
+ * side, a back only where it carries a page. Clicking a sheet goes to its first page; the sheet
+ * holding the current page is marked.
+ *
+ * The thumbnails zoom steplessly (as in neoPCL): the grip at the strip's right edge changes its
+ * width, by dragging or with the arrow keys, and the thumbnails follow it at once (the drawn
+ * pictures are stretched); when the drag ends they are drawn again at the new size. Both choices
+ * are kept as preferences (thumbWidth: thumbnail width in CSS pixels, thumbMode).
  * Emits `navigate` (detail: { page }).
  */
 
@@ -20,8 +23,12 @@ import { t, onLanguageChange } from '../i18n/i18n.js';
 import { icon } from '../icons.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 
-/** Thumbnail width per size (CSS pixels); pages are drawn at this width. */
-const ZOOM_STEPS = [64, 80, 100, 120, 145, 170, 200];
+/** Thumbnail width limits in CSS pixels; pages are drawn at this width. */
+export const THUMB_WIDTH = Object.freeze({ min: 64, max: 320, initial: 120 });
+/** Horizontal space in the strip besides the thumbnails (row margins and padding). */
+const STRIP_CHROME = 48;
+/** Gap between front and back in a sheet row. */
+const SIDE_GAP = 8;
 /** Share of the width each side gets in a sheet row (two sides side by side). */
 const SIDE_SHARE = 0.62;
 
@@ -84,17 +91,21 @@ export class ThumbnailStrip extends HTMLElement {
     if (this.list) return;
     this.className = 'thumbnail-strip';
     const prefs = loadPrefs();
-    this.width = prefs.thumbWidth;
+    this.width = clampWidth(prefs.thumbWidth);
     this.mode = prefs.thumbMode;
     this.header = document.createElement('div');
     this.header.className = 'thumb-header';
-    this.zoomOut = this.#zoomButton('zoomOut', 'thumbs.zoomOut', -1);
-    this.zoomIn = this.#zoomButton('zoomIn', 'thumbs.zoomIn', 1);
-    const zoom = document.createElement('div');
-    zoom.className = 'thumb-tools thumb-zoom';
-    zoom.append(this.zoomOut, this.zoomIn);
     this.modeButtons = this.#group([['pages', 'page'], ['sheets', 'sheetSides']], 'thumbs.mode', (v) => this.#setMode(v));
-    this.header.append(zoom, this.modeButtons.box);
+    this.header.append(this.modeButtons.box);
+    // The grip at the right edge: drag (or arrow keys) to zoom the thumbnails steplessly.
+    this.grip = document.createElement('div');
+    this.grip.className = 'thumb-resizer';
+    this.grip.setAttribute('role', 'separator');
+    this.grip.setAttribute('aria-orientation', 'vertical');
+    this.grip.tabIndex = 0;
+    this.grip.setAttribute('aria-valuemin', String(THUMB_WIDTH.min));
+    this.grip.setAttribute('aria-valuemax', String(THUMB_WIDTH.max));
+    this.#enableResize();
     onLanguageChange(() => this.#labelButtons());
     this.list = document.createElement('virtual-list');
     this.list.setAttribute('data-i18n-attr', 'aria-label:thumbs.label');
@@ -116,7 +127,7 @@ export class ThumbnailStrip extends HTMLElement {
       page.innerHTML = `<svg viewBox="0 0 120 160">${svg}</svg>`;
       this.hint.append(page);
     });
-    this.append(this.header, this.list, this.hint);
+    this.append(this.header, this.list, this.hint, this.grip);
     this.#applySize();
     this.#labelButtons();
   }
@@ -144,32 +155,10 @@ export class ThumbnailStrip extends HTMLElement {
     return { box, buttons, keyPrefix };
   }
 
-  /**
-   * Builds a zoom button.
-   * @param {string} iconName Icon.
-   * @param {string} key Locale key of its label.
-   * @param {number} step −1 to zoom out, 1 to zoom in.
-   * @returns {HTMLButtonElement} Button.
-   */
-  #zoomButton(iconName, key, step) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'icon-only';
-    b.dataset.key = key;
-    b.append(icon(iconName));
-    b.addEventListener('click', () => this.#zoom(step));
-    return b;
-  }
-
   /** Writes labels and pressed states of the toolbar buttons. */
   #labelButtons() {
-    for (const b of [this.zoomOut, this.zoomIn]) {
-      b.title = t(b.dataset.key);
-      b.setAttribute('aria-label', t(b.dataset.key));
-    }
-    const at = ZOOM_STEPS.indexOf(this.width);
-    this.zoomOut.disabled = at <= 0;
-    this.zoomIn.disabled = at >= ZOOM_STEPS.length - 1;
+    this.grip.title = t('thumbs.resize');
+    this.grip.setAttribute('aria-label', t('thumbs.resize'));
     for (const [group, current] of [[this.modeButtons, this.mode]]) {
       group.box.setAttribute('aria-label', t(group.keyPrefix));
       for (const [value, b] of group.buttons) {
@@ -182,20 +171,106 @@ export class ThumbnailStrip extends HTMLElement {
   }
 
   /**
-   * Zooms the thumbnails one step out or in.
-   * @param {number} step −1 or 1.
+   * Dragging the grip (or the arrow keys on it) zooms the thumbnails: the strip follows the
+   * pointer and the thumbnails are stretched at once; at the end they are drawn again at the new
+   * size and the width is stored.
    * @returns {void}
    */
-  #zoom(step) {
-    const at = Math.max(0, ZOOM_STEPS.indexOf(this.width));
-    const width = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + step))];
-    if (width === this.width) return;
-    this.width = width;
-    savePrefs({ thumbWidth: width });
-    this.cache.clear();
+  #enableResize() {
+    const start = () => {
+      if (!this.resizing) this.resizing = { width: this.width };
+      this.classList.add('resizing');
+    };
+    const done = () => {
+      if (!this.resizing) return;
+      const changed = this.resizing.width !== this.width;
+      this.resizing = null;
+      this.classList.remove('resizing');
+      if (!changed) return;
+      savePrefs({ thumbWidth: this.width });
+      this.cache.clear();
+      this.list.items = this.list.items;
+    };
+    this.grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      start();
+      const startX = e.clientX;
+      const startStrip = this.#stripWidth(this.width);
+      this.grip.setPointerCapture?.(e.pointerId);
+      const move = (ev) => this.#setWidth(this.#widthForStrip(startStrip + ev.clientX - startX));
+      const up = () => {
+        this.grip.removeEventListener('pointermove', move);
+        this.grip.removeEventListener('pointerup', up);
+        this.grip.removeEventListener('pointercancel', up);
+        done();
+      };
+      this.grip.addEventListener('pointermove', move);
+      this.grip.addEventListener('pointerup', up);
+      this.grip.addEventListener('pointercancel', up);
+    });
+    this.grip.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -8, ArrowRight: 8, Home: -Infinity, End: Infinity }[e.key];
+      if (step === undefined) return;
+      e.preventDefault();
+      start();
+      this.#setWidth(Number.isFinite(step) ? this.width + step : step < 0 ? THUMB_WIDTH.min : THUMB_WIDTH.max);
+      clearTimeout(this.keyTimer);
+      this.keyTimer = setTimeout(done, 300);
+    });
+  }
+
+  /**
+   * Sets the thumbnail width while zooming: rows and strip follow, the drawn pictures are
+   * stretched to the new size, and the row at the top of the visible part stays there.
+   * @param {number} width Thumbnail width in CSS pixels.
+   * @returns {void}
+   */
+  #setWidth(width) {
+    const w = clampWidth(width);
+    if (w === this.width) return;
+    const oldRow = this.list.rowHeight;
+    const anchor = this.list.scrollTop / oldRow;
+    this.width = w;
     this.#applySize();
-    this.#labelButtons();
-    this.#fill();
+    for (const canvas of this.list.querySelectorAll('.thumb-canvas')) this.#stretch(canvas);
+    this.list.items = this.list.items;
+    if (this.list.rowHeight !== oldRow) this.list.scrollTop = anchor * this.list.rowHeight;
+  }
+
+  /**
+   * Stretches a drawn thumbnail to the current size until it is drawn again.
+   * @param {HTMLCanvasElement} canvas Thumbnail.
+   * @returns {void}
+   */
+  #stretch(canvas) {
+    const box = canvas.dataset.side ? this.#sideWidth() : this.width;
+    const ratio = box / Number(canvas.dataset.box);
+    canvas.style.width = `${Math.round(Number(canvas.dataset.cssWidth) * ratio)}px`;
+    canvas.style.height = `${Math.round(Number(canvas.dataset.cssHeight) * ratio)}px`;
+  }
+
+  /**
+   * Width of the strip for a thumbnail width (as #applySize sets it).
+   * @param {number} w Thumbnail width.
+   * @returns {number} CSS pixels.
+   */
+  #stripWidth(w) {
+    if (this.mode !== 'sheets') return w + STRIP_CHROME;
+    const two = this.layout?.hasBack.includes(1);
+    const side = two ? Math.round(w * SIDE_SHARE) : w;
+    return (two ? 2 * side + SIDE_GAP : side) + STRIP_CHROME;
+  }
+
+  /**
+   * Thumbnail width for a strip width (the inverse of #stripWidth).
+   * @param {number} strip Strip width in CSS pixels.
+   * @returns {number} Thumbnail width.
+   */
+  #widthForStrip(strip) {
+    const inner = strip - STRIP_CHROME;
+    if (this.mode === 'sheets' && this.layout?.hasBack.includes(1)) return (inner - SIDE_GAP) / 2 / SIDE_SHARE;
+    return inner;
   }
 
   /**
@@ -221,8 +296,8 @@ export class ThumbnailStrip extends HTMLElement {
     const rowHeight = Math.round((this.mode === 'sheets' ? side : w) * 4 / 3) + 44;
     this.list.rowHeight = rowHeight;
     this.list.style.setProperty('--row-height', `${rowHeight}px`);
-    // (At least 168px, set in CSS, so the toolbar fits in one row.)
-    this.style.setProperty('--thumb-strip-width', `${(this.mode === 'sheets' ? (two ? 2 * side + 8 : side) : w) + 48}px`);
+    this.style.setProperty('--thumb-strip-width', `${(this.mode === 'sheets' ? (two ? 2 * side + SIDE_GAP : side) : w) + STRIP_CHROME}px`);
+    this.grip?.setAttribute('aria-valuenow', String(Math.round(w)));
   }
 
   /**
@@ -354,7 +429,8 @@ export class ThumbnailStrip extends HTMLElement {
     if (canvas) return canvas;
     const box = document.createElement('div');
     box.className = 'thumb-placeholder';
-    this.#draw(key, load);
+    // While the grip is dragged nothing new is drawn; the drag's end draws at the final size.
+    if (!this.resizing) this.#draw(key, load);
     return box;
   }
 
@@ -396,6 +472,10 @@ export class ThumbnailStrip extends HTMLElement {
       const canvas = document.createElement('canvas');
       canvas.className = 'thumb-canvas';
       await this.renderer.draw(canvas, model, { scale, pixelRatio: window.devicePixelRatio || 1 });
+      if (documentId !== this.documentId || w !== this.width) return; // zoomed meanwhile
+      // The size it was drawn for, to stretch it while the grip is dragged.
+      Object.assign(canvas.dataset, { box: String(boxW), cssWidth: canvas.style.width.replace('px', ''), cssHeight: canvas.style.height.replace('px', '') });
+      if (key.startsWith('s')) canvas.dataset.side = '1';
       this.cache.set(key, canvas);
       this.list.items = this.list.items;
     } catch {
@@ -404,6 +484,15 @@ export class ThumbnailStrip extends HTMLElement {
       pending.delete(key);
     }
   }
+}
+
+/**
+ * Keeps a thumbnail width within THUMB_WIDTH.
+ * @param {number} w Width in CSS pixels.
+ * @returns {number} Width, rounded.
+ */
+function clampWidth(w) {
+  return Math.round(Math.min(THUMB_WIDTH.max, Math.max(THUMB_WIDTH.min, Number.isFinite(w) ? w : THUMB_WIDTH.initial)));
 }
 
 customElements.define('thumbnail-strip', ThumbnailStrip);

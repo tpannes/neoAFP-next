@@ -10,7 +10,7 @@
 
 /** Notes by major version, e.g. { 2: ['…', '…'] }. Version 1 has none. */
 export const RELEASE_NOTES = {
-  2: ['tleEditor', 'installApp'],
+  2: ['tleEditor', 'installApp', 'thumbZoom'],
 };
 
 /**
