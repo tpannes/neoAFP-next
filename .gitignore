@@ -18,6 +18,7 @@ perf/
 # Local development files (not in version control)
 package.json
 tools/
+_public_documentation/
 
 # Specification and Spec Kit files (local only)
 specs/
