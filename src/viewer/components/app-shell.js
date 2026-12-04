@@ -79,6 +79,14 @@ export class AppShell extends HTMLElement {
     const bar = el('header', { className: 'topbar', attrs: { role: 'toolbar' } });
     const brand = el('span', { className: 'brand' });
     brand.append(brandLogo('brand-logo'));
+    // A pre-release (a version with a suffix such as "-preview") says so next to the logo.
+    if (VERSION.includes('-')) {
+      const badge = el('span', { className: 'preview-badge' });
+      badge.dataset.i18n = 'app.preview';
+      badge.dataset.i18nAttr = 'title:app.previewHint';
+      badge.dataset.i18nParams = JSON.stringify({ version: VERSION });
+      brand.append(badge);
+    }
     this.screenItems = el('div', { className: 'topbar-screen' });
     const open = iconButton('open', 'toolbar.open');
     const openFolder = iconButton('folder', 'toolbar.openFolder');

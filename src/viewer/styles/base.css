@@ -25,6 +25,7 @@
   --edit-mark: #fff3bf; /* edited table cells (feature 002) */
   --edit-mark-line: #e0b100;
   --edit-on: #d97706; /* edit switch turned on */
+  --on-edit-on: #ffffff; /* text on --edit-on (preview badge) */
   --error: #b91c1c;
   --info: #2563eb;
   --safe: #15803d;
@@ -71,6 +72,7 @@
     --edit-mark: #3a3216;
     --edit-mark-line: #a88a1c;
     --edit-on: #f59e0b;
+    --on-edit-on: #1f1300;
     --error: #f87171;
     --info: #60a5fa;
     --safe: #4ade80;
@@ -111,6 +113,7 @@
   --edit-mark: #3a3216;
   --edit-mark-line: #a88a1c;
   --edit-on: #f59e0b;
+  --on-edit-on: #1f1300;
   --error: #f87171;
   --info: #60a5fa;
   --safe: #4ade80;
@@ -199,6 +202,20 @@ neoafp-app {
   display: block;
   height: 36px;
   width: auto;
+}
+
+/* Pre-release marker next to the logo (versions such as 2.0.0-preview). */
+.preview-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--edit-on);
+  color: var(--on-edit-on);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .topbar-screen,

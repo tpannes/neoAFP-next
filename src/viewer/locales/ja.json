@@ -6,6 +6,8 @@
   },
   "messages": {
     "app.title": "neoAFP ビューアー",
+    "app.preview": "プレビュー",
+    "app.previewHint": "プレリリース {version}：お試し用、正式リリース前",
     "toolbar.open": "ファイルを開く",
     "toolbar.openFolder": "フォルダーを開く",
     "toolbar.language": "言語",

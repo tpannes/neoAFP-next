@@ -6,6 +6,8 @@
   },
   "messages": {
     "app.title": "neoAFP Viewer",
+    "app.preview": "Vorschau",
+    "app.previewHint": "Vorabversion {version}: zum Ausprobieren, noch nicht freigegeben",
     "toolbar.open": "Dateien öffnen",
     "toolbar.openFolder": "Ordner öffnen",
     "toolbar.language": "Sprache",

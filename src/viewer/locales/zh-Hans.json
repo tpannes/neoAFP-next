@@ -6,6 +6,8 @@
   },
   "messages": {
     "app.title": "neoAFP 查看器",
+    "app.preview": "预览",
+    "app.previewHint": "预发布版本 {version}：供试用，尚未正式发布",
     "toolbar.open": "打开文件",
     "toolbar.openFolder": "打开文件夹",
     "toolbar.language": "语言",

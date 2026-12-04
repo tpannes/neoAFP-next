@@ -160,9 +160,11 @@ export function applyTranslations(root) {
     el.textContent = t(el.dataset.i18n, params);
   }
   for (const el of root.querySelectorAll('[data-i18n-attr]')) {
+    let params = {};
+    try { params = el.dataset.i18nParams ? JSON.parse(el.dataset.i18nParams) : {}; } catch { params = {}; }
     for (const pair of el.dataset.i18nAttr.split(',')) {
       const [attr, key] = pair.split(':');
-      el.setAttribute(attr.trim(), t(key.trim()));
+      el.setAttribute(attr.trim(), t(key.trim(), params));
     }
   }
 }

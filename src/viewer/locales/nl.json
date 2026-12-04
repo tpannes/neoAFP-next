@@ -6,6 +6,8 @@
   },
   "messages": {
     "app.title": "neoAFP Viewer",
+    "app.preview": "Preview",
+    "app.previewHint": "Voorlopige versie {version}: om uit te proberen, nog niet uitgebracht",
     "toolbar.open": "Bestanden openen",
     "toolbar.openFolder": "Map openen",
     "toolbar.language": "Taal",
