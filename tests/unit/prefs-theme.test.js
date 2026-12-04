@@ -25,3 +25,18 @@ test('theme: null by default, light or dark when stored, anything else ignored',
   savePrefs({ theme: null });
   assert.equal(loadPrefs().theme, null);
 });
+
+test('thumbnail width: any width from 64 to 320 px (stepless zoom), older forms taken over', () => {
+  store.clear();
+  assert.equal(loadPrefs().thumbWidth, 120);
+  savePrefs({ thumbWidth: 133 });
+  assert.equal(loadPrefs().thumbWidth, 133);
+  savePrefs({ thumbWidth: 251.6 });
+  assert.equal(loadPrefs().thumbWidth, 252);
+  for (const bad of [10, 900, 'big', null]) {
+    store.set('neoafp.prefs', JSON.stringify({ thumbWidth: bad }));
+    assert.equal(loadPrefs().thumbWidth, 120, String(bad));
+  }
+  store.set('neoafp.prefs', JSON.stringify({ thumbSize: 'large' }));
+  assert.equal(loadPrefs().thumbWidth, 170);
+});
