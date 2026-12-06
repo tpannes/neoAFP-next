@@ -2518,6 +2518,48 @@ page-scroller.picking .page-frame {
   cursor: crosshair;
 }
 
+/* Millimetre grid over the pages (graph paper, as in neoPCL): 1, 5 and 10 mm lines and
+   centimetre numbers, drawn over the print in a blue that print rarely uses; it does not take
+   clicks. The paper is always white, so the colors are the same in both themes. */
+.page-frame > .mm-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.mm-grid .mm1 { fill: rgba(0, 132, 214, 0.22); }
+.mm-grid .mm5 { fill: rgba(0, 132, 214, 0.42); }
+.mm-grid .mm10 { fill: rgba(0, 110, 190, 0.7); }
+
+.mm-grid .mm-labels {
+  font: 600 9px/1 system-ui, sans-serif;
+  fill: #005a9e;
+  stroke: #fff;
+  stroke-width: 2.5px;
+  paint-order: stroke;
+}
+
+page-scroller.with-grid .page-frame {
+  cursor: crosshair;
+}
+
+/* Pointer position in millimetres next to the pointer while the grid is shown. */
+.mm-readout {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 11px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+  background: var(--accent-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+}
+
 .inspect-tip .pick-line {
   display: flex;
   align-items: center;

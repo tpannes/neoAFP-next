@@ -40,3 +40,12 @@ test('thumbnail width: any width from 64 to 320 px (stepless zoom), older forms 
   store.set('neoafp.prefs', JSON.stringify({ thumbSize: 'large' }));
   assert.equal(loadPrefs().thumbWidth, 170);
 });
+
+test('millimetre grid: off by default, remembered when switched on', () => {
+  store.clear();
+  assert.equal(loadPrefs().showGrid, false);
+  savePrefs({ showGrid: true });
+  assert.equal(loadPrefs().showGrid, true);
+  store.set('neoafp.prefs', JSON.stringify({ showGrid: 'yes' }));
+  assert.equal(loadPrefs().showGrid, false);
+});

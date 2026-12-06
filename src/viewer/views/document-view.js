@@ -10,6 +10,9 @@
  * shows what it is and where (mm from the page's top-left corner and the page's own units); a
  * click on it emits `inspectfield`.
  *
+ * Millimetre grid: a toolbar switch after the color picker lays graph paper over the pages and
+ * shows the pointer position in millimetres (page-scroller.js, mm-grid.js); it is remembered.
+ *
  * Color picker: a toolbar switch next to Inspect (the two end each other; Escape ends it) shows
  * for the element under the pointer its color as given in the file (color space and values,
  * e.g. "CMYK 100 20 0 0 %"; "default color" when none is given), the element, and the color on
@@ -37,6 +40,7 @@ import { saveBlob, downloadPng } from '../download.js';
 import { encodeTiff } from '../../lib/export/tiff.js';
 import { t, currentLanguage } from '../i18n/i18n.js';
 import { iconButton } from '../icons.js';
+import { loadPrefs, savePrefs } from '../prefs.js';
 import { ColorPicker, describeItem, sourceOf } from '../components/color-picker.js';
 
 /** Resolution of exported page images (dots per inch). */
@@ -92,9 +96,13 @@ export class DocumentView extends HTMLElement {
     this.pickButton = iconButton('pipette', 'pick.toggle', { iconOnly: true, className: 'toggle' });
     this.pickButton.setAttribute('aria-pressed', 'false');
     this.pickButton.addEventListener('click', () => this.setPicking(!this.scroller.picking));
+    // Millimetre grid over the pages (as in neoPCL); the choice is remembered.
+    this.gridButton = iconButton('mmGrid', 'grid.toggle', { iconOnly: true, className: 'toggle' });
+    this.gridButton.setAttribute('aria-pressed', 'false');
+    this.gridButton.addEventListener('click', () => this.setGrid(!this.scroller.grid, true));
     const switches = document.createElement('span');
     switches.className = 'tool-group';
-    switches.append(this.toggle, this.testPrint, this.inspectButton, this.pickButton);
+    switches.append(this.toggle, this.testPrint, this.inspectButton, this.pickButton, this.gridButton);
     this.search = document.createElement('page-search');
     this.search.attach(this.client);
     // Every occurrence on the pages shown is marked (the scroller asks marksOf for each page it
@@ -148,6 +156,7 @@ export class DocumentView extends HTMLElement {
     this.welcome = document.createElement('welcome-panel');
     stage.append(this.scroller, this.welcome);
     this.append(toolbar, stage, this.tip);
+    this.setGrid(loadPrefs().showGrid);
     this.renderer.hideTestPrint = this.testPrint.hide;
     this.#setEmpty(true);
     // Escape ends a field marking and Inspect, also while the focus is elsewhere (e.g. still on
@@ -177,6 +186,18 @@ export class DocumentView extends HTMLElement {
       e.preventDefault();
     });
     this.tabIndex = -1;
+  }
+
+  /**
+   * Shows or hides the millimetre grid over the pages.
+   * @param {boolean} on True to show it.
+   * @param {boolean} [save] Remember the choice.
+   * @returns {void}
+   */
+  setGrid(on, save = false) {
+    this.scroller.setGrid(on);
+    this.gridButton.setAttribute('aria-pressed', String(on));
+    if (save) savePrefs({ showGrid: on });
   }
 
   /**

@@ -22,6 +22,7 @@ export const DEFAULT_PREFS = Object.freeze({
   groupStructure: true,
   previewZoom: 'fit',
   thumbWidth: 120,
+  showGrid: false, // millimetre grid over the pages
   thumbMode: 'pages',
   whatsNewSeen: null, // major version whose What's New notes were closed (whats-new.js)
   theme: null, // 'light' or 'dark'; null = follow the system setting (theme.js)
@@ -33,7 +34,7 @@ export const DEFAULT_PREFS = Object.freeze({
  *   hideTestPrint: boolean, showThumbnails: boolean, showDetails: boolean, tleHiddenColumns: string[],
  *   hideIsisTags: boolean, resourceFilter: object|null, logSeverities: ('error'|'warning'|'info')[],
  *   groupStructure: boolean, previewZoom: 'fit'|'actual', thumbWidth: number,
- *   thumbMode: 'pages'|'sheets', whatsNewSeen: string|null, theme: 'light'|'dark'|null}}
+ *   thumbMode: 'pages'|'sheets', showGrid: boolean, whatsNewSeen: string|null, theme: 'light'|'dark'|null}}
  *   Preferences, with defaults for anything missing or invalid (`resourceFilter`: the Resource
  *   Explorer's filter settings, FR-053; `logSeverities`: the message types the Log Viewer shows;
  *   `groupStructure`: like items grouped in the structure tree; `previewZoom`: the last of "Fit to
@@ -70,6 +71,7 @@ export function loadPrefs() {
     thumbWidth: Number.isFinite(stored.thumbWidth) && stored.thumbWidth >= 64 && stored.thumbWidth <= 320
       ? Math.round(stored.thumbWidth) : ({ small: 80, large: 170 })[stored.thumbSize] ?? 120,
     thumbMode: stored.thumbMode === 'sheets' ? 'sheets' : 'pages',
+    showGrid: stored.showGrid === true,
     whatsNewSeen: typeof stored.whatsNewSeen === 'string' ? stored.whatsNewSeen : null,
     theme: stored.theme === 'light' || stored.theme === 'dark' ? stored.theme : null,
   };
