@@ -149,6 +149,8 @@
     "formdef.label": "表单定义",
     "formdef.choose": "选择 …",
     "missing.add": "添加文件 …",
+    "launch.blocked": "浏览器不允许 neoAFP 直接读取 {names}（例如由于安全策略）。请改为选择该文件。",
+    "launch.choose": "选择文件 …",
     "structure.tree": "结构树",
     "node.printFile": "打印文件",
     "node.document": "文档",

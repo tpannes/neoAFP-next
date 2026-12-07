@@ -149,6 +149,8 @@
     "formdef.label": "書式定義",
     "formdef.choose": "選択 …",
     "missing.add": "ファイルを追加 …",
+    "launch.blocked": "ブラウザーが neoAFP による {names} の直接読み込みを許可していません（セキュリティポリシーなど）。代わりにファイルを選択してください。",
+    "launch.choose": "ファイルを選択 …",
     "structure.tree": "構造ツリー",
     "node.printFile": "印刷ファイル",
     "node.document": "ドキュメント",

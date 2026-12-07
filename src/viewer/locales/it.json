@@ -149,6 +149,8 @@
     "formdef.label": "Definizione del modulo",
     "formdef.choose": "Scegli …",
     "missing.add": "Aggiungi file …",
+    "launch.blocked": "Il browser non consente a neoAFP di leggere direttamente {names}, ad esempio a causa di un criterio di sicurezza. Scegliete invece il file.",
+    "launch.choose": "Scegli file …",
     "structure.tree": "Albero della struttura",
     "node.printFile": "File di stampa",
     "node.document": "Documento",
