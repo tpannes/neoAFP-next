@@ -16,6 +16,7 @@ export const DEFAULT_PREFS = Object.freeze({
   showThumbnails: true,
   showDetails: true,
   tleHiddenColumns: [],
+  tleColumnWidths: {}, // TLE browser: widths set by dragging, by column key ('tle:<name>', 'owner', …)
   hideIsisTags: false,
   resourceFilter: null,
   logSeverities: ['error', 'warning', 'info'],
@@ -31,7 +32,7 @@ export const DEFAULT_PREFS = Object.freeze({
 /**
  * Reads the stored preferences.
  * @returns {{language: string|null, resourceView: 'grid'|'list', gridZoom: number, pageView: 'auto'|'simplex',
- *   hideTestPrint: boolean, showThumbnails: boolean, showDetails: boolean, tleHiddenColumns: string[],
+ *   hideTestPrint: boolean, showThumbnails: boolean, showDetails: boolean, tleHiddenColumns: string[], tleColumnWidths: Record<string, number>,
  *   hideIsisTags: boolean, resourceFilter: object|null, logSeverities: ('error'|'warning'|'info')[],
  *   groupStructure: boolean, previewZoom: 'fit'|'actual', thumbWidth: number,
  *   thumbMode: 'pages'|'sheets', showGrid: boolean, whatsNewSeen: string|null, theme: 'light'|'dark'|null}}
@@ -59,6 +60,8 @@ export function loadPrefs() {
     hideTestPrint: stored.hideTestPrint === true,
     showThumbnails: stored.showThumbnails !== false,
     showDetails: stored.showDetails !== false,
+    tleColumnWidths: stored.tleColumnWidths && typeof stored.tleColumnWidths === 'object' && !Array.isArray(stored.tleColumnWidths)
+      ? Object.fromEntries(Object.entries(stored.tleColumnWidths).filter(([, w]) => Number.isFinite(w) && w >= 24 && w <= 2000)) : {},
     tleHiddenColumns: Array.isArray(stored.tleHiddenColumns) ? stored.tleHiddenColumns.filter((c) => typeof c === 'string') : [],
     hideIsisTags: stored.hideIsisTags === true,
     resourceFilter: stored.resourceFilter && typeof stored.resourceFilter === 'object' ? stored.resourceFilter : null,

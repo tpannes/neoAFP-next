@@ -49,3 +49,14 @@ test('millimetre grid: off by default, remembered when switched on', () => {
   store.set('neoafp.prefs', JSON.stringify({ showGrid: 'yes' }));
   assert.equal(loadPrefs().showGrid, false);
 });
+
+test('TLE column widths: kept per column key, invalid entries dropped', () => {
+  store.clear();
+  assert.deepEqual(loadPrefs().tleColumnWidths, {});
+  savePrefs({ tleColumnWidths: { 'tle:NAME': 240, owner: 180 } });
+  assert.deepEqual(loadPrefs().tleColumnWidths, { 'tle:NAME': 240, owner: 180 });
+  store.set('neoafp.prefs', JSON.stringify({ tleColumnWidths: { 'tle:A': 'wide', 'tle:B': 5, 'tle:C': 300 } }));
+  assert.deepEqual(loadPrefs().tleColumnWidths, { 'tle:C': 300 });
+  store.set('neoafp.prefs', JSON.stringify({ tleColumnWidths: [1, 2] }));
+  assert.deepEqual(loadPrefs().tleColumnWidths, {});
+});

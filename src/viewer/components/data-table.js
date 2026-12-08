@@ -12,6 +12,10 @@
  * Events: `select` (detail: { row }) and `activate` (detail: { row }, double click or Enter; the
  * double click is taken at its second mousedown, see connectedCallback).
  *
+ * Column widths: the grip at the right edge of a column title changes the width by dragging (or
+ * the arrow keys when it has the focus); a double click on it fits the width to the title and
+ * the loaded rows. Both fire `columnresize` (detail: { key, width }) so the owner can keep it.
+ *
  * Remote rows (T230): with `setRemote({ total, load })` the table holds only the rows it has
  * shown; `load(start, count)` fetches a block of rows (from the library worker) when the user
  * scrolls to rows not yet loaded, which show empty meanwhile. Sorting is then done by the owner:
@@ -37,6 +41,26 @@ import { t, applyTranslations } from '../i18n/i18n.js';
 import { iconButton } from '../icons.js';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+/** Narrowest column a drag leaves. */
+const MIN_COLUMN = 48;
+/** Horizontal space of a cell besides its text (padding 2 × 8 px, a little air). */
+export const CELL_PADDING = 20;
+/** Space of a column title besides its text (padding, sort arrow, grip). */
+export const HEAD_PADDING = 36;
+
+let measureContext = null;
+
+/**
+ * Widths of texts in a font, in CSS pixels (measured on a canvas, nothing is drawn).
+ * @param {string[]} texts Texts.
+ * @param {string} font CSS font, e.g. getComputedStyle(element).font.
+ * @returns {number[]} Widths.
+ */
+export function textWidths(texts, font) {
+  measureContext ??= document.createElement('canvas').getContext('2d');
+  measureContext.font = font;
+  return texts.map((text) => measureContext.measureText(text).width);
+}
 
 /**
  * The selected text range in an editable element, as character positions.
@@ -186,10 +210,10 @@ export class DataTable extends HTMLElement {
   setColumns(columns) {
     this.columns = columns;
     if (this.sort && !columns.some((c) => c.key === this.sort.key)) this.sort = null;
-    const width = columns.reduce((n, c) => n + c.width, 0);
-    this.style.setProperty('--table-width', `${width}px`);
-    this.style.setProperty('--table-columns', columns.map((c) => `${c.width}px`).join(' '));
+    this.#applyWidths();
     this.header.replaceChildren(...columns.map((c) => {
+      const cell = document.createElement('div');
+      cell.className = 'data-table-headcell';
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `data-table-head ${c.className ?? ''}`.trim();
@@ -199,9 +223,92 @@ export class DataTable extends HTMLElement {
       const state = this.sort?.key === c.key ? this.sort.direction : 'none';
       b.setAttribute('aria-sort', state === 'asc' ? 'ascending' : state === 'desc' ? 'descending' : 'none');
       b.addEventListener('click', () => this.sortBy(c.key));
-      return b;
+      cell.append(b, this.#grip(c));
+      return cell;
     }));
     this.#apply();
+  }
+
+  /** Writes the column widths to the grid of header and rows. */
+  #applyWidths() {
+    const width = this.columns.reduce((n, c) => n + c.width, 0);
+    this.style.setProperty('--table-width', `${width}px`);
+    this.style.setProperty('--table-columns', this.columns.map((c) => `${c.width}px`).join(' '));
+  }
+
+  /**
+   * The grip at the right edge of a column title: drag (or arrow keys) to change the width,
+   * double click to fit it to the content.
+   * @param {{key: string, label: string, width: number}} c Column.
+   * @returns {HTMLElement} Grip.
+   */
+  #grip(c) {
+    const grip = document.createElement('span');
+    grip.className = 'col-resizer';
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'vertical');
+    grip.tabIndex = 0;
+    grip.title = t('table.resizeColumn');
+    grip.setAttribute('aria-label', `${t('table.resizeColumn')}: ${c.label}`);
+    const set = (w) => {
+      c.width = Math.round(Math.max(MIN_COLUMN, w));
+      this.#applyWidths();
+    };
+    const done = () => this.dispatchEvent(new CustomEvent('columnresize', { detail: { key: c.key, width: c.width } }));
+    let lastDown = 0;
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // A second press soon after the first is a double click: fit the width. (Taken here, as
+      // preventing the press for dragging keeps browsers from sending dblclick.)
+      if (e.timeStamp - lastDown < 400) {
+        lastDown = 0;
+        set(this.fitWidth(c));
+        done();
+        return;
+      }
+      lastDown = e.timeStamp;
+      const startX = e.clientX;
+      const startW = c.width;
+      grip.setPointerCapture?.(e.pointerId);
+      this.classList.add('resizing-column');
+      const move = (ev) => set(startW + ev.clientX - startX);
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.removeEventListener('pointercancel', up);
+        this.classList.remove('resizing-column');
+        if (c.width !== startW) done();
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+      grip.addEventListener('pointercancel', up);
+    });
+    grip.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      e.stopPropagation();
+      set(c.width + step);
+      clearTimeout(this.gripTimer);
+      this.gripTimer = setTimeout(done, 300);
+    });
+    return grip;
+  }
+
+  /**
+   * The width that shows a column's title and the values of the rows loaded so far in full.
+   * @param {{key: string, label: string}} c Column.
+   * @returns {number} Width in CSS pixels.
+   */
+  fitWidth(c) {
+    const rows = this.remote ? [...this.remote.rows.values()] : this.allRows;
+    const texts = rows.map((r) => this.cell(r, c.key)).filter((v) => v !== null && v !== undefined && v !== '').map(String);
+    const head = getComputedStyle(this.header.querySelector('.data-table-head') ?? this);
+    const title = textWidths([c.label], head.font)[0] + HEAD_PADDING;
+    const values = texts.length ? Math.max(...textWidths(texts, getComputedStyle(this.list).font)) + CELL_PADDING : 0;
+    return Math.ceil(Math.max(title, values));
   }
 
   /**

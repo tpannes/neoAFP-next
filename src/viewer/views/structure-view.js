@@ -9,7 +9,8 @@
  *   with the code page of the hex view's text column (FR-037) and a button that copies the
  *   bytes (of a triplet, or of a whole field) to the clipboard as one hex string.
  * The toolbar closes all branches, switches grouping on and off, finds fields by short name,
- * full name or identifier (next/previous match) and jumps to the field at a byte offset.
+ * full name or identifier and by the text they show (names, TLE names and values, NOP texts;
+ * next/previous match) and jumps to the field at a byte offset.
  *
  * Grouping (switch in the toolbar, remembered as the `groupStructure` preference, on by
  * default): runs of three or more like items directly after one another — the same field, e.g.
@@ -328,15 +329,22 @@ export class StructureView extends HTMLElement {
   }
 
   /**
-   * Finds the next or previous field whose short name, full name or identifier contains the
-   * text in the find box (from the selected item on, wrapping around).
+   * Finds the next or previous field whose type (short name, full name, identifier) or shown text
+   * (name it carries, TLE name and value, NOP text) contains the text in the find box, from the
+   * selected item on, wrapping around. The first search in a file reads the fields' texts.
    * @param {number} direction 1 or −1.
    * @returns {Promise<void>} Resolves when selected.
    */
   async #find(direction) {
     const text = this.findInput.value.trim();
     if (!text || !this.fileId) return;
-    if (!this.matches) this.matches = (await this.client.call('getFields', this.fileId, undefined, { text })).map((f) => f.index);
+    if (!this.matches) {
+      const { fileId } = this;
+      this.findCount.textContent = t('structure.searching');
+      const rows = await this.client.call('findFields', fileId, text);
+      if (fileId !== this.fileId || text !== this.findInput.value.trim()) return;
+      this.matches = rows;
+    }
     const m = this.matches;
     if (!m.length) {
       this.findCount.textContent = t('search.none');
