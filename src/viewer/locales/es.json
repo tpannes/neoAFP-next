@@ -149,6 +149,8 @@
     "formdef.label": "Definición de formulario",
     "formdef.choose": "Elegir …",
     "missing.add": "Añadir archivos …",
+    "launch.blocked": "El navegador no permite a neoAFP leer {names} directamente, por ejemplo por una directiva de seguridad. Seleccione el archivo en su lugar.",
+    "launch.choose": "Seleccionar archivo …",
     "structure.tree": "Árbol de estructura",
     "node.printFile": "Archivo de impresión",
     "node.document": "Documento",

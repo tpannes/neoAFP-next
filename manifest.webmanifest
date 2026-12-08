@@ -25,12 +25,47 @@
       "action": "./",
       "accept": {
         "application/vnd.ibm.modcap": [
-          ".afp",
-          ".ovl",
+          ".afp"
+        ]
+      },
+      "icons": [
+        {
+          "src": "src/viewer/assets/icons/neoafp-filetype-afp-256.png",
+          "sizes": "256x256",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.ibm.modcap": [
+          ".ovl"
+        ]
+      },
+      "icons": [
+        {
+          "src": "src/viewer/assets/icons/neoafp-filetype-ovl-256.png",
+          "sizes": "256x256",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.ibm.modcap": [
           ".psg",
           ".pseg"
         ]
-      }
+      },
+      "icons": [
+        {
+          "src": "src/viewer/assets/icons/neoafp-filetype-pseg-256.png",
+          "sizes": "256x256",
+          "type": "image/png"
+        }
+      ]
     }
   ],
   "launch_handler": {

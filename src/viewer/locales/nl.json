@@ -149,6 +149,8 @@
     "formdef.label": "Formulierdefinitie",
     "formdef.choose": "Kiezen …",
     "missing.add": "Bestanden toevoegen …",
+    "launch.blocked": "De browser staat neoAFP niet toe {names} direct te lezen, bijvoorbeeld door een beveiligingsbeleid. Kies het bestand in plaats daarvan.",
+    "launch.choose": "Bestand kiezen …",
     "structure.tree": "Structuurboom",
     "node.printFile": "Afdrukbestand",
     "node.document": "Document",

@@ -149,6 +149,8 @@
     "formdef.label": "Formulardefinition",
     "formdef.choose": "Auswählen …",
     "missing.add": "Dateien hinzufügen …",
+    "launch.blocked": "Der Browser erlaubt neoAFP keinen direkten Zugriff auf {names}, z. B. wegen einer Sicherheits-Richtlinie. Wählen Sie die Datei stattdessen aus.",
+    "launch.choose": "Datei auswählen …",
     "structure.tree": "Strukturbaum",
     "node.printFile": "Druckdatei",
     "node.document": "Dokument",

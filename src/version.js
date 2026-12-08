@@ -1,4 +1,4 @@
 /**
  * The neoAFP version (Semantic Versioning, FR-100).
  */
-export const VERSION = '2.0.0-preview';
+export const VERSION = '2.0.1-preview';
