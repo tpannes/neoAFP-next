@@ -1565,6 +1565,54 @@ data-table {
   border-bottom: 1px solid var(--border);
 }
 
+/* A column title with the grip that changes the column width at its right edge. */
+.data-table-headcell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.data-table-headcell > .data-table-head {
+  flex: 1;
+}
+
+.data-table-headcell > .col-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.data-table-headcell > .col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+.data-table-headcell > .col-resizer:hover::after,
+.data-table-headcell > .col-resizer:focus-visible::after,
+data-table.resizing-column .col-resizer:active::after {
+  background: var(--accent);
+}
+
+.data-table-headcell > .col-resizer:focus-visible {
+  outline: none;
+}
+
+data-table.resizing-column {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .data-table-head {
   justify-content: flex-start;
   min-width: 0;

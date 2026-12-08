@@ -182,6 +182,49 @@ async function fieldNode(file, row, read, overrides = {}) {
   };
 }
 
+/** Bytes of a NOP the structure search reads (its text, not a whole embedded document). */
+const NOP_SEARCH_BYTES = 4096;
+
+/**
+ * Whether a field shows a text in the tree beyond its type: a name (Begin, End, Include fields,
+ * Invoke Medium Map), a TLE (name and value) or a NOP (its text).
+ * @param {object} index Field index.
+ * @param {number} row Row.
+ * @returns {boolean} True if it does.
+ */
+export function hasShownText(index, row) {
+  const id = index.id[row];
+  if (id === TLE || id === NOP) return true;
+  const kind = fieldKind(id);
+  return isBegin(index, row) || kind === 'end' || kind.startsWith('include') || lookupField(id)?.shortName === 'IMM';
+}
+
+/**
+ * The text a field shows in the tree, for the structure search: the name it carries, a TLE's
+ * name and whole value ("NAME = value"), or a NOP's text; in the code pages the tree uses.
+ * @param {object} file File record.
+ * @param {number} row Row (hasShownText is true).
+ * @param {(row: number) => Promise<Uint8Array>} read Field reader (a sequentialReader).
+ * @param {{tle?: string|null, nop?: string|null}} [overrides] Code pages chosen for TLEs and NOPs.
+ * @returns {Promise<string>} Text, '' if it has none.
+ */
+export async function shownText(file, row, read, overrides = {}) {
+  const id = file.index.id[row];
+  const data = await read(row);
+  if (id === TLE) {
+    const t = await tlePreview(file, row, data, overrides.tle ?? null, Infinity).catch(() => null);
+    return t ? `${t.name} = ${t.value}` : '';
+  }
+  if (id === NOP) {
+    const head = data.subarray(0, NOP_SEARCH_BYTES);
+    await loadCodePage(DEFAULT_CODE_PAGE);
+    await loadCodePage('windows-1252');
+    await loadCodePage('utf-8');
+    return (await decodePrintable(overrides.nop ?? detectNopCodePage(head), head)).replace(/\s+/g, ' ').trim();
+  }
+  return ebcdicName(data, 0, Math.min(8, data.length));
+}
+
 /** Longest NOP text a tree node carries. */
 const NOP_PREVIEW = 200;
 

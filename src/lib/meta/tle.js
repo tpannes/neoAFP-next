@@ -269,9 +269,10 @@ const PREVIEW_LENGTH = 200;
  * @param {number} row TLE row.
  * @param {Uint8Array} data Field data of the TLE.
  * @param {string|null} override Code page chosen for TLEs, or null.
- * @returns {Promise<{name: string, value: string}>} Texts, the value cut to PREVIEW_LENGTH.
+ * @param {number} [limit] Longest value text (the structure search takes the whole value).
+ * @returns {Promise<{name: string, value: string}>} Texts, the value cut to `limit`.
  */
-export async function tlePreview(file, row, data, override) {
+export async function tlePreview(file, row, data, override, limit = PREVIEW_LENGTH) {
   // Enclosing fields are read on their own (and cached per file), not through the caller's
   // sequential reader, which would jump back in the file.
   const t = tleOfTriplets(file, row, parseTriplets(data), await inheritedCodePage(file, row), () => {});
@@ -280,7 +281,7 @@ export async function tlePreview(file, row, data, override) {
   await loadCodePage(name);
   await loadCodePage(value);
   const text = printable(decode(value, t.valueBytes));
-  return { name: printable(decode(name, t.nameBytes)), value: text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH)}…` : text };
+  return { name: printable(decode(name, t.nameBytes)), value: text.length > limit ? `${text.slice(0, limit)}…` : text };
 }
 
 /**

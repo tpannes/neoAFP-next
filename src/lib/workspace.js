@@ -40,6 +40,8 @@ import { decodePGD } from './modca/structures.js';
 import { getTree as treeOf, treePath } from './modca/tree.js';
 import { locate as locateField } from './modca/locate.js';
 import { getFields as fieldsOf, findFieldAtOffset as fieldAtOffset, getField as fieldOf } from './modca/fields.js';
+import { hasShownText, shownText } from './modca/tree.js';
+import { sequentialReader } from './modca/access.js';
 import { hexRows, printable, DEFAULT_CODE_PAGE } from './meta/hex.js';
 import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tle.js';
 import { TleTable, pagesWithin } from './meta/tle-table.js';
@@ -351,6 +353,7 @@ export class Workspace {
     this.fontHandles.clear();
     this.documentState.clear();
     this.renderReported?.clear();
+    this.shownTextCache?.clear();
     this.sheetCache?.clear();
     this.formdefChoice?.clear();
     this.activeDocumentId = null;
@@ -1110,6 +1113,58 @@ export class Workspace {
    */
   getFields(fileId, range, filter) {
     return fieldsOf(this.getFileRecord(fileId), range, filter);
+  }
+
+  /**
+   * Finds fields for the structure view's search: by type (short name, full name, identifier, as
+   * getFields) and by the text the tree shows for them (names of pages, groups, documents and
+   * resources, TLE names and values, NOP texts; case-insensitive, substring). The shown texts are
+   * read once per file and code page choice, then kept.
+   * @param {string} fileId File id.
+   * @param {string} text Text to find.
+   * @returns {Promise<number[]>} Matching rows in file order.
+   */
+  async findFields(fileId, text) {
+    const file = this.getFileRecord(fileId);
+    const q = text.trim();
+    if (!q) return [];
+    const rows = new Set(fieldsOf(file, undefined, { text: q }).map((f) => f.index));
+    const shown = await this.#shownTexts(file);
+    const needle = q.toLowerCase();
+    for (let i = 0; i < shown.rows.length; i++) if (shown.texts[i].includes(needle)) rows.add(shown.rows[i]);
+    return [...rows].sort((a, b) => a - b);
+  }
+
+  /**
+   * The texts the structure tree shows for the fields of a file (lower case), built once per file
+   * and code page choice.
+   * @param {object} file File record.
+   * @returns {Promise<{rows: number[], texts: string[]}>} Rows and their texts.
+   */
+  #shownTexts(file) {
+    const { tle = null, nop = null } = this.codePageOverrides;
+    const key = `${tle}|${nop}`;
+    this.shownTextCache ??= new Map();
+    const cached = this.shownTextCache.get(file.id);
+    if (cached?.key === key) return cached.promise;
+    const promise = (async () => {
+      const { index } = file;
+      const read = sequentialReader(file);
+      const rows = [];
+      const texts = [];
+      for (let row = 0; row < index.count; row++) {
+        if (!hasShownText(index, row)) continue;
+        const s = await shownText(file, row, read, { tle, nop }).catch(() => '');
+        if (s) {
+          rows.push(row);
+          texts.push(s.toLowerCase());
+        }
+      }
+      return { rows, texts };
+    })();
+    this.shownTextCache.set(file.id, { key, promise });
+    promise.catch(() => this.shownTextCache.delete(file.id));
+    return promise;
   }
 
   /**

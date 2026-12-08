@@ -26,7 +26,8 @@
  * the viewer.
  */
 
-import '../components/data-table.js';
+import { textWidths, CELL_PADDING, HEAD_PADDING } from '../components/data-table.js';
+import { autoColumnWidth } from '../column-widths.js';
 import '../components/menu-button.js';
 import '../components/codepage-settings.js';
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
@@ -35,6 +36,11 @@ import { loadPrefs, savePrefs } from '../prefs.js';
 import { saveBlob, tableFileName } from '../download.js';
 import '../components/edit-bar.js';
 import { formDialog, errorText } from '../components/edit-dialog.js';
+
+/** Rows of the file whose values set the automatic column widths. */
+const WIDTH_SAMPLE = 200;
+/** Column widths kept per column (TLE name), the most recent first; older ones are dropped. */
+const KEPT_WIDTHS = 300;
 
 /** Columns before the TLE names: page information, no TLEs (each can be hidden). */
 const FIXED = ['pages', 'owner', 'level'];
@@ -125,6 +131,12 @@ export class TleBrowser extends HTMLElement {
     this.table.addEventListener('select', (e) => e.detail.row?.firstPage && this.dispatchEvent(new CustomEvent('pageselect', { detail: { page: e.detail.row.firstPage } })));
     this.table.addEventListener('activate', (e) => e.detail.row?.firstPage && this.dispatchEvent(new CustomEvent('openpage', { detail: { page: e.detail.row.firstPage } })));
     this.table.addEventListener('sortchange', () => this.#filter());
+    // A width set by dragging (or fitted by a double click) is kept per column, also for other files.
+    this.table.addEventListener('columnresize', (e) => {
+      const kept = { [e.detail.key]: e.detail.width, ...loadPrefs().tleColumnWidths };
+      kept[e.detail.key] = e.detail.width;
+      savePrefs({ tleColumnWidths: Object.fromEntries(Object.entries(kept).slice(0, KEPT_WIDTHS)) });
+    });
     applyTranslations(this);
     onLanguageChange(() => this.#show());
   }
@@ -160,8 +172,14 @@ export class TleBrowser extends HTMLElement {
     const id = this.documentId;
     if (!id) return;
     this.loadedFor = id;
-    const data = await this.client.call('queryTleTable', id, { count: 0 });
+    // The first rows in the file's order also give the automatic column widths.
+    const data = await this.client.call('queryTleTable', id, { count: WIDTH_SAMPLE });
     if (id !== this.documentId) return;
+    if (this.widthsFor !== id) {
+      this.widthsFor = id;
+      this.autoWidths = new Map();
+    }
+    this.sample = data.rows;
     this.data = { columns: data.columns, total: data.total };
     this.#show();
   }
@@ -202,19 +220,39 @@ export class TleBrowser extends HTMLElement {
     this.empty.textContent = d ? t('tle.none') : '';
     if (!d) return;
     const widths = { owner: 160, level: 110, pages: 80 };
+    const kept = loadPrefs().tleColumnWidths;
     // The owner's columns are no TLEs and cannot be edited: drawn apart from the TLE columns,
     // with a separator after the last one shown.
     const fixed = FIXED.filter((key) => !this.hidden_.has(key));
     const columns = [
       ...fixed.map((key, i) => ({
-        key, label: t(`tleBrowser.col.${key}`), width: widths[key],
+        key, label: t(`tleBrowser.col.${key}`), width: kept[key] ?? widths[key],
         className: `fixed-col${key === 'pages' ? ' num' : ''}${i === fixed.length - 1 ? ' last-fixed' : ''}`,
       })),
-      ...d.columns.map((name) => ({ key: `tle:${name}`, label: name, width: Math.min(320, Math.max(110, name.length * 9 + 40)) })),
+      ...d.columns.map((name) => ({ key: `tle:${name}`, label: name, width: kept[`tle:${name}`] ?? this.#autoWidth(name) })),
     ].filter((c) => !this.hidden_.has(c.key));
     this.table.setColumns(columns);
     this.#filter();
     this.#fillColumnsMenu();
+  }
+
+  /**
+   * The automatic width of a TLE column from the first rows of the file (column-widths.js); kept
+   * while the file is shown, so edits do not make the columns jump.
+   * @param {string} name TLE name.
+   * @returns {number} Width in CSS pixels.
+   */
+  #autoWidth(name) {
+    let w = this.autoWidths.get(name);
+    if (w === undefined) {
+      const cellFont = getComputedStyle(this.table.list ?? this.table).font;
+      const headFont = `700 12.5px ${getComputedStyle(this.table).fontFamily}`;
+      const title = textWidths([name], headFont)[0] + HEAD_PADDING;
+      const sample = (this.sample ?? []).map((r) => r.values[name]);
+      w = autoColumnWidth(sample, title, (texts) => textWidths(texts, cellFont), CELL_PADDING);
+      this.autoWidths.set(name, w);
+    }
+    return w;
   }
 
   /** @returns {{filter: string, sort: object|null}} The current view: search box and sort column. */
