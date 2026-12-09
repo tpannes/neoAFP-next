@@ -1,4 +1,9 @@
-# neoAFP
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/viewer/assets/logos/neoafp-logo-dark.svg">
+    <img src="src/viewer/assets/logos/neoafp-logo.svg" alt="neoAFP" width="400">
+  </picture>
+</h1>
 
 A modern, web-based viewer for AFP (Advanced Function Presentation, MO:DCA) documents and their
 resources: AFP files, page segments, overlays and fonts. Everything runs in the browser; files
