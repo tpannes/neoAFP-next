@@ -11,8 +11,10 @@
  * "Triplets").
  */
 
+import { MAX_SF_LENGTH } from '../modca/reader.js';
+
 /** Largest structured field length (introducer length field). */
-export const MAX_FIELD_LENGTH = 32767;
+export const MAX_FIELD_LENGTH = MAX_SF_LENGTH;
 /** Introducer size without X'5A' (length, identifier, flags, reserved). */
 const INTRODUCER = 8;
 /** Largest triplet (one-byte length). */

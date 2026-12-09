@@ -141,7 +141,7 @@ export function parseIoca(segment) {
         Object.assign(target ?? state, st);
         break;
       }
-      case 0x8c: current = newPart(state); break;
+      case 0x8c: current = newPart({ ...state, tile: true }); break;
       case 0x8d: if (current) image.parts.push(current); current = null; break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
       case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); current.relres = body.length > 8 && body[8] === 2 ? 2 : 1; } break;
@@ -546,18 +546,23 @@ export async function readIocaImage(file, row, options = {}) {
 
 /**
  * Fills in image sizes given as zero (IOCA "Image Size", Table 28): JPEG data carries its size
- * in the frame header; for IBM MMR, G3 and G4 an unknown height is taken from the image (the
- * IDD size, filled in before), the decoder stops at the end of the data.
+ * in the frame header, and that size is used even when the Image Size parameter gives another
+ * one (EC-9401: "the size detected from the image data is used"); for an untiled JPEG image it
+ * is also the image size, not the IDD presentation space filled in before. For IBM MMR, G3 and
+ * G4 an unknown height is taken from the image (the IDD size, filled in before), the decoder
+ * stops at the end of the data.
  * @param {{width: number, height: number, parts: object[]}} image Parsed image (changed in place).
  * @returns {void}
  */
 export function fillUnknownSizes(image) {
+  const untiled = image.parts.length === 1 && !image.parts[0].tile;
   for (const p of image.parts) {
-    if ((!p.width || !p.height) && p.compression === 0x83) {
+    if (p.compression === 0x83) {
       const sof = jpegFrameSize(p.bandData.size ? concat([...p.bandData.values()].flat()) : p.data);
-      if (sof) {
-        p.width ||= sof.width;
-        p.height ||= sof.height;
+      if (sof?.width && sof?.height) {
+        p.width = sof.width;
+        p.height = sof.height;
+        if (untiled) Object.assign(image, { width: sof.width, height: sof.height });
       }
     }
     p.width ||= image.width;

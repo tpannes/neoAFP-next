@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "リソース {name} が複数あります。{chosen} を使用します",
     "diagnostic.fontSubstituted": "{file}: フォント {name} が使用できないため、代替フォントを使用します",
     "diagnostic.truncated": "{file}: 読み込みが途中で停止しました（{reason}）。それまでの内容を表示します",
+    "diagnostic.fieldTooLong": "{file}: {count} 個の structured field が MO:DCA の上限 32,767 バイトを超えています。そのまま読み込みました",
     "diagnostic.decodeFailed": "{file}: 読み込めませんでした: {reason}",
     "diagnostic.unsupportedFileKind": "{file}: {kind} – {reason}",
     "error.workerFailed": "バックグラウンドの読み込みが予期せず停止しました: {message}",

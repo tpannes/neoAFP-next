@@ -34,3 +34,12 @@ test('defaults are the initial attributes and the drawing default', () => {
   const [plain] = runGoca(splitOrders(Uint8Array.from(line)), ctx([]));
   assert.deepEqual([plain.stroke, plain.lineWidth], ['#000000', 14.4]);
 });
+
+test('GSFLW X\'0000\' returns to the drawing default line width (conformance review finding 11)', () => {
+  const widths = (defaults, ...orders) => runGoca(splitOrders(Uint8Array.from(orders.flat())), ctx(defaults)).map((i) => i.lineWidth);
+  // Without SCD: GSFLW 2.5, then GSFLW 0 back to the normal width.
+  assert.deepEqual(widths([], line, [0x11, 0x02, 0x02, 0x80], line, [0x11, 0x02, 0x00, 0x00], line), [14.4, 36, 14.4]);
+  // SCD line width 3 × normal width 30: GSFLW 0 returns to 90, not to the standard default.
+  const { defaults } = readGdd(Uint8Array.of(0x21, 0x05, 0x01, 0x40, 0x00, 0x80, 0x03, 0x21, 0x06, 0x11, 0x80, 0x00, 0x80, 0x00, 30));
+  assert.deepEqual(widths(defaults, [0x11, 0x02, 0x01, 0x00], line, [0x11, 0x02, 0x00, 0x00], line), [30, 90]);
+});

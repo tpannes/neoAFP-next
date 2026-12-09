@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "Resource {name} exists more than once; using {chosen}",
     "diagnostic.fontSubstituted": "{file}: font {name} not available; a substitute font is used",
     "diagnostic.truncated": "{file}: reading stopped early ({reason}); everything before is shown",
+    "diagnostic.fieldTooLong": "{file}: {count} {count|structured field is|structured fields are} longer than the MO:DCA limit of 32,767 bytes; read anyway",
     "diagnostic.decodeFailed": "{file}: could not be read: {reason}",
     "diagnostic.unsupportedFileKind": "{file}: {kind} — {reason}",
     "error.workerFailed": "The background reader stopped unexpectedly: {message}",

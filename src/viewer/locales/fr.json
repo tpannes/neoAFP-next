@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "La ressource {name} existe plusieurs fois ; {chosen} est utilisée",
     "diagnostic.fontSubstituted": "{file} : police {name} non disponible ; une police de remplacement est utilisée",
     "diagnostic.truncated": "{file} : lecture interrompue ({reason}) ; tout ce qui précède est affiché",
+    "diagnostic.fieldTooLong": "{file} : {count} {count|structured field dépasse|structured fields dépassent} la limite MO:DCA de 32 767 octets ; lu quand même",
     "diagnostic.decodeFailed": "{file} : lecture impossible : {reason}",
     "diagnostic.unsupportedFileKind": "{file} : {kind} – {reason}",
     "error.workerFailed": "La lecture en arrière-plan s’est arrêtée de façon inattendue : {message}",

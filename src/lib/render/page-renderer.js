@@ -16,7 +16,7 @@ import {
 } from '../modca/structures.js';
 import { toPageUnits } from '../modca/bytes.js';
 import { OID_METADATA } from '../objcontainer/object-types.js';
-import { runPtoca, extendedColor, COLOR_OF_MEDIUM } from '../ptoca/ptoca.js';
+import { runPtoca, extendedColor, COLOR_OF_MEDIUM, textToSpace } from '../ptoca/ptoca.js';
 import { extendedColorSpec, colorSpecField } from './color-spec.js';
 import { findTestPrint } from './test-print.js';
 import { placeItems } from './transform.js';
@@ -315,13 +315,6 @@ async function areaBackground(file, row, env, origin) {
 }
 
 /**
- * Unit vector of a direction in degrees (y grows downwards).
- * @param {number} deg Direction.
- * @returns {[number, number]} x and y component.
- */
-const dir = (deg) => [Math.round(Math.cos((deg * Math.PI) / 180) * 1e9) / 1e9, Math.round(Math.sin((deg * Math.PI) / 180) * 1e9) / 1e9];
-
-/**
  * Maps a text position (inline i, baseline b) to page coordinates.
  * @param {number} i Inline coordinate (page units).
  * @param {number} b Baseline coordinate (page units).
@@ -331,11 +324,8 @@ const dir = (deg) => [Math.round(Math.cos((deg * Math.PI) / 180) * 1e9) / 1e9, M
  * @returns {[number, number]} Page x and y.
  */
 export function textToPage(i, b, iDeg, bDeg, space) {
-  const [ix, iy] = dir(iDeg);
-  const [bx, by] = dir(bDeg);
-  const cornerX = ix < 0 || bx < 0 ? space.width : 0;
-  const cornerY = iy < 0 || by < 0 ? space.height : 0;
-  return [space.x + cornerX + i * ix + b * bx, space.y + cornerY + i * iy + b * by];
+  const [x, y] = textToSpace(i, b, iDeg, bDeg, space.width, space.height);
+  return [space.x + x, space.y + y];
 }
 
 /**
@@ -364,11 +354,12 @@ async function renderText(r, file, row, env, origin) {
     area = await readObjectArea(file, row, env);
   }
   const kx = ptd ? toPageUnits(ptd.xBase, ptd.xUnits) : env.kx;
+  const ky = ptd ? toPageUnits(ptd.yBase, ptd.yUnits) : env.ky;
   const space = {
     x: area?.contentX ?? 0,
     y: area?.contentY ?? 0,
     width: ptd ? ptd.width * kx : (area?.width ?? env.width),
-    height: ptd ? ptd.height * toPageUnits(ptd.yBase, ptd.yUnits) : (area?.height ?? env.height),
+    height: ptd ? ptd.height * ky : (area?.height ?? env.height),
   };
   const place = { dx: origin.x + (area?.x ?? 0), dy: origin.y + (area?.y ?? 0), rotation: area?.rotation ?? 0 };
   const parts = [];
@@ -406,6 +397,8 @@ async function renderText(r, file, row, env, origin) {
   const defaultFont = fonts.values().next().value;
   const { segments, rules } = runPtoca(parts, {
     k: kx,
+    ky,
+    space,
     // Initial color given by an including Include Object (MO:DCA IOB X'4E', e.g. on a page segment).
     defaultColor: env.defaultColor ?? null,
     suppressed: env.suppressed ?? null,

@@ -295,6 +295,12 @@ export class Workspace {
         params: { file: file.path, reason: index.truncatedReason },
       });
     }
+    if (index.overlong?.count) {
+      this.diagnostics.add({
+        severity: 'warning', code: 'fieldTooLong', fileId: file.id, offset: index.overlong.firstAt,
+        params: { file: file.path, count: index.overlong.count },
+      });
+    }
     const unknown = new Map();
     for (let row = 0; row < index.count; row++) {
       const id = index.id[row];

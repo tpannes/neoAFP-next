@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "Resource {name} komt meer dan eens voor; {chosen} wordt gebruikt",
     "diagnostic.fontSubstituted": "{file}: lettertype {name} niet beschikbaar; er wordt een vervangend lettertype gebruikt",
     "diagnostic.truncated": "{file}: lezen voortijdig gestopt ({reason}); alles daarvoor wordt weergegeven",
+    "diagnostic.fieldTooLong": "{file}: {count} {count|structured field is|structured fields zijn} langer dan de MO:DCA-grens van 32.767 bytes; toch gelezen",
     "diagnostic.decodeFailed": "{file}: kon niet worden gelezen: {reason}",
     "diagnostic.unsupportedFileKind": "{file}: {kind} – {reason}",
     "error.workerFailed": "Het lezen op de achtergrond is onverwacht gestopt: {message}",

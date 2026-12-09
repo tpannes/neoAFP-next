@@ -570,7 +570,7 @@ export function runGoca(orders, ctx) {
         break;
       case 0xb2: st.color = extendedColor(d) ?? st.color; st.colorSpec = extendedColorSpec(d) ?? st.colorSpec; break; // GSPCOL (process color)
       case 0x19: st.lineWidth = d[0] || (dflt?.lineWidth ?? 1); break; // GSLW (0 = drawing default)
-      case 0x11: st.lineWidth = d[0] + (d[1] ?? 0) / 256; break; // GSFLW
+      case 0x11: st.lineWidth = d[0] + (d[1] ?? 0) / 256 || (dflt?.lineWidth ?? 1); break; // GSFLW (X'0000' = drawing default)
       case 0x21: [st.x, st.y] = point(d, 0); break; // GSCP
       case 0x22: st.arc = { p: s(d, 0, 2), q: s(d, 2, 2), r: s(d, 4, 2), s: s(d, 6, 2) }; break; // GSAP
       case 0x33: { // GSCC: character cell width and height in GPS units (8-byte form with fractions)
