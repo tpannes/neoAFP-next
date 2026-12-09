@@ -29,6 +29,9 @@ const EOF_MARKER = 0x1a;
 /** Largest trailer of end-of-file markers and separators accepted at the end of a file. */
 const MAX_TRAILER = 4096;
 
+/** Largest SFLength MO:DCA allows (Table 6: 8 to 32,767; the X'5A' is not counted). */
+export const MAX_SF_LENGTH = 32767;
+
 /**
  * @typedef {object} FieldRecord
  * @property {number} offset Byte offset of the X'5A' introducer.
@@ -46,6 +49,8 @@ const MAX_TRAILER = 4096;
  * @property {number|null} truncatedAt Offset where reading stopped early, or null.
  * @property {string|null} truncatedReason Why reading stopped early, or null.
  * @property {boolean} stoppedByVisitor True when the visitor asked to stop.
+ * @property {{count: number, firstAt: number|null}} overlong Fields with an SFLength over
+ *   MAX_SF_LENGTH (read anyway) and the offset of the first one.
  */
 
 /**
@@ -69,6 +74,8 @@ export async function scanFields(source, visit, options = {}) {
   let truncatedReason = null;
   let stoppedByVisitor = false;
   let sawEndOfFileMarker = false;
+  // SFLength over 32,767 breaks the MO:DCA limit (Table 6); such fields are read anyway.
+  const overlong = { count: 0, firstAt: null };
 
   /**
    * Makes sure bytes [from, from + count) are in the buffer, as far as the file has them.
@@ -119,6 +126,10 @@ export async function scanFields(source, visit, options = {}) {
       break;
     }
     const total = len + 1;
+    if (len > MAX_SF_LENGTH) {
+      overlong.count++;
+      overlong.firstAt ??= pos;
+    }
     if (pos + total > size) {
       truncatedAt = pos;
       truncatedReason = 'fieldBeyondEnd';
@@ -150,7 +161,7 @@ export async function scanFields(source, visit, options = {}) {
   }
 
   const recordFormat = sawLineBreak ? 'lineBreaks' : sawPadding ? 'padded' : 'plain';
-  return { fieldCount, recordFormat, truncatedAt, truncatedReason, stoppedByVisitor, sawEndOfFileMarker };
+  return { fieldCount, recordFormat, truncatedAt, truncatedReason, stoppedByVisitor, sawEndOfFileMarker, overlong };
 }
 
 /**

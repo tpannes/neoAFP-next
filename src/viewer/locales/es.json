@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "El recurso {name} existe más de una vez; se usa {chosen}",
     "diagnostic.fontSubstituted": "{file}: la fuente {name} no está disponible; se usa una fuente sustituta",
     "diagnostic.truncated": "{file}: la lectura se detuvo antes de tiempo ({reason}); se muestra todo lo anterior",
+    "diagnostic.fieldTooLong": "{file}: {count} {count|structured field supera|structured fields superan} el límite MO:DCA de 32.767 bytes; se lee de todos modos",
     "diagnostic.decodeFailed": "{file}: no se pudo leer: {reason}",
     "diagnostic.unsupportedFileKind": "{file}: {kind} – {reason}",
     "error.workerFailed": "La lectura en segundo plano se detuvo inesperadamente: {message}",

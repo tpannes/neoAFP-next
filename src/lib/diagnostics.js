@@ -16,6 +16,7 @@ export const DIAGNOSTIC_CODES = Object.freeze({
   duplicateResource: 'diagnostic.duplicateResource',
   fontSubstituted: 'diagnostic.fontSubstituted',
   truncated: 'diagnostic.truncated',
+  fieldTooLong: 'diagnostic.fieldTooLong',
   decodeFailed: 'diagnostic.decodeFailed',
   unsupportedFileKind: 'diagnostic.unsupportedFileKind',
 });

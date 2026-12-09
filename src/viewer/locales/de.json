@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "Ressource {name} ist mehrfach vorhanden; verwendet wird {chosen}",
     "diagnostic.fontSubstituted": "{file}: Schrift {name} nicht verfügbar; eine Ersatzschrift wird verwendet",
     "diagnostic.truncated": "{file}: Lesen vorzeitig beendet ({reason}); alles davor wird angezeigt",
+    "diagnostic.fieldTooLong": "{file}: {count} {count|Structured Field ist|Structured Fields sind} länger als die MO:DCA-Grenze von 32.767 Byte; trotzdem gelesen",
     "diagnostic.decodeFailed": "{file}: konnte nicht gelesen werden: {reason}",
     "diagnostic.unsupportedFileKind": "{file}: {kind} – {reason}",
     "error.workerFailed": "Das Lesen im Hintergrund wurde unerwartet beendet: {message}",

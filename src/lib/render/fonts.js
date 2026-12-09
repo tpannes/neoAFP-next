@@ -153,6 +153,10 @@ export class FontManager {
         cf = await this.#load('codedFont', alias, readCodedFont);
         if (cf) this.#redirected(spec.codedFont, alias);
       }
+      // A double-byte raster coded font has one CFI group per section (X'41'–X'FE', the first
+      // byte of each character code), each with its own character set and code page (FOCA CFI).
+      const sections = !characterSet && !codePage ? (cf?.parts ?? []).filter((p) => p.section >= 0x41 && p.section <= 0xfe) : [];
+      if (sections.length > 1) return this.#sectioned(spec, sections, missing);
       if (cf?.parts[0]) {
         characterSet ||= cf.parts[0].fcsName;
         codePage ||= cf.parts[0].cpName;
@@ -178,6 +182,57 @@ export class FontManager {
     // Anamorphic scaling (MO:DCA X'5D'): characters stretched by horizontal / vertical size.
     const stretch = size && width && width !== size ? width / size : 1;
     return this.#afpFont(spec, cp, fcs, em / fcs.unitsPerEm, 'outline', em, adjust, stretch);
+  }
+
+  /**
+   * Builds a handle for a double-byte raster coded font with several sections: each character
+   * code takes the character set and code page of the section its first byte names (the first
+   * section for a code of no section). Glyph metrics and bitmaps come from that section's
+   * character set.
+   * @param {FontSpec} spec Mapping.
+   * @param {{fcsName: string, cpName: string, section: number}[]} parts CFI groups with a section.
+   * @param {{type: string, name: string}[]} missing Collects the missing font resources.
+   * @returns {Promise<object>} Font handle.
+   */
+  async #sectioned(spec, parts, missing) {
+    const sections = new Map();
+    for (const part of parts) {
+      if (!sections.has(part.section)) {
+        sections.set(part.section, await this.#build({ ...spec, codedFont: null, characterSet: part.fcsName, codePage: part.cpName }, missing));
+      }
+    }
+    const handles = [...sections.values()];
+    const first = handles[0];
+    const pick = (code) => sections.get(code >> 8) ?? first;
+    return this.#register({
+      kind: first.kind,
+      fcs: first.fcs,
+      cp: first.cp,
+      scale: first.scale,
+      // Glyph lookups by id (raster bitmaps): the first section that has the glyph, with its
+      // own character set.
+      metrics: {
+        get(id) {
+          for (const h of handles) {
+            const m = h.metrics?.get(id);
+            if (m) return h.fcs === first.fcs ? m : { ...m, fcs: h.fcs };
+          }
+          return undefined;
+        },
+      },
+      descriptor: { ...first.descriptor, name: spec.codedFont, sections: sections.size },
+      baselineIncrement: first.baselineIncrement,
+      underscore: first.underscore,
+      split: (bytes) => splitCodes(bytes, 2),
+      encode: (ch) => {
+        for (const h of handles) {
+          const code = h.encode?.(ch);
+          if (code !== undefined && code !== null) return code;
+        }
+        return null;
+      },
+      glyph: (code) => pick(code).glyph(code),
+    });
   }
 
   /**
@@ -575,7 +630,8 @@ export function rasterGlyphs(handle, gcgids) {
   const out = [];
   for (const id of gcgids) {
     const m = handle.metrics.get(id);
-    const bm = m ? glyphBitmap(handle.fcs, m.pattern) : null;
+    // A glyph of another section of a double-byte font brings its character set.
+    const bm = m ? glyphBitmap(m.fcs ?? handle.fcs, m.pattern) : null;
     if (bm) out.push({ id, ...bm, bits: bm.bits.slice(), a: m.a, baseOffset: m.baseOffset });
   }
   return out;

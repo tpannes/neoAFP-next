@@ -50,7 +50,7 @@ export class FieldIndex {
     this.count = 0;
     this.capacity = 0;
     /** Byte offset of each field's X'5A'. */ this.offset = new Float64Array(0);
-    /** Total length including X'5A' (max. 32768). */ this.length = new Uint16Array(0);
+    /** Total length including X'5A' (32768 when valid, up to 65536 for an over-long field). */ this.length = new Uint32Array(0);
     /** 3-byte identifier. */ this.id = new Uint32Array(0);
     /** Row of the enclosing Begin field, −1 at top level. */ this.parent = new Int32Array(0);
     /** Flag byte of the introducer. */ this.flags = new Uint8Array(0);
@@ -60,6 +60,8 @@ export class FieldIndex {
     /** Rows of all Begin Page fields, in file order. */ this.pages = [];
     /** Offset where reading stopped early, or null. */ this.truncatedAt = null;
     /** Why reading stopped early, or null. */ this.truncatedReason = null;
+    /** Fields longer than the MO:DCA limit (SFLength over 32,767; read anyway) and the first one's offset. */
+    this.overlong = { count: 0, firstAt: null };
     /** Separators found between fields. */ this.recordFormat = 'plain';
     /** End fields without a matching Begin, and Begins closed by a mismatching End. */
     this.pairingProblems = [];
@@ -79,7 +81,7 @@ export class FieldIndex {
       return arr;
     };
     this.offset = copy(Float64Array, this.offset);
-    this.length = copy(Uint16Array, this.length);
+    this.length = copy(Uint32Array, this.length);
     this.id = copy(Uint32Array, this.id);
     this.parent = copy(Int32Array, this.parent);
     this.flags = copy(Uint8Array, this.flags);
@@ -212,6 +214,7 @@ export async function buildFieldIndex(source, options = {}) {
   for (const row of stack) index.pairingProblems.push({ row, problem: 'notClosed' });
   index.truncatedAt = summary.truncatedAt;
   index.truncatedReason = summary.truncatedReason;
+  index.overlong = summary.overlong;
   index.recordFormat = summary.recordFormat;
   return index;
 }

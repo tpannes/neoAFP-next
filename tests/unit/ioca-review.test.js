@@ -83,6 +83,22 @@ test('image sizes given as zero come from the JPEG frame header or the image', a
   assert.equal(g4.parts[0].height, 50);
 });
 
+test('a JPEG image takes its size from the frame header, apart from the IDD space (review finding 6, EC-9401)', async () => {
+  const { fillUnknownSizes } = await import('../../src/lib/ioca/ioca.js');
+  // Frame header of a 48 × 32 JPEG; the IDD presentation space is 100 × 80.
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x20, 0x00, 0x30, 0x03);
+  for (const [w, h] of [[0, 0], [12, 8], [48, 32]]) {
+    // As readIocaImage and renderIoca: an Image Size of zero is first filled from the IDD.
+    const img = { width: w || 100, height: h || 80, parts: [{ width: w, height: h, compression: 0x83, data: jpeg, bandData: new Map() }] };
+    fillUnknownSizes(img);
+    assert.deepEqual([img.width, img.height, img.parts[0].width, img.parts[0].height], [48, 32, 48, 32], `Image Size ${w} × ${h}`);
+  }
+  // A tile keeps the image size; the tile's own size comes from its JPEG data.
+  const tiled = { width: 200, height: 100, parts: [{ width: 64, height: 64, compression: 0x83, data: jpeg, bandData: new Map(), tile: true }] };
+  fillUnknownSizes(tiled);
+  assert.deepEqual([tiled.width, tiled.height, tiled.parts[0].width, tiled.parts[0].height], [200, 100, 48, 32]);
+});
+
 test('replicate and trim repeats the image over the object area, clipped to it', async () => {
   const { replicate } = await import('../../src/lib/ioca/ioca.js');
   const items = replicate({ type: 'image', rect: { x: 100, y: 200, width: 400, height: 300 } }, { x: 100, y: 200, width: 1000, height: 500 });

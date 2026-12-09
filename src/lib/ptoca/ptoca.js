@@ -10,13 +10,61 @@
  * Architecture), "Control Sequences".
  *
  * Positions use the text's inline (I) and baseline (B) axes. All values are converted to page
- * units (1/1440 inch) with the factor `k` given by the caller.
+ * units (1/1440 inch) with the factors given by the caller: the I-axis takes the measurement unit
+ * of the Xp/Yp axis parallel to it, the B-axis the unit of the other one (PTOCA "Measurement
+ * Units", Pragmatics), so the factor of each axis follows the text orientation.
  */
 
 import { ocaColorSpec, extendedColorSpec } from '../render/color-spec.js';
 import { u, s, orientation } from '../modca/bytes.js';
 import { colorComponents, signedComponent } from '../render/color-components.js';
 import { specTable, shortNames } from '../spec-table.js';
+
+/**
+ * Unit direction of an axis given in degrees (clockwise from the Xp-axis, Yp pointing down).
+ * @param {number} deg Direction.
+ * @returns {[number, number]} Xp and Yp components.
+ */
+const axis = (deg) => [Math.round(Math.cos((deg * Math.PI) / 180) * 1e9) / 1e9, Math.round(Math.sin((deg * Math.PI) / 180) * 1e9) / 1e9];
+
+/**
+ * Maps a text position (inline i, baseline b) to Xp/Yp coordinates of the text space. The I,B
+ * origin lies in the corner of the space the two axes start from (PTOCA "Location of I,B Origin").
+ * @param {number} i Inline coordinate.
+ * @param {number} b Baseline coordinate.
+ * @param {number} iDeg Inline direction.
+ * @param {number} bDeg Baseline direction.
+ * @param {number} width Xp-extent of the space.
+ * @param {number} height Yp-extent of the space.
+ * @returns {[number, number]} Xp and Yp.
+ */
+export function textToSpace(i, b, iDeg, bDeg, width, height) {
+  const [ix, iy] = axis(iDeg);
+  const [bx, by] = axis(bDeg);
+  const cornerX = ix < 0 || bx < 0 ? width : 0;
+  const cornerY = iy < 0 || by < 0 ? height : 0;
+  return [cornerX + i * ix + b * bx, cornerY + i * iy + b * by];
+}
+
+/**
+ * Maps Xp/Yp coordinates of the text space to a text position (inverse of textToSpace).
+ * @param {number} x Xp.
+ * @param {number} y Yp.
+ * @param {number} iDeg Inline direction.
+ * @param {number} bDeg Baseline direction.
+ * @param {number} width Xp-extent of the space.
+ * @param {number} height Yp-extent of the space.
+ * @returns {[number, number]|null} Inline and baseline coordinate; null if the axes are parallel.
+ */
+export function spaceToText(x, y, iDeg, bDeg, width, height) {
+  const [ix, iy] = axis(iDeg);
+  const [bx, by] = axis(bDeg);
+  const det = ix * by - bx * iy;
+  if (Math.abs(det) < 1e-9) return null;
+  const dx = x - (ix < 0 || bx < 0 ? width : 0);
+  const dy = y - (iy < 0 || by < 0 ? height : 0);
+  return [(dx * by - bx * dy) / det, (ix * dy - dx * iy) / det];
+}
 
 /** Control sequence types (unchained, even values) handled here. */
 export const CONTROL_SEQUENCE_TABLE = specTable('PTOCA Reference (AFPC-0009-04)', 'Control Sequences', [
@@ -150,7 +198,10 @@ export function labToRgb(l, a, b) {
  * @param {Uint8Array[]} parts Data of the object's Presentation Text Data fields, in order
  *   (the initial text conditions from the text descriptor may come first).
  * @param {object} ctx Context.
- * @param {number} ctx.k Factor from text units to page units.
+ * @param {number} ctx.k Factor from Xp measurement units to page units.
+ * @param {number} [ctx.ky] Factor from Yp measurement units to page units (default `k`).
+ * @param {{width: number, height: number}} [ctx.space] Extents of the text space in page units;
+ *   Set Text Orientation keeps the current position on it (default: no extent).
  * @param {(lid: number) => TextFont} ctx.font Returns the font for a local id.
  * @param {(code: string, params: object) => void} ctx.report Records a problem.
  * @param {{color: string, spec: object|null}|null} [ctx.defaultColor] Initial text color from an
@@ -161,10 +212,18 @@ export function labToRgb(l, a, b) {
  *   in the text's I/B coordinate system).
  */
 export function runPtoca(parts, ctx) {
-  const { k } = ctx;
+  const kx = ctx.k;
+  const ky = ctx.ky ?? ctx.k;
+  const space = ctx.space ?? { width: 0, height: 0 };
   const st = {
     i: 0, b: 0, margin: 0, baselineInc: null, sia: 0, svi: null, lid: 0, color: ctx.defaultColor?.color ?? '#000000', colorSpec: ctx.defaultColor?.spec ?? null,
-    iDeg: 0, bDeg: 90, underscore: false, tbm: 0,
+    iDeg: 0, bDeg: 90, tbm: 0,
+    // Intercharacter adjustment applies between the characters of a word only (PTOCA "SIA"):
+    // inWord after an incrementing character, ended by spaces, BLN, AMI and RMI; noAdjustment
+    // for the character after a non-incrementing one (coupled with it).
+    inWord: false, noAdjustment: false,
+    // Underscore field (USC … USC): bypass flags and the open underscore area.
+    usc: null,
     // Local ID of the open text suppression (BSU … ESU) whose ID is active, else null.
     suppressing: null,
     // Overstrike field (OVS … OVS, T307): character, bypass flags, and the open overstrike area.
@@ -178,6 +237,47 @@ export function runPtoca(parts, ctx) {
 
   /** Current font. */
   const font = () => ctx.font(st.lid);
+  /** Page units per measurement unit along the I-axis: the unit of the Xp/Yp axis parallel to it. */
+  const ki = () => (Math.abs(axis(st.iDeg)[0]) >= 0.5 ? kx : ky);
+  /** Page units per measurement unit along the B-axis. */
+  const kb = () => (Math.abs(axis(st.bDeg)[0]) >= 0.5 ? kx : ky);
+  /**
+   * Current baseline increment: SBI or the initial text condition, else the default of the
+   * object's default font; never the active font's (PTOCA "SBI", Note).
+   */
+  const baselineInc = () => st.baselineInc ?? ctx.font(0).baselineIncrement;
+
+  /**
+   * Ends the open underscore area: a solid line from its smallest to its largest inline
+   * coordinate at the established baseline, placed by the font active when it began (PTOCA "USC").
+   * @returns {void}
+   */
+  const uscClose = () => {
+    const a = st.usc;
+    if (!a || a.start === null) return;
+    const { start, end } = a;
+    a.start = null;
+    if (end - start <= 0) return;
+    const us = ctx.font(a.lid).underscore;
+    rules.push({ axis: 'I', i: start, b: a.b + us.position, length: end - start, width: us.width,
+      iDeg: a.iDeg, bDeg: a.bDeg, color: a.color, colorSpec: a.colorSpec, part: a.part });
+  };
+
+  /**
+   * Underscores the inline stretch from `from` to `to` (a character with its adjustment, or
+   * white space that is not bypassed): extends the open area, or begins a new one where the
+   * position went back.
+   * @param {number} from Start.
+   * @param {number} to End.
+   * @returns {void}
+   */
+  const uscMark = (from, to) => {
+    const a = st.usc;
+    if (!a || st.suppressing !== null) return;
+    if (a.start !== null && from < a.end - 1e-9) uscClose();
+    if (a.start === null) Object.assign(a, { start: from, end: from, b: st.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec, part });
+    a.end = Math.max(a.end, to);
+  };
 
   /**
    * Starts an overstrike area at the current position, unless one is open.
@@ -212,7 +312,7 @@ export function runPtoca(parts, ctx) {
    * Moves the inline position inside an overstrike field: a backward move or a bypassed kind of
    * move ends the area, other moves are overstruck too.
    * @param {number} to New inline position.
-   * @param {'ami'|'rmi'} kind Absolute or relative move.
+   * @param {'ami'|'rmi'|'glc'} kind Absolute or relative move, or the advance of a glyph chain.
    * @returns {void}
    */
   const moveInline = (to, kind) => {
@@ -221,7 +321,14 @@ export function runPtoca(parts, ctx) {
       if (to < st.i || o.bypass[kind]) ovsClose();
       else o.end = Math.max(o.end, to);
     }
+    // Underscore: forward moves are underscored unless bypassed; a bypassed or backward move
+    // ends the underscore area.
+    if (st.usc) {
+      if (to < st.i || st.usc.bypass[kind]) uscClose();
+      else uscMark(st.i, to);
+    }
     st.i = to;
+    st.inWord = false;
   };
 
   /**
@@ -233,7 +340,7 @@ export function runPtoca(parts, ctx) {
     if (bytes.length === 0) return;
     const f = font();
     const seg = { type: 'text', i: st.i, b: st.b + st.tbm, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec, part, glyphs: [] };
-    if (st.suppressing !== null) ovsClose();
+    if (st.suppressing !== null) { ovsClose(); uscClose(); }
     // Where the characters lie in the part's data (for AFP Tagging byte ranges); null for text
     // that is not in the data as such (repeated strings, alternate text of encrypted data).
     const inPart = partData && bytes.buffer === partData.buffer && bytes.byteOffset >= partData.byteOffset
@@ -243,25 +350,32 @@ export function runPtoca(parts, ctx) {
       const g = f.glyph(code);
       const from = at;
       if (at !== null) at += length ?? 1;
+      const isSpace = g.variableSpace || g.unicode === ' ';
+      // Intercharacter adjustment comes before a character inside a word (not around spaces).
+      const adjustStart = st.i;
+      if (!isSpace && st.inWord && !st.noAdjustment) st.i += st.sia;
+      st.noAdjustment = false;
       // Code page flags (FOCA): a No Presentation character is not drawn, a No Increment
-      // character does not move the position (and gets no intercharacter adjustment).
+      // character does not move the position and is coupled with the next character.
       if (!g.noPresentation) seg.glyphs.push({ id: g.id, unicode: g.unicode, code, di: st.i - seg.i, at: from });
-      if (g.noIncrement) continue;
-      // Overstrike: spaces end the area when the bypass flags say so, other characters open one.
-      const bypassed = st.ovs && st.ovs.bypass.space && (g.variableSpace || g.unicode === ' ');
+      if (g.noIncrement) { st.noAdjustment = true; continue; }
+      // Overstrike and underscore: spaces end the area when the bypass flags say so, other
+      // characters (with their adjustment) are covered.
+      const bypassed = st.ovs && st.ovs.bypass.space && isSpace;
       if (bypassed) ovsClose(); else ovsOpen();
       const advance = g.variableSpace && st.svi !== null ? st.svi : g.advance;
-      st.i += advance + st.sia;
+      const start = st.i;
+      st.i += advance;
       if (!bypassed && st.ovs && st.ovs.start !== null) st.ovs.end = Math.max(st.ovs.end, st.i);
+      if (st.usc) {
+        if (isSpace && st.usc.bypass.space) uscClose();
+        else uscMark(Math.min(adjustStart, start), st.i);
+      }
+      st.inWord = !isSpace;
     }
     // Suppressed text (BSU/ESU, T284): positions move on as if it were there, nothing is drawn.
     if (st.suppressing !== null) return;
     segments.push(seg);
-    if (st.underscore) {
-      const us = f.underscore;
-      rules.push({ axis: 'I', i: seg.i, b: seg.b + us.position, length: st.i - seg.i, width: us.width,
-        iDeg: st.iDeg, bDeg: st.bDeg, color: st.color, colorSpec: st.colorSpec, part });
-    }
   };
 
   /**
@@ -272,21 +386,26 @@ export function runPtoca(parts, ctx) {
    */
   const control = (type, d) => {
     switch (type) {
-      case 0xc0: st.margin = u(d, 0, 2) * k; break; // SIM
-      case 0xc2: st.sia = (d[2] === 1 ? -1 : 1) * u(d, 0, 2) * k; break; // SIA
-      case 0xc4: st.svi = u(d, 0, 2) * k; break; // SVI
-      case 0xc6: moveInline(u(d, 0, 2) * k, 'ami'); break; // AMI
-      case 0xc8: moveInline(st.i + s(d, 0, 2) * k, 'rmi'); break; // RMI
-      case 0xd0: st.baselineInc = u(d, 0, 2) * k; break; // SBI
-      // Baseline moves and new lines end an overstrike area.
-      case 0xd2: ovsClose(); st.b = u(d, 0, 2) * k; break; // AMB
-      case 0xd4: ovsClose(); st.b += s(d, 0, 2) * k; break; // RMB
-      case 0xd8: ovsClose(); st.i = st.margin; st.b += st.baselineInc ?? font().baselineIncrement; break; // BLN
+      case 0xc0: st.margin = u(d, 0, 2) * ki(); break; // SIM
+      case 0xc2: st.sia = (d[2] === 1 ? -1 : 1) * u(d, 0, 2) * ki(); break; // SIA
+      case 0xc4: st.svi = u(d, 0, 2) * ki(); break; // SVI
+      case 0xc6: moveInline(u(d, 0, 2) * ki(), 'ami'); break; // AMI
+      case 0xc8: moveInline(st.i + s(d, 0, 2) * ki(), 'rmi'); break; // RMI
+      case 0xd0: st.baselineInc = u(d, 0, 2) * kb(); break; // SBI
+      // Baseline moves and new lines end overstrike and underscore areas.
+      case 0xd2: ovsClose(); uscClose(); st.b = u(d, 0, 2) * kb(); break; // AMB
+      case 0xd4: ovsClose(); uscClose(); st.b += s(d, 0, 2) * kb(); break; // RMB
+      case 0xd8: ovsClose(); uscClose(); st.i = st.margin; st.b += baselineInc(); st.inWord = false; break; // BLN
       case 0xda: text(d); break; // TRN
       case 0xe4: case 0xe6: { // DIR, DBR
-        const length = s(d, 0, 2) * k;
-        const width = d.length >= 4 ? (s(d, 2, 2) + (d[4] ?? 0) / 256) * k : 0;
-        if (st.suppressing === null) rules.push({ axis: type === 0xe4 ? 'I' : 'B', i: st.i, b: st.b, length, width, iDeg: st.iDeg, bDeg: st.bDeg, color: st.color, colorSpec: st.colorSpec, part });
+        // DIR: length along I, width along B; DBR the other way round.
+        const [kl, kw] = type === 0xe4 ? [ki(), kb()] : [kb(), ki()];
+        // A length or width of zero draws nothing (PTOCA "DIR", Pragmatics); without RWIDTH, or
+        // with the default indicator, the receiver default: the active font's underscore width.
+        const length = s(d, 0, 2) * kl;
+        const given = d.length >= 5 && !(d[2] === 0xff && d[3] === 0xff && d[4] === 0xff);
+        const width = given ? (s(d, 2, 2) + d[4] / 256) * kw : font().underscore.width;
+        if (st.suppressing === null && length !== 0 && width !== 0) rules.push({ axis: type === 0xe4 ? 'I' : 'B', i: st.i, b: st.b, length, width, iDeg: st.iDeg, bDeg: st.bDeg, color: st.color, colorSpec: st.colorSpec, part });
         break;
       }
       case 0xee: { // RPS: repeat a string until the given byte length is filled
@@ -299,16 +418,38 @@ export function runPtoca(parts, ctx) {
         }
         break;
       }
-      case 0xf0: st.lid = d[0]; break; // SCFL
-      case 0xf6: ovsClose(); st.iDeg = orientation(u(d, 0, 2)); st.bDeg = orientation(u(d, 2, 2)); break; // STO
-      case 0x74: st.color = NAMED_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); break; // STC
-      case 0x80: st.color = extendedColor(d) ?? st.color; st.colorSpec = extendedColorSpec(d) ?? st.colorSpec; break; // SEC
-      case 0x76: st.underscore = d[0] !== 0; break; // USC (bypass flags; 0 = off)
+      case 0xf0: uscClose(); st.lid = d[0]; break; // SCFL (the underscore goes on with the new font's position)
+      case 0xf6: { // STO: the current presentation position (an Xp,Yp point) stays, Ic and Bc are
+        // taken anew in the new axes (PTOCA "STO", Pragmatics); the temporary baseline offset stays.
+        ovsClose();
+        uscClose();
+        const iDeg = orientation(u(d, 0, 2));
+        const bDeg = orientation(u(d, 2, 2));
+        const [x, y] = textToSpace(st.i, st.b + st.tbm, st.iDeg, st.bDeg, space.width, space.height);
+        const ib = spaceToText(x, y, iDeg, bDeg, space.width, space.height);
+        Object.assign(st, { iDeg, bDeg });
+        if (ib) [st.i, st.b] = [ib[0], ib[1] - st.tbm];
+        break;
+      }
+      case 0x74: uscClose(); st.color = NAMED_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); break; // STC
+      case 0x80: uscClose(); st.color = extendedColor(d) ?? st.color; st.colorSpec = extendedColorSpec(d) ?? st.colorSpec; break; // SEC
+      case 0x76: { // USC: bits 4–7 of BYPSIDEN non-zero begin an underscore field (a new one ends
+        // the previous), zero ends it; X'FF' (default indicator) means X'01', no bypass.
+        uscClose();
+        const flags = d.length && d[0] !== 0xff ? d[0] : 0x01;
+        const all = (flags & 0x01) !== 0;
+        st.usc = (flags & 0x0f) === 0 ? null
+          : { start: null, end: 0, bypass: { rmi: !all && (flags & 0x08) !== 0, ami: !all && (flags & 0x04) !== 0, space: !all && (flags & 0x02) !== 0 } };
+        break;
+      }
       case 0x78: { // TBM
         ovsClose();
+        uscClose();
+        // X'02' subscript: away from the I-axis (+B); X'03' superscript: towards it (-B). Without
+        // INCRMENT (or with the default indicator) half the current baseline increment is used.
         const dir = d[0];
-        const inc = d.length >= 4 ? u(d, 2, 2) * k : 0;
-        st.tbm = dir === 1 ? 0 : dir === 2 ? st.tbm - inc : dir === 3 ? st.tbm + inc : st.tbm;
+        const inc = d.length >= 4 && u(d, 2, 2) !== 0xffff ? u(d, 2, 2) * kb() : baselineInc() / 2;
+        st.tbm = dir === 1 ? 0 : dir === 2 ? st.tbm + inc : dir === 3 ? st.tbm - inc : st.tbm;
         break;
       }
       // BSU: suppression starts if its local ID is active (no nesting: a second BSU is ignored).
@@ -339,7 +480,7 @@ export function runPtoca(parts, ctx) {
         const nameBytes = d.subarray(8 + oidLen, 8 + oidLen + (d[3] ?? 0));
         let name = '';
         for (let x = 0; x + 1 < nameBytes.length; x += 2) name += String.fromCharCode((nameBytes[x] << 8) | nameBytes[x + 1]);
-        glc = { advance: s(d, 0, 2) * k, start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null,
+        glc = { advance: s(d, 0, 2) * ki(), start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null,
           at: partData && d.buffer === partData.buffer ? d.byteOffset - partData.byteOffset - 2 : null };
         break;
       }
@@ -348,12 +489,12 @@ export function runPtoca(parts, ctx) {
         break;
       case 0x8c: // GAR: advance of each glyph from the start of the chain (i-direction)
         if (glc) {
-          glc.last.forEach((id, x) => glc.glyphs.push({ id, di: (d.length >= 4 + 2 * x ? u(d, 2 + 2 * x, 2) : 0) * k, db: 0 }));
+          glc.last.forEach((id, x) => glc.glyphs.push({ id, di: (d.length >= 4 + 2 * x ? u(d, 2 + 2 * x, 2) : 0) * ki(), db: 0 }));
           glc.group = glc.glyphs.length - glc.last.length;
         }
         break;
       case 0x8e: // GOR: offsets from the baseline, positive towards the i-axis
-        if (glc) glc.last.forEach((_, x) => { const g = glc.glyphs[glc.group + x]; if (g) g.db = -s(d, 2 + 2 * x, 2) * k || 0; });
+        if (glc) glc.last.forEach((_, x) => { const g = glc.glyphs[glc.group + x]; if (g) g.db = -s(d, 2 + 2 * x, 2) * kb() || 0; });
         break;
       case 0x6a: break; // UCT: its code points are handled by the main loop
       default: unknown.add(type);
@@ -417,13 +558,15 @@ export function runPtoca(parts, ctx) {
           segments.push({ type: 'glyphRun', i: glc.start, b: glc.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec,
             part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id, at: glc.at })), glyphRun: { name: glc.name }, text: unicode });
         }
-        if (glc.advance) moveInline(st.i + glc.advance, 'rmi');
+        // The chain's advance covers characters: overstruck and underscored, never bypassed.
+        if (glc.advance) moveInline(st.i + glc.advance, 'glc');
         glc = null;
       }
     }
     if (!chained) text(data.subarray(textStart, data.length));
   }
-  ovsClose(); // the end of the text object ends an overstrike field
+  ovsClose(); // the end of the text object ends overstrike and underscore fields
+  uscClose();
   for (const type of unknown) ctx.report('unsupportedObject', { reason: `PTOCA control sequence X'${type.toString(16).toUpperCase()}'` });
   if (encrypted) ctx.report('unsupportedObject', { reason: 'PTOCA encrypted text (ENC) is not decrypted; its alternate text (SEA), if any, is shown' });
   return { segments, rules };

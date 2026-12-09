@@ -112,6 +112,7 @@
     "diagnostic.duplicateResource": "资源 {name} 存在多份；使用 {chosen}",
     "diagnostic.fontSubstituted": "{file}：字体 {name} 不可用；使用替代字体",
     "diagnostic.truncated": "{file}：读取提前停止（{reason}）；显示此前的全部内容",
+    "diagnostic.fieldTooLong": "{file}：{count} 个 structured field 超过 MO:DCA 上限 32,767 字节；仍已读取",
     "diagnostic.decodeFailed": "{file}：无法读取：{reason}",
     "diagnostic.unsupportedFileKind": "{file}：{kind} – {reason}",
     "error.workerFailed": "后台读取意外停止：{message}",

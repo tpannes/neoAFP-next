@@ -130,6 +130,8 @@ const CP1303 = (() => {
  * @property {number|null} height Total bar height in page units, or null for the default.
  * @property {number|null} ratio WE:NE ratio, or null for the default.
  * @property {number} desiredWidth Desired symbol width in page units (0 = not specified).
+ * @property {{width: number|null, height: number|null}} extent Bar code presentation space in page
+ *   units (null: the controlling environment's area).
  */
 
 /**
@@ -172,6 +174,9 @@ export function readBsd(d) {
     height: elementHeight === 0xffff ? null : elementHeight * unit * (d[20] || 1),
     ratio: wideToNarrow(u(d, 21, 2)),
     desiredWidth: u(d, 10, 2) * unit,
+    // Bar code presentation space (bytes 6–9) in page units; X'FFFF' (null): the controlling
+    // environment's area.
+    extent: { width: u(d, 6, 2) === 0xffff ? null : u(d, 6, 2) * unit, height: u(d, 8, 2) === 0xffff ? null : u(d, 8, 2) * unit },
     // Local id of the HRI font (byte 14); X'FF' = the device's default font (T420).
     hriFont: d[14] === 0xff ? null : d[14],
   };
@@ -757,7 +762,8 @@ export function moduleWidth(bsd, requested, modules, pel) {
  * @param {import('./symbologies/linear.js').LinearSymbol & {bearer?: string}} sym Symbol.
  * @param {BarcodeDescriptor} bsd Descriptor.
  * @param {ReturnType<typeof readBsa>} bsa Symbol data.
- * @param {(x: number, y: number) => [number, number]} place Presentation space → page.
+ * @param {((x: number, y: number) => [number, number]) & {hri?: Function}} place Presentation space → page
+ *   (`hri`, if given, places HRI text: it is not part of the presentation space check).
  * @param {number} rotation Rotation for text.
  * @param {{sourceField: number, fileId: string}} src Source of the items.
  * @returns {object[]} Items.
@@ -834,7 +840,7 @@ export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
       } else {
         y = H + X + 0.8 * size; // below (default)
       }
-      const [px, py] = place(ox + x, oy + y);
+      const [px, py] = (place.hri ?? place)(ox + x, oy + y);
       items.push({
         type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
         font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: h.text, ...src,
@@ -895,7 +901,8 @@ function matrixModule(sym, bsd) {
  * @param {import('./symbologies/qrcode.js').MatrixSymbol} sym Symbol.
  * @param {BarcodeDescriptor} bsd Descriptor.
  * @param {ReturnType<typeof readBsa>} bsa Symbol data.
- * @param {(x: number, y: number) => [number, number]} place Presentation space → page.
+ * @param {((x: number, y: number) => [number, number]) & {hri?: Function}} place Presentation space → page
+ *   (`hri`, if given, places HRI text: it is not part of the presentation space check).
  * @param {{sourceField: number, fileId: string}} src Source of the items.
  * @param {number} [rotation] Rotation for HRI text.
  * @returns {object[]} Items.
@@ -924,7 +931,7 @@ export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
     const H = tops[tops.length - 1];
     const x = bsa.suppress ? 0 : (sym.cols * X) / 2 - run.width / 2;
     const y = bsa.suppress ? 0 : bsa.position === 2 ? -X - 0.2 * size : H + X + 0.8 * size;
-    const [px, py] = place(ox + x, oy + y);
+    const [px, py] = (place.hri ?? place)(ox + x, oy + y);
     items.push({
       type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
       font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: sym.hri, ...src,
@@ -941,7 +948,8 @@ export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
  * @param {import('./symbologies/postal.js').PostalSymbol} sym Symbol.
  * @param {BarcodeDescriptor} bsd Descriptor.
  * @param {ReturnType<typeof readBsa>} bsa Symbol data.
- * @param {(x: number, y: number) => [number, number]} place Presentation space → page.
+ * @param {((x: number, y: number) => [number, number]) & {hri?: Function}} place Presentation space → page
+ *   (`hri`, if given, places HRI text: it is not part of the presentation space check).
  * @param {number} rotation Rotation for text.
  * @param {{sourceField: number, fileId: string}} src Source of the items.
  * @returns {object[]} Items.
@@ -978,7 +986,7 @@ export function layoutPostal(sym, bsd, bsa, place, rotation, src) {
     const x = width / 2 - run.width / 2;
     const above = bsa.position === 2 || (sym.hriAbove && bsa.position !== 1);
     const y = above ? -0.05 * 1440 - 0.2 * size : H + 0.05 * 1440 + 0.8 * size;
-    const [px, py] = place(ox + x, oy + y);
+    const [px, py] = (place.hri ?? place)(ox + x, oy + y);
     items.push({
       type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
       font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: sym.hri, ...src,
@@ -998,7 +1006,8 @@ const MAXI_RINGS = [[0.5774, 1.3359], [2.1058, 2.8644], [3.6229, 4.3814]];
  * @param {{modules: Uint8Array}} sym Symbol.
  * @param {BarcodeDescriptor} bsd Descriptor.
  * @param {ReturnType<typeof readBsa>} bsa Symbol data.
- * @param {(x: number, y: number) => [number, number]} place Presentation space → page.
+ * @param {((x: number, y: number) => [number, number]) & {hri?: Function}} place Presentation space → page
+ *   (`hri`, if given, places HRI text: it is not part of the presentation space check).
  * @param {{sourceField: number, fileId: string}} src Source of the items.
  * @returns {object[]} Items.
  */
@@ -1087,7 +1096,25 @@ async function renderBarcode(r, file, row, env, origin, areaOverride = null) {
     }
   }
   const name = BARCODE_TYPES[bsd.type] ?? `type X'${bsd.type.toString(16).toUpperCase().padStart(2, '0')}'`;
-  const place = placer(at, area.rotation ?? 0);
+  const turn = placer(at, area.rotation ?? 0);
+  // The layouts place every point through `place`; it records the box of the symbol's bars and
+  // modules in bar code presentation space coordinates. The HRI is not part of the check: its
+  // size depends on the device font (often a substitute here), so it would give false alarms.
+  let box;
+  const place = Object.assign((x, y) => {
+    box = { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) };
+    return turn(x, y);
+  }, { hri: turn });
+  /**
+   * Whether the symbol lies inside the bar code presentation space (BSD bytes 6–9).
+   * @returns {boolean} True if inside (or nothing was placed).
+   */
+  const inside = () => {
+    const { width, height } = bsd.extent;
+    const tolerance = 1e-6;
+    return box.x0 > box.x1 || (box.x0 >= -tolerance && box.y0 >= -tolerance
+      && (width === null || box.x1 <= width + tolerance) && (height === null || box.y1 <= height + tolerance));
+  };
   const items = [];
   // A BDA split over several fields (segmentation flag X'20') is one symbol's data.
   for (const f of mergeSegments(fields.filter((x) => x.id === BDA), file.index)) {
@@ -1108,17 +1135,27 @@ async function renderBarcode(r, file, row, env, origin, areaOverride = null) {
     }
     const src = { sourceField: f.row, fileId: file.id };
     const rotation = area.rotation ?? 0;
+    box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const symbolItems = [];
     if (sym.images) {
       // QR Code with Image: the images before or after the symbol; the symbol may be left out.
       if (bsa.suppress) continue;
       const images = await renderQrImages(r, file, env, sym, bsd, { ...bsa, row: f.row }, qrImageResources(fields), at, rotation,
         (reason, code) => report(reason, code, f.row));
       const symbol = sym.onlyImages ? [] : layoutMatrix(sym, bsd, bsa, place, src, rotation);
-      items.push(...(sym.imagesFirst ? [...images, ...symbol] : [...symbol, ...images]));
-    } else if (sym.hexagonal) items.push(...layoutMaxiCode(sym, bsd, bsa, place, src));
-    else if (sym.modules) items.push(...layoutMatrix(sym, bsd, bsa, place, src, rotation));
-    else if (sym.bars) items.push(...layoutPostal(sym, bsd, bsa, place, rotation, src));
-    else items.push(...layoutLinear(sym, bsd, bsa, place, rotation, src));
+      symbolItems.push(...(sym.imagesFirst ? [...images, ...symbol] : [...symbol, ...images]));
+    } else if (sym.hexagonal) symbolItems.push(...layoutMaxiCode(sym, bsd, bsa, place, src));
+    else if (sym.modules) symbolItems.push(...layoutMatrix(sym, bsd, bsa, place, src, rotation));
+    else if (sym.bars) symbolItems.push(...layoutPostal(sym, bsd, bsa, place, rotation, src));
+    else symbolItems.push(...layoutLinear(sym, bsd, bsa, place, rotation, src));
+    // A symbol (with its HRI) reaching outside the presentation space: EC-1100, the bar code
+    // object is not processed further; symbols are presented whole or not at all (BCOCA EC-1100).
+    if (!inside()) {
+      report(`${name}: the symbol extends outside the bar code presentation space (EC-1100)`, 'decodeFailed', f.row);
+      items.push(placeholder('decodeFailed'));
+      return items;
+    }
+    items.push(...symbolItems);
   }
   return items;
 }
