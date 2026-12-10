@@ -1,4 +1,9 @@
-# neoAFP
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/viewer/assets/logos/neoafp-logo-dark.svg">
+    <img src="src/viewer/assets/logos/neoafp-logo.svg" alt="neoAFP" width="400">
+  </picture>
+</h1>
 
 A modern, web-based viewer for AFP (Advanced Function Presentation, MO:DCA) documents and their
 resources: AFP files, page segments, overlays and fonts. Everything runs in the browser; files
@@ -43,8 +48,10 @@ How much code was written, how many tokens it took and what it cost up to versio
 - **See the pages as they will be printed.** Text, fonts, images, graphics, bar codes, overlays
   and embedded PDFs appear as on paper. Duplex sheets show front and back side by side, N-up
   sheets show all their pages, or you switch to one page after another. Scroll through the
-  whole document, jump to a page, use the thumbnails, and zoom to the page, to its width or to
-  100 %.
+  whole document, jump to a page, use the thumbnails (resized steplessly with the grip at
+  their edge), and zoom to the page, to its width or to 100 %.
+- **Measure positions.** A millimetre grid lays graph paper over the pages; while it is on, the
+  pointer position is shown in millimetres from the top left corner of the sheet.
 - **Know what is on a page.** The Details panel shows the file at a glance (documents, page
   groups, form definition, missing resources) and everything about the current page: size,
   sheet and side, print settings such as bins and copies, fonts, overlays, page segments,
@@ -62,15 +69,19 @@ How much code was written, how many tokens it took and what it cost up to versio
   the color.
 - **Look inside the data stream.** The structure view shows every structured field and triplet
   as a tree, with decoded parameters and the raw bytes in hex. Find fields by name or
-  identifier, jump to a byte offset, group long runs of like items, and choose the code page
-  for text where the file does not say.
+  identifier, or by the text the tree shows (TLE names and values, NOP texts, names of pages,
+  page groups and resources), jump to a byte offset, group long runs of like items, and choose
+  the code page for text where the file does not say.
 - **Work with index values and comments.** TLEs appear as a table with one row per page group
-  and one column per index name; NOPs as a list with their page, encoding and text. Sort,
-  filter, hide columns or ISIS Papyrus tagging records, and export both as JSON or CSV.
+  and one column per index name; NOPs as a list with their page, encoding and text. Columns
+  fit their content and keep the width you drag them to. Sort, filter, hide columns or ISIS
+  Papyrus tagging records, and export both as JSON or CSV.
 - **Edit index values.** Turn on edit mode for a file to change, delete or add TLEs in the TLE
   browser, for single page groups or thousands at once, also with a plain-text search and
   replace with preview. Edits are always saved as a new file; the original is never
-  changed.
+  changed. A document index in the file is adjusted to the copy, and before saving neoAFP lists
+  the references it cannot adjust (AFP Tagging pointers, links to deleted TLEs, an index kept
+  in a separate file).
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
   EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
   (headings, paragraphs, tables, figures with their alternate text), with each tagged element

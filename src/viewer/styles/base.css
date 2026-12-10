@@ -3404,6 +3404,18 @@ resources-view > .empty-state {
   color: var(--text-muted);
 }
 
+.edit-dialog-notes {
+  display: grid;
+  gap: 4px;
+}
+
+.edit-dialog-notes ul {
+  margin: 0;
+  padding-inline-start: 20px;
+  max-height: 10em;
+  overflow-y: auto;
+}
+
 .edit-field label {
   display: grid;
   gap: 4px;

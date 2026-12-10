@@ -122,6 +122,7 @@ export class TleBrowser extends HTMLElement {
     this.append(bar, this.table, this.empty);
     this.table.cell = (row, key) => this.#cell(row, key);
     this.table.decorate = (span, row, key) => this.#decorate(span, row, key);
+    this.table.describe = (row, key) => this.#describe(row, key);
     // Editing in the cells (edit mode): one field per cell, a dialog where a cell holds several TLEs.
     this.table.canEdit = (row, key) => (this.editing && key.startsWith('tle:') ? (row.multi?.includes(key.slice(4)) ? 'dialog' : 'inline') : false);
     this.table.commitEdit = (row, key, text) => this.#commitCell(row, key.slice(4), text);
@@ -210,6 +211,19 @@ export class TleBrowser extends HTMLElement {
     span.classList.add(`edit-${mark.state}`);
     if (mark.state === 'deleted') span.textContent = mark.before;
     span.title = mark.state === 'added' ? t('tleEdit.added') : t('tleEdit.was', { value: mark.before });
+  }
+
+  /**
+   * The edit mark of a cell in words, for screen readers (T088; the marks are colours).
+   * @param {object} row Row.
+   * @param {string} key Column key.
+   * @returns {string} E.g. "changed, before: A-100", or '' for an unchanged cell.
+   */
+  #describe(row, key) {
+    const mark = key.startsWith('tle:') ? row.edits?.[key.slice(4)] : null;
+    if (!mark) return '';
+    if (mark.state === 'added') return t('tleEdit.added');
+    return `${t(`tleEdit.state.${mark.state}`)}, ${t('tleEdit.was', { value: mark.before })}`;
   }
 
   /** Builds the columns and rows. */
