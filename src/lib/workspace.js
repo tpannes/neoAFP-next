@@ -47,6 +47,7 @@ import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tl
 import { TleTable, pagesWithin } from './meta/tle-table.js';
 import { EditSession } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
+import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
@@ -1376,14 +1377,36 @@ export class Workspace {
   }
 
   /**
-   * Builds the edited copy (FR-004, FR-005, FR-008); the original is only read.
+   * What saving will do besides the pending changes (FR-006, FR-006a): the document index
+   * entries the copy gets adjusted and the references it keeps that the copy may no longer
+   * satisfy.
+   * @param {string} fileId File id.
+   * @returns {Promise<{name: string, indexUpdates: {row: number, values: object[]}[],
+   *   unsatisfiedRefs: {kind: 'indexEntry', row: number, name: string, reason: string}[],
+   *   orphanResources: object[]}>} Summary for the save dialog.
+   */
+  async prepareCopy(fileId) {
+    const file = this.getFileRecord(fileId);
+    const { updates, kept } = await planIndexUpdates(file, this.#session(fileId).fold());
+    return {
+      name: copyName(file.name),
+      indexUpdates: updates.map(({ row, values }) => ({ row, values })),
+      unsatisfiedRefs: kept.map((k) => ({ kind: 'indexEntry', ...k })),
+      orphanResources: [],
+    };
+  }
+
+  /**
+   * Builds the edited copy (FR-004, FR-005, FR-008), with its document index adjusted
+   * (FR-006a); the original is only read.
    * @param {string} fileId File id.
    * @returns {Promise<{blob: Blob, name: string}>} The copy and its suggested name.
    */
   async buildCopy(fileId) {
     const file = this.getFileRecord(fileId);
-    const session = this.#session(fileId);
-    const blob = await assembleCopy(file, session.fold(), {
+    const state = this.#session(fileId).fold();
+    const { updates } = await planIndexUpdates(file, state);
+    const blob = await assembleCopy(file, withIndexUpdates(state, updates), {
       onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
     });
     return { blob, name: copyName(file.name) };

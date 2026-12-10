@@ -144,12 +144,58 @@ export class EditBar extends HTMLElement {
     if (await confirmDialog(t('edit.confirmDiscard', { count: this.state.count }), t('edit.discard'))) await this.#run('discardChanges');
   }
 
+  /**
+   * What saving does to the document index (FR-006, FR-006a): entries adjusted to the copy and
+   * entries kept unchanged, with the reason.
+   * @param {{indexUpdates: object[], unsatisfiedRefs: {name: string, reason: string}[]}} prepared
+   *   Result of prepareCopy.
+   * @returns {HTMLElement|undefined} Notes for the save dialog, or nothing to say.
+   */
+  #indexNotes(prepared) {
+    const kept = prepared.unsatisfiedRefs.filter((r) => r.kind === 'indexEntry');
+    if (!prepared.indexUpdates.length && !kept.length) return undefined;
+    const box = document.createElement('div');
+    box.className = 'edit-dialog-notes';
+    const line = (text) => {
+      const p = document.createElement('p');
+      p.className = 'edit-dialog-intro';
+      p.textContent = text;
+      box.append(p);
+    };
+    if (prepared.indexUpdates.length) line(t('edit.indexAdjusted', { count: prepared.indexUpdates.length }));
+    if (kept.length) {
+      line(t('edit.indexKept', { count: kept.length }));
+      const list = document.createElement('ul');
+      for (const r of kept.slice(0, 10)) {
+        const li = document.createElement('li');
+        const reason = t(`edit.indexReason.${r.reason}`);
+        li.textContent = r.name ? `${r.name}: ${reason}` : reason;
+        list.append(li);
+      }
+      if (kept.length > 10) {
+        const li = document.createElement('li');
+        li.textContent = '…';
+        list.append(li);
+      }
+      box.append(list);
+    }
+    return box;
+  }
+
   /** Saves the copy: asks for the name, builds it in the worker and saves it. */
   async #save() {
     if (!this.state.count) return;
+    let prepared;
+    try {
+      prepared = await this.client.call('prepareCopy', this.fileId);
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+      return;
+    }
     await formDialog({
       title: t('edit.saveTitle'),
       intro: t('edit.saveNote', { count: this.state.count }),
+      body: this.#indexNotes(prepared),
       fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: this.state.copyName }],
       okLabel: t('edit.save'),
       submit: async ({ name }) => {

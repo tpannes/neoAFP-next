@@ -7,7 +7,9 @@
  * core FR-006). Unchanged fields are copied as they are, joined into as few slices of the
  * original as possible (lazy Blob slices, so a file of hundreds of megabytes is never read into
  * memory). A replaced or inserted field is followed by the line break of the field it replaces
- * or follows (CR LF, LF …), without padding: its length differs from the original record. Bytes
+ * or follows (CR LF, LF …), without padding: its length differs from the original record. A
+ * replacement marked `keepGap` (a rewritten index element of the same length) keeps the whole
+ * separator, padding included, so nothing after it moves. Bytes
  * before the first field and after the last one are kept.
  */
 
@@ -35,10 +37,12 @@ export async function copyParts(file, state, options = {}) {
   const parts = [];
   let runStart = 0; // start of the current run of unchanged bytes (from the file start)
   const endOf = (r) => (r + 1 < index.count ? index.offset[r + 1] : size);
-  const gapOf = async (r) => {
+  const gapOf = async (r, whole = false) => {
     const from = index.offset[r] + index.length[r];
     const to = endOf(r);
-    return to > from ? lineBreaksOf(await source.read(from, to - from)) : new Uint8Array(0);
+    if (to <= from) return new Uint8Array(0);
+    const gap = await source.read(from, to - from);
+    return whole ? gap : lineBreaksOf(gap);
   };
   const flush = (to) => {
     if (to > runStart) parts.push(source.slice(runStart, to));
@@ -53,7 +57,7 @@ export async function copyParts(file, state, options = {}) {
       flush(index.offset[r]);
       if (change.op === 'replace') {
         parts.push(change.bytes);
-        const gap = await gapOf(r);
+        const gap = await gapOf(r, change.keepGap);
         if (gap.length) parts.push(gap);
       }
       runStart = endOf(r);
@@ -72,6 +76,79 @@ export async function copyParts(file, state, options = {}) {
   flush(size);
   options.onProgress?.(index.count, index.count);
   return parts;
+}
+
+/**
+ * Where the fields of the original end up in the copy, without building it (document index
+ * rewrite, FR-006a). The copy is laid out as copyParts writes it: a changed row q changes the
+ * bytes after it by (its new bytes − its old field and separator) plus the fields inserted
+ * after it, and the field count by (−1 if removed) plus its inserts.
+ * @param {object} file File record (`index`, `byteSource`).
+ * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
+ * @returns {Promise<{start: (row: number) => number, ordinal: (row: number) => number,
+ *   length: (row: number) => number, removed: (row: number) => boolean}>} For an original row:
+ *   byte offset of its X'5A' in the copy, its position among the copy's fields (0-based), its
+ *   length in the copy (X'5A' included), and whether the copy leaves it out.
+ */
+export async function copyLayout(file, state) {
+  const { index, byteSource: source } = file;
+  const size = source.size;
+  const endOf = (r) => (r + 1 < index.count ? index.offset[r + 1] : size);
+  const gapOf = async (r) => {
+    const from = index.offset[r] + index.length[r];
+    const to = endOf(r);
+    return to > from ? lineBreaksOf(await source.read(from, to - from)).length : 0;
+  };
+  const rows = [...new Set([...state.rows.keys(), ...state.inserts.keys()])].sort((a, b) => a - b);
+  // Running sums after each changed row: bytes and fields the copy gains up to and including it.
+  const bytesAfter = new Float64Array(rows.length);
+  const fieldsAfter = new Float64Array(rows.length);
+  let bytes = 0;
+  let fields = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const change = state.rows.get(r);
+    const added = state.inserts.get(r) ?? [];
+    const gap = change?.op === 'replace' || added.length ? await gapOf(r) : 0;
+    if (change) {
+      bytes -= endOf(r) - index.offset[r];
+      if (change.op === 'replace') bytes += change.bytes.length + gap;
+      else fields -= 1;
+    }
+    for (const a of added) bytes += a.bytes.length + gap;
+    fields += added.length;
+    bytesAfter[i] = bytes;
+    fieldsAfter[i] = fields;
+  }
+  /** Index of the last changed row before `row`, or −1. */
+  const before = (row) => {
+    let lo = 0;
+    let hi = rows.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid] < row) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found;
+  };
+  return {
+    start: (row) => {
+      const i = before(row);
+      return index.offset[row] + (i < 0 ? 0 : bytesAfter[i]);
+    },
+    ordinal: (row) => {
+      const i = before(row);
+      return row + (i < 0 ? 0 : fieldsAfter[i]);
+    },
+    length: (row) => {
+      const change = state.rows.get(row);
+      return change?.op === 'replace' ? change.bytes.length : index.length[row];
+    },
+    removed: (row) => state.rows.get(row)?.op === 'remove',
+  };
 }
 
 /**
