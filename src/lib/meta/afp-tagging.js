@@ -145,6 +145,17 @@ function scope(file, moRow, page, pageNumberOf) {
 }
 
 /**
+ * The rows an AFPTag counts in (editor reference check, T086): see `scope`.
+ * @param {object} file File record.
+ * @param {number} moRow Row of the Metadata Object.
+ * @param {number} page The AFPTag's page attribute (default 1).
+ * @returns {{from: number, to: number}|null} Rows (inclusive), or null if the page is missing.
+ */
+export function tagScope(file, moRow, page) {
+  return scope(file, moRow, page ?? 1, () => null);
+}
+
+/**
  * Last row of a Begin field's subtree (its End field, or the row itself).
  * @param {object} index Field index.
  * @param {number} row Row.

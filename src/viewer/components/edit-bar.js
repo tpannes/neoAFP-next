@@ -145,15 +145,15 @@ export class EditBar extends HTMLElement {
   }
 
   /**
-   * What saving does to the document index (FR-006, FR-006a): entries adjusted to the copy and
-   * entries kept unchanged, with the reason.
-   * @param {{indexUpdates: object[], unsatisfiedRefs: {name: string, reason: string}[]}} prepared
-   *   Result of prepareCopy.
+   * What saving does besides the changes (FR-006, FR-006a): document index entries adjusted to
+   * the copy, and references that stay unchanged and may not match the copy.
+   * @param {{indexUpdates: object[], unsatisfiedRefs: object[]}} prepared Result of prepareCopy.
    * @returns {HTMLElement|undefined} Notes for the save dialog, or nothing to say.
    */
-  #indexNotes(prepared) {
-    const kept = prepared.unsatisfiedRefs.filter((r) => r.kind === 'indexEntry');
-    if (!prepared.indexUpdates.length && !kept.length) return undefined;
+  #referenceNotes(prepared) {
+    const refs = prepared.unsatisfiedRefs.filter((r) => r.kind !== 'separateIndex');
+    const separate = prepared.unsatisfiedRefs.some((r) => r.kind === 'separateIndex');
+    if (!prepared.indexUpdates.length && !refs.length && !separate) return undefined;
     const box = document.createElement('div');
     box.className = 'edit-dialog-notes';
     const line = (text) => {
@@ -163,23 +163,46 @@ export class EditBar extends HTMLElement {
       box.append(p);
     };
     if (prepared.indexUpdates.length) line(t('edit.indexAdjusted', { count: prepared.indexUpdates.length }));
-    if (kept.length) {
-      line(t('edit.indexKept', { count: kept.length }));
+    if (refs.length) {
+      line(t('edit.refsKept', { count: refs.length }));
       const list = document.createElement('ul');
-      for (const r of kept.slice(0, 10)) {
+      for (const r of refs.slice(0, 20)) {
         const li = document.createElement('li');
-        const reason = t(`edit.indexReason.${r.reason}`);
-        li.textContent = r.name ? `${r.name}: ${reason}` : reason;
+        li.textContent = referenceText(r);
         list.append(li);
       }
-      if (kept.length > 10) {
+      if (refs.length > 20) {
         const li = document.createElement('li');
         li.textContent = '…';
         list.append(li);
       }
       box.append(list);
     }
+    if (separate) line(t('edit.ref.separateIndex'));
     return box;
+  }
+
+  /**
+   * Passes the copy through while it is written and shows how much is written, at most four
+   * times a second (SC-006: progress at least every second; writing hundreds of megabytes takes
+   * seconds).
+   * @param {number} total Size of the copy in bytes.
+   * @returns {TransformStream<Uint8Array, Uint8Array>} The counting stream.
+   */
+  #writeProgress(total) {
+    let done = 0;
+    let shown = 0;
+    return new TransformStream({
+      transform: (chunk, controller) => {
+        done += chunk.byteLength;
+        const now = performance.now();
+        if (now - shown >= 250) {
+          shown = now;
+          this.app.setStatus(t('edit.savingProgress', { percent: total ? Math.floor((done * 100) / total) : 100 }));
+        }
+        controller.enqueue(chunk);
+      },
+    });
   }
 
   /** Saves the copy: asks for the name, builds it in the worker and saves it. */
@@ -195,7 +218,7 @@ export class EditBar extends HTMLElement {
     await formDialog({
       title: t('edit.saveTitle'),
       intro: t('edit.saveNote', { count: this.state.count }),
-      body: this.#indexNotes(prepared),
+      body: this.#referenceNotes(prepared),
       fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: this.state.copyName }],
       okLabel: t('edit.save'),
       submit: async ({ name }) => {
@@ -214,7 +237,7 @@ export class EditBar extends HTMLElement {
         const { blob } = await this.client.call('buildCopy', this.fileId);
         if (handle) {
           const writable = await handle.createWritable();
-          await blob.stream().pipeTo(writable);
+          await blob.stream().pipeThrough(this.#writeProgress(blob.size)).pipeTo(writable);
         } else {
           saveBlob(blob, fileName);
         }
@@ -222,6 +245,22 @@ export class EditBar extends HTMLElement {
       },
     }).catch((e) => this.app.setStatus(errorText(e)));
   }
+}
+
+/**
+ * One reference of the save dialog as text (FR-006).
+ * @param {{kind: string, name?: string, reason?: string, pageNumber?: number|null}} r Reference
+ *   (prepareCopy).
+ * @returns {string} Text.
+ */
+function referenceText(r) {
+  if (r.kind === 'indexEntry') {
+    const reason = t(`edit.indexReason.${r.reason}`);
+    return r.name ? t('edit.ref.indexEntry', { name: r.name, reason }) : t('edit.ref.indexEntryNoName', { reason });
+  }
+  if (r.kind === 'afpTag') return t(`edit.ref.afpTag.${r.reason}`, { page: r.pageNumber ?? '–' });
+  if (r.kind === 'link') return t('edit.ref.link', { name: r.name });
+  return r.kind;
 }
 
 customElements.define('edit-bar', EditBar);

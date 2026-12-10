@@ -95,7 +95,60 @@ function setCaret(el, [from, to]) {
   sel.addRange(r);
 }
 
+let hints = 0;
+
 export class DataTable extends HTMLElement {
+  /** Whether the cell cursor is on (edit mode). */
+  #cursor = false;
+
+  /** @returns {boolean} Whether the cell cursor is on: arrow keys choose a cell to edit. */
+  get cellCursor() {
+    return this.#cursor;
+  }
+
+  /**
+   * Turns the cell cursor on or off; while it is on, the list tells screen readers its keys.
+   * @param {boolean} on On.
+   */
+  set cellCursor(on) {
+    this.#cursor = Boolean(on);
+    if (!this.list) return;
+    if (this.#cursor) this.list.setAttribute('aria-describedby', this.cursorHint.id);
+    else this.list.removeAttribute('aria-describedby');
+  }
+
+  /**
+   * Tells screen readers the active cell: column, value and, through the `describe` hook, its
+   * edit mark (e.g. "changed, before: …").
+   * @returns {void}
+   */
+  #announceCell() {
+    const index = this.list.selectedIndex;
+    const row = index >= 0 ? (this.remote ? this.remote.rows.get(index) : this.list.items[index]) : null;
+    if (!row) return;
+    const keys = this.columns.map((c) => c.key).filter((k) => this.canEdit(row, k));
+    if (!keys.length) return;
+    if (!keys.includes(this.activeKey)) this.activeKey = keys[0];
+    const column = this.columns.find((c) => c.key === this.activeKey);
+    const v = this.cell(row, this.activeKey);
+    const value = v === null || v === undefined || v === '' ? t('table.emptyCell') : String(v);
+    const mark = this.describe?.(row, this.activeKey);
+    this.announce(`${column?.label ?? this.activeKey}: ${value}${mark ? ` (${mark})` : ''}`);
+  }
+
+  /**
+   * Gives screen readers a message (polite).
+   * @param {string} text Message.
+   * @returns {void}
+   */
+  announce(text) {
+    // The same text twice in a row is read again only if the region changes in between.
+    this.announcer.textContent = '';
+    requestAnimationFrame(() => {
+      this.announcer.textContent = text;
+    });
+  }
+
   /** Builds header and body. */
   connectedCallback() {
     if (this.list) return;
@@ -113,8 +166,21 @@ export class DataTable extends HTMLElement {
     this.remote = null;
     this.list.renderRow = (row, el) => this.#renderRow(this.remote ? this.#remoteRow(row) : row, el);
     this.canEdit = () => false;
-    this.cellCursor = false;
+    this.#cursor = false;
     this.activeKey = null;
+    // Screen readers (T088): the list announces only its rows; the active cell, refused values
+    // and the keys of the cell cursor and of the cell editor are told through these elements.
+    this.announcer = document.createElement('span');
+    this.announcer.className = 'visually-hidden';
+    this.announcer.setAttribute('aria-live', 'polite');
+    this.cursorHint = document.createElement('span');
+    this.cursorHint.className = 'visually-hidden';
+    this.cursorHint.id = `data-table-cursor-${++hints}`;
+    this.cursorHint.dataset.i18n = 'table.cursorKeys';
+    this.editorHint = document.createElement('span');
+    this.editorHint.className = 'visually-hidden';
+    this.editorHint.id = `data-table-editor-${hints}`;
+    this.editorHint.dataset.i18n = 'table.editorKeys';
     this.editor = null;
     // Cell editing: these listeners run before the list's own (capture), so Enter edits a cell
     // instead of opening the page.
@@ -144,8 +210,13 @@ export class DataTable extends HTMLElement {
     const rowOf = (item) => (this.remote ? this.remote.rows.get(item) ?? null : item);
     this.list.addEventListener('select', (e) => e.detail && this.dispatchEvent(new CustomEvent('select', { detail: { row: rowOf(e.detail.item) } })));
     this.list.addEventListener('activate', (e) => e.detail && this.dispatchEvent(new CustomEvent('activate', { detail: { row: rowOf(e.detail.item) } })));
+    this.list.addEventListener('select', () => {
+      if (this.#cursor && !this.editor) this.#announceCell();
+    });
     this.scroller.append(this.header, this.list);
-    this.append(this.scroller);
+    this.append(this.scroller, this.announcer, this.cursorHint, this.editorHint);
+    applyTranslations(this.cursorHint);
+    applyTranslations(this.editorHint);
     // The floating tools follow the edited cell when the table scrolls.
     this.addEventListener('scroll', () => this.#placeTools(), true);
   }
@@ -463,6 +534,7 @@ export class DataTable extends HTMLElement {
       this.activeKey = keys[Math.max(0, Math.min(keys.length - 1, at + (e.key === 'ArrowRight' ? 1 : -1)))];
       this.list.refresh();
       this.#scrollToKey(this.activeKey);
+      this.#announceCell();
     } else if (e.key === 'Enter' || e.key === 'F2') {
       this.startEdit(index, this.activeKey);
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -525,6 +597,7 @@ export class DataTable extends HTMLElement {
     const value = this.cell(row, key);
     input.textContent = value === null || value === undefined ? '' : String(value);
     input.setAttribute('aria-label', this.columns.find((c) => c.key === key)?.label ?? key);
+    input.setAttribute('aria-describedby', this.editorHint.id);
     const editor = { index, key, row, input, original: input.textContent, busy: false };
     this.editor = editor;
     // Clear and Delete only for a cell that has content (a TLE).
@@ -582,6 +655,7 @@ export class DataTable extends HTMLElement {
         editor.input.classList.add('invalid');
         editor.input.title = e.message;
         editor.input.setAttribute('aria-invalid', 'true');
+        this.announce(e.message);
         this.dispatchEvent(new CustomEvent('editerror', { detail: { message: e.message } }));
         editor.input.focus();
         return;

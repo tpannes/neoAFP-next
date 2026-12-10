@@ -48,6 +48,7 @@ import { TleTable, pagesWithin } from './meta/tle-table.js';
 import { EditSession } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
+import { findUnsatisfiedRefs } from './edit/references.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
@@ -1382,16 +1383,19 @@ export class Workspace {
    * satisfy.
    * @param {string} fileId File id.
    * @returns {Promise<{name: string, indexUpdates: {row: number, values: object[]}[],
-   *   unsatisfiedRefs: {kind: 'indexEntry', row: number, name: string, reason: string}[],
-   *   orphanResources: object[]}>} Summary for the save dialog.
+   *   unsatisfiedRefs: {kind: 'indexEntry'|'afpTag'|'link'|'separateIndex'}[],
+   *   orphanResources: object[]}>} Summary for the save dialog (references: doc-index.js
+   *   KeptEntry and references.js Reference).
    */
   async prepareCopy(fileId) {
     const file = this.getFileRecord(fileId);
-    const { updates, kept } = await planIndexUpdates(file, this.#session(fileId).fold());
+    const state = this.#session(fileId).fold();
+    const { updates, kept } = await planIndexUpdates(file, state);
+    const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId));
     return {
       name: copyName(file.name),
       indexUpdates: updates.map(({ row, values }) => ({ row, values })),
-      unsatisfiedRefs: kept.map((k) => ({ kind: 'indexEntry', ...k })),
+      unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
       orphanResources: [],
     };
   }

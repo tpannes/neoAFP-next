@@ -50,6 +50,7 @@ export async function copyParts(file, state, options = {}) {
   const step = Math.max(1, Math.floor(index.count / 100));
   for (let r = 0; r < index.count; r++) {
     if (options.signal?.aborted) throw new DOMException('cancelled', 'AbortError');
+    if (r % step === 0) options.onProgress?.(r, index.count);
     const change = state.rows.get(r);
     const added = state.inserts.get(r);
     if (!change && !added) continue;
@@ -71,7 +72,6 @@ export async function copyParts(file, state, options = {}) {
         if (gap.length) parts.push(gap);
       }
     }
-    if (r % step === 0) options.onProgress?.(r, index.count);
   }
   flush(size);
   options.onProgress?.(index.count, index.count);
@@ -86,9 +86,10 @@ export async function copyParts(file, state, options = {}) {
  * @param {object} file File record (`index`, `byteSource`).
  * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
  * @returns {Promise<{start: (row: number) => number, ordinal: (row: number) => number,
- *   length: (row: number) => number, removed: (row: number) => boolean}>} For an original row:
- *   byte offset of its X'5A' in the copy, its position among the copy's fields (0-based), its
- *   length in the copy (X'5A' included), and whether the copy leaves it out.
+ *   length: (row: number) => number, removed: (row: number) => boolean, moves: boolean}>} For
+ *   an original row: byte offset of its X'5A' in the copy, its position among the copy's fields
+ *   (0-based), its length in the copy (X'5A' included), and whether the copy leaves it out;
+ *   `moves`: whether any field after a change starts at another byte or field position.
  */
 export async function copyLayout(file, state) {
   const { index, byteSource: source } = file;
@@ -148,6 +149,7 @@ export async function copyLayout(file, state) {
       return change?.op === 'replace' ? change.bytes.length : index.length[row];
     },
     removed: (row) => state.rows.get(row)?.op === 'remove',
+    moves: Array.from(bytesAfter).some((x) => x !== 0) || Array.from(fieldsAfter).some((x) => x !== 0),
   };
 }
 

@@ -1,0 +1,161 @@
+/**
+ * References the edited copy may no longer satisfy (task T086, FR-006, research E11): AFP
+ * Tagging pointers that count TLEs or point to a changed or deleted TLE, Link Logical Elements
+ * naming a deleted TLE, and the note on a document index kept in a separate file.
+ *
+ * The test file has a page group GROUP001 with a group TLE and a Metadata Object of format AFPT
+ * (outside the page, so it counts in the page given by the AFPTag's `page` attribute), then page
+ * PAGE0001 with two TLEs (ACCOUNT, CHANNEL) and text, and page group GROUP002 with its own TLE.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
+import { metadataObject, tle } from '../helpers/fixture-meta.js';
+import { bytes, field, uint, ebcdic, triplet, group, documentOf, environmentGroup, pageGroup, page, ID } from '../helpers/afp-builder.js';
+
+const NS = 'https://www.afpconsortium.org/schemas/metadata/metadata-2/1.0';
+const LLE = 'D3B490';
+
+/**
+ * An AFPT Metadata Object with one DOMNode per tag.
+ * @param {string[]} tags AFPTag contents (BeginIndex/EndIndex or IndexElement/Offset).
+ * @returns {Uint8Array} Begin Object Container … End Object Container.
+ */
+function taggingObject(tags) {
+  const xml = `<DocumentObjectModel xmlns="${NS}" version="1.0" method="Index">${tags
+    .map((t, i) => `<DOMNode did="${i + 1}"><SemanticProperties><NodeType>P</NodeType></SemanticProperties><AFPTag tid="${i + 1}" page="1">${t}</AFPTag></DOMNode>`)
+    .join('')}</DocumentObjectModel>`;
+  const oid = triplet(0x10, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x2b, 0x12, 0x00, 0x04, 0x01, 0x01, 67, ...Array(7).fill(0));
+  return bytes(field(ID.BOC, bytes(ebcdic('MO000001', 8), oid)), field(ID.OCD, metadataObject(xml, { format: 'AFPT' })), field(ID.EOC, ebcdic('MO000001', 8)));
+}
+
+/**
+ * A Link Logical Element whose source names a TLE by its Process Element Name (FQN X'0C').
+ * @param {string} name TLE name.
+ * @returns {Uint8Array} The LLE.
+ */
+function link(name) {
+  const source = bytes(triplet(0x02, 0x0c, 0x00, ebcdic(name)));
+  const target = bytes(triplet(0x02, 0x87, 0x00, ebcdic('PAGE0001', 8)));
+  return field(LLE, bytes(0x01, 0x00, uint(source.length + 3, 2), 0x02, source, uint(target.length + 3, 2), 0x03, target));
+}
+
+/**
+ * Builds the test file.
+ * @param {{tags?: string[], links?: string[]}} [o] AFPTags of the Metadata Object; names the
+ *   LLEs after GROUP002 refer to.
+ * @returns {Uint8Array} The file.
+ */
+function build(o = {}) {
+  const text = group(ID.BPT, 'TXT1', field(ID.PTX, bytes(0x2b, 0xd3, 0x04, 0xd3, uint(500, 2), ebcdic('HELLO'))));
+  const page1 = group(ID.BPG, 'PAGE0001', environmentGroup(),
+    tle(ebcdic('ACCOUNT'), ebcdic('A-100'), { extra: [triplet(0x02, 0x0c, 0x00, ebcdic('TAGA'))] }),
+    tle(ebcdic('CHANNEL'), ebcdic('PRINT')), text);
+  return documentOf('DOC00001',
+    pageGroup('GROUP001', tle(ebcdic('CUSTOMER'), ebcdic('C1')), ...(o.tags ? [taggingObject(o.tags)] : []), page1),
+    pageGroup('GROUP002', tle(ebcdic('CUSTOMER'), ebcdic('C2')), page('PAGE0002')),
+    ...(o.links ?? []).map(link));
+}
+
+/**
+ * Opens a file in edit mode.
+ * @param {Uint8Array} data File.
+ * @returns {Promise<{ws: object, id: string}>} Workspace and file id.
+ */
+async function open(data) {
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(data, 'refs.afp')], 'file');
+  ws.startEdit(f.id);
+  return { ws, id: f.id };
+}
+
+/**
+ * Row of a TLE owner in the TLE table.
+ * @param {object} ws Workspace.
+ * @param {string} id File id.
+ * @param {string} owner Owner name.
+ * @returns {Promise<number>} Row.
+ */
+async function rowOf(ws, id, owner) {
+  const { rows } = await ws.queryTleTable(id, { count: 100 });
+  return rows.find((r) => r.ownerName === owner).row;
+}
+
+/**
+ * Sets a TLE value.
+ * @param {object} ws Workspace.
+ * @param {string} id File id.
+ * @param {string} owner Owner name.
+ * @param {string} name TLE name.
+ * @param {string} value New value.
+ * @returns {Promise<void>} Resolves when set.
+ */
+async function setValue(ws, id, owner, name, value) {
+  const [t] = await ws.getTleCell(id, await rowOf(ws, id, owner), name);
+  await ws.setTleValues(id, [{ id: t.id, value }]);
+}
+
+/**
+ * The references of prepareCopy without the separate-index note.
+ * @param {object} ws Workspace.
+ * @param {string} id File id.
+ * @returns {Promise<object[]>} References.
+ */
+async function refs(ws, id) {
+  return (await ws.prepareCopy(id)).unsatisfiedRefs.filter((r) => r.kind !== 'separateIndex');
+}
+
+const SECOND_TLE = '<IndexElement AFPId="TLE" count="2"/><Offset bytes="9" length="3"/>';
+const FIRST_TLE = '<IndexElement AFPId="TLE" count="1"/><Offset bytes="9" length="3"/>';
+const TEXT = '<IndexElement AFPId="PTX" count="1"/><Offset bytes="14" length="5"/>';
+
+test('the AFPTags of the test file point where they should', async () => {
+  const { ws, id } = await open(build({ tags: [SECOND_TLE, TEXT] }));
+  const [packet] = await ws.getXmp(id);
+  const [a, b] = packet.tagging.nodes;
+  const index = ws.getFileRecord(id).index;
+  assert.equal(index.id[a.tags[0].target.row], 0xd3a090, 'a TLE of PAGE0001');
+  assert.equal(index.id[b.tags[0].target.row], 0xd3ee9b);
+});
+
+test('a changed TLE an AFPTag points into is listed', async () => {
+  const { ws, id } = await open(build({ tags: [SECOND_TLE, TEXT] }));
+  await setValue(ws, id, 'PAGE0001', 'CHANNEL', 'MAIL');
+  assert.deepEqual((await refs(ws, id)).map((r) => [r.kind, r.reason, r.pageNumber]), [['afpTag', 'bytes', 1]]);
+});
+
+test('a deleted TLE: the tag pointing to it and a tag counting past it are listed', async () => {
+  const { ws, id } = await open(build({ tags: [FIRST_TLE, SECOND_TLE, TEXT] }));
+  await ws.deleteTleColumn(id, { rows: [await rowOf(ws, id, 'PAGE0001')] }, 'ACCOUNT');
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['target', 'count']);
+});
+
+test('a TLE added before the target changes the count; one after it does not', async () => {
+  // New TLEs go after the owner's last TLE: after CHANNEL, so before the text, after both TLEs.
+  const { ws, id } = await open(build({ tags: [FIRST_TLE, SECOND_TLE, '<BeginIndex AFPId="TLE" count="1"/><EndIndex AFPId="PTX" count="1"/>'] }));
+  await ws.addTle(id, { rows: [await rowOf(ws, id, 'PAGE0001')] }, 'NEWTAG', 'X');
+  assert.deepEqual((await refs(ws, id)).map((r) => [r.kind, r.reason]), [['afpTag', 'count']], 'only the range up to the text');
+});
+
+test('TLE changes elsewhere and tags that do not count TLEs are not listed', async () => {
+  const { ws, id } = await open(build({ tags: [SECOND_TLE, TEXT] }));
+  await setValue(ws, id, 'GROUP002', 'CUSTOMER', 'C2-LONGER');
+  await ws.deleteTleColumn(id, { rows: [await rowOf(ws, id, 'GROUP001')] }, 'CUSTOMER');
+  assert.deepEqual(await refs(ws, id), []);
+});
+
+test('a link naming a deleted TLE is listed with the name', async () => {
+  const { ws, id } = await open(build({ links: ['TAGA', 'OTHER'] }));
+  await setValue(ws, id, 'PAGE0001', 'ACCOUNT', 'A-200');
+  assert.deepEqual(await refs(ws, id), [], 'a changed value keeps the TLE and its name');
+  await ws.deleteTleColumn(id, { rows: [await rowOf(ws, id, 'PAGE0001')] }, 'ACCOUNT');
+  assert.deepEqual((await refs(ws, id)).map((r) => [r.kind, r.name]), [['link', 'TAGA']]);
+});
+
+test('without an index of its own, edits that move bytes note a separate index', async () => {
+  const { ws, id } = await open(build());
+  await setValue(ws, id, 'PAGE0001', 'CHANNEL', 'PRINX');
+  assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs, [], 'same length: nothing moves');
+  await setValue(ws, id, 'PAGE0001', 'CHANNEL', 'PRINT AND MAIL');
+  assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs, [{ kind: 'separateIndex' }]);
+});

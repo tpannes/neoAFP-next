@@ -36,11 +36,16 @@ export function formDialog(spec) {
     form.method = 'dialog';
     const h = document.createElement('h2');
     h.textContent = spec.title;
+    // The dialog is named by its title and described by its introduction (T088).
+    h.id = `edit-dialog-title-${++lists}`;
+    dialog.setAttribute('aria-labelledby', h.id);
     form.append(h);
     if (spec.intro) {
       const p = document.createElement('p');
       p.className = 'edit-dialog-intro';
       p.textContent = spec.intro;
+      p.id = `edit-dialog-intro-${lists}`;
+      dialog.setAttribute('aria-describedby', p.id);
       form.append(p);
     }
     if (spec.body) form.append(spec.body);
@@ -131,12 +136,14 @@ export function formDialog(spec) {
       e.preventDefault();
       ok.disabled = true;
       out.classList.remove('error');
+      out.setAttribute('role', 'status');
       try {
         await spec.submit(values());
         done = true;
         dialog.close();
       } catch (err) {
         out.classList.add('error');
+        out.setAttribute('role', 'alert');
         out.textContent = errorText(err);
       } finally {
         ok.disabled = false;
