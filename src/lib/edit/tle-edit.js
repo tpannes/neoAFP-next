@@ -31,7 +31,7 @@
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { fieldData } from '../modca/access.js';
 import { encodeText } from '../codepages/encode.js';
-import { structuredField, triplet, join, TooLongError } from './fields.js';
+import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
 import { codePageWithin } from '../meta/owner.js';
@@ -128,12 +128,34 @@ async function encodeTleText(text, codePage, what) {
 }
 
 /**
- * A changed TLE: every triplet of the original, with a new value (X'36').
+ * A changed TLE: the introducer of the original (with its extension, test report 2 finding 11;
+ * padding is not kept, the length changes) and every triplet of the original with a new value.
+ * @param {Uint8Array} head The original's bytes from X'5A' to its data (introducer, extension).
  * @param {Uint8Array} data Field data of the original TLE.
  * @param {Uint8Array} value New value bytes.
  * @returns {Uint8Array} The TLE field with X'5A'.
  */
-function changedTle(data, value) {
+function changedTle(head, data, value) {
+  const plain = changedTleData(data, value);
+  const length = head.length - 1 + plain.length;
+  if (!(head[6] & 0x80)) return structuredField(TLE, plain);
+  if (length > MAX_FIELD_LENGTH) throw new TooLongError('structured field', length, MAX_FIELD_LENGTH);
+  const out = new Uint8Array(1 + length);
+  out.set(head);
+  out[1] = length >> 8;
+  out[2] = length & 0xff;
+  out[6] = head[6] & 0x80; // extension kept; padding and segmentation not
+  out.set(plain, head.length);
+  return out;
+}
+
+/**
+ * The data of a changed TLE: every triplet of the original, with a new value (X'36').
+ * @param {Uint8Array} data Field data of the original TLE.
+ * @param {Uint8Array} value New value bytes.
+ * @returns {Uint8Array} The new field data.
+ */
+function changedTleData(data, value) {
   const out = [];
   let hasValue = false;
   for (const t of parseTriplets(data)) {
@@ -143,7 +165,7 @@ function changedTle(data, value) {
     } else out.push(t.raw);
   }
   if (!hasValue) out.push(triplet(0x36, join([Uint8Array.of(0, 0), value])));
-  return structuredField(TLE, join(out));
+  return join(out);
 }
 
 /**
@@ -264,7 +286,7 @@ function writeCodePages(ctx, i) {
     }
     return cp;
   };
-  const name = store.codePages[store.nameCp[i]] ?? store.codePages[store.valueCp[i]] ?? null;
+  const name = store.codePages[store.nameCp[i]] ?? null;
   return { name: pick(name), value: pick(store.codePages[store.valueCp[i]] ?? null) };
 }
 
@@ -283,21 +305,28 @@ async function buildChange(ctx, sets, adds) {
   const ops = [];
   const rows = new Set();
   for (const s of sets) {
-    if (s.id.startsWith('t')) {
+    if (/^t\d+$/.test(s.id)) {
       const i = Number(s.id.slice(1));
+      if (i >= ctx.store.count) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
       const fieldRow = ctx.store.row[i];
       rows.add(ctx.table.rowOfTle[i]);
       tles.push({ i, value: s.value });
       checkNotSegmented(ctx, i);
+      // Deleting needs the same agreement between shown and declared code page as changing: the
+      // user must see the TLE as it is (test report 2 finding 5).
+      const enc = writeCodePages(ctx, i);
       if (s.value === null) {
         ops.push({ op: 'remove', row: fieldRow });
       } else {
-        const bytes = await encodeTleText(s.value, writeCodePages(ctx, i).value.id, 'TLE value');
-        ops.push({ op: 'replace', row: fieldRow, bytes: changedTle(await fieldData(ctx.file, fieldRow), bytes) });
+        const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
+        const { index, byteSource } = ctx.file;
+        const head = await byteSource.read(index.offset[fieldRow], index.header[fieldRow]);
+        ops.push({ op: 'replace', row: fieldRow, bytes: changedTle(head, await fieldData(ctx.file, fieldRow), bytes) });
       }
     } else {
       const a = edits.added.get(s.id);
-      if (!a) continue;
+      // An added TLE that was deleted again is gone: its key cannot bring it back (finding 12).
+      if (!a || a.value === null) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
       rows.add(a.row);
       tles.push({ key: s.id, value: s.value });
       if (s.value === null) ops.push({ op: 'removeInsert', key: s.id });
@@ -328,10 +357,17 @@ async function newTle(ctx, row, name, value, after) {
   if (!name) throw new NotAllowedError('a TLE needs an attribute name', 'noName');
   const template = ctx.table.firstInRow[row];
   checkNotSegmented(ctx, template);
-  const enc = writeCodePages(ctx, template);
+  const fromTemplate = writeCodePages(ctx, template);
   const { index } = ctx.file;
   const owner = index.id[after] === BDT || index.id[after] === BNG || index.id[after] === BPG ? after : index.parent[after];
   const scope = owner >= 0 ? await codePageWithin(ctx.file, owner) : null;
+  // A part the template gives no code page for is written in the one its new place has (test
+  // report 2 finding 6), else in the chosen or default one.
+  const declared = (cp) => cp.number !== null && cp.number !== undefined;
+  const enc = {
+    name: declared(fromTemplate.name) ? fromTemplate.name : scope?.id ? scope : fromTemplate.name,
+    value: declared(fromTemplate.value) ? fromTemplate.value : scope?.id ? scope : fromTemplate.value,
+  };
   const nameBytes = await encodeTleText(name, enc.name.id, 'TLE name');
   const valueBytes = await encodeTleText(value, enc.value.id, 'TLE value');
   return newTleField(enc, scope, { name: nameBytes, value: valueBytes });

@@ -49,7 +49,7 @@ import { EditSession } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
-import { checkCopy } from './edit/check.js';
+import { checkCopy, verifyIndex } from './edit/check.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
@@ -1264,7 +1264,9 @@ export class Workspace {
           await loadTleCodePages(store, override);
           const decodeAt = (st, i) => {
             const cp = st.codePagesOf(i, override);
-            return { name: printable(decodeBytes(cp.name, st.nameBytes(i))), value: printable(decodeBytes(cp.value, st.valueBytes(i))) };
+            // Names are keys (columns, cells): kept as decoded, so names that differ only in
+            // characters the display replaces stay apart (test report 2 finding 4).
+            return { name: decodeBytes(cp.name, st.nameBytes(i)), value: printable(decodeBytes(cp.value, st.valueBytes(i))) };
           };
           const table = new TleTable(store, decodeAt, (row) => pagesWithin(file.index, row));
           // Edits work on the decoded text itself; "·" for control characters is only for showing
@@ -1400,7 +1402,10 @@ export class Workspace {
     const state = this.#session(fileId).fold();
     const { updates, kept } = await planIndexUpdates(file, state);
     const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId));
-    const problems = await checkCopy(file, withIndexUpdates(state, updates));
+    const final = withIndexUpdates(state, updates);
+    const problems = await checkCopy(file, final);
+    // The end check reads the built copy (a Blob of slices of the original and the new fields).
+    if (!problems.length) problems.push(...(await verifyIndex(file, final, await assembleCopy(file, final))));
     return {
       name: copyName(file.name),
       indexUpdates: updates.map(({ row, values }) => ({ row, values })),
@@ -1423,14 +1428,18 @@ export class Workspace {
     const final = withIndexUpdates(state, updates);
     // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
     const problems = await checkCopy(file, final);
+    let blob = null;
+    if (!problems.length) {
+      blob = await assembleCopy(file, final, {
+        onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
+      });
+      problems.push(...(await verifyIndex(file, final, blob)));
+    }
     if (problems.length) {
       const e = new NotAllowedError(`the copy would contain invalid fields (${problems.map((p) => p.reason).join(', ')})`, 'copyInvalid');
       e.problems = problems;
       throw e;
     }
-    const blob = await assembleCopy(file, final, {
-      onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
-    });
     return { blob, name: copyName(file.name) };
   }
 
@@ -1453,7 +1462,9 @@ export class Workspace {
    * @returns {number[]} Row numbers.
    */
   #tleRows(table, which) {
-    return which?.view ? [...table.rowsOf(which.view)] : [...(which?.rows ?? [])];
+    // Each row once, and only rows the table has (test report 2 finding 13).
+    const rows = which?.view ? [...table.rowsOf(which.view)] : [...(which?.rows ?? [])];
+    return [...new Set(rows)].filter((r) => Number.isInteger(r) && r >= 0 && r < table.count);
   }
 
   /**

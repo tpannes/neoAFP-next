@@ -147,8 +147,10 @@ export async function findIndexed(file, bdt, ref, from = 0) {
       const mid = (lo + hi) >> 1;
       const at = index.offset[objects[mid]];
       if (at === target) {
+        // The offset hits a Begin field of the right kind: that is the object, whatever its name
+        // looks like in bytes (the IEL may name it in another encoding, test report 2 finding 2).
         const r = objects[mid];
-        if (kindFits(r) && (!ref.name || (await beginNameKeys(file, r)).has(nameKey(ref.name)))) return { row: r, position: mid, ambiguous: false };
+        if (kindFits(r)) return { row: r, position: mid, ambiguous: false };
         break;
       }
       if (at < target) lo = mid + 1; else hi = mid - 1;
@@ -184,4 +186,46 @@ async function namesOfDocument(file, bdt) {
     file.documentNames.set(bdt, map);
   }
   return file.documentNames.get(bdt);
+}
+
+/**
+ * The document whose indexed objects a byte offset hits (an IEL's X'2D' counts from its
+ * document's BDT): used when an index's document cannot be found by name.
+ * @param {object} file File record.
+ * @param {number} byteOffset Byte offset from a BDT.
+ * @returns {number} BDT row, or −1 if no document or more than one fits.
+ */
+export function documentByOffset(file, byteOffset) {
+  const { index } = file;
+  const hits = [];
+  for (const bdt of documentRows(file)) {
+    const objects = indexedObjects(file, bdt);
+    const target = index.offset[bdt] + byteOffset;
+    let lo = 0;
+    let hi = objects.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const at = index.offset[objects[mid]];
+      if (at === target) {
+        hits.push(bdt);
+        break;
+      }
+      if (at < target) lo = mid + 1; else hi = mid - 1;
+    }
+  }
+  return hits.length === 1 ? hits[0] : -1;
+}
+
+/**
+ * Reads an Object Byte Offset triplet X'2D' (4 or 8 bytes; low-order 4 bytes first).
+ * @param {Uint8Array} raw The triplet (Tlength, X'2D', value).
+ * @returns {number|null} The offset, or null for "outside the document" (X'FFFFFFFF' in the
+ *   4-byte form) or a malformed triplet.
+ */
+export function byteOffsetOf(raw) {
+  if (!raw || raw[1] !== 0x2d || (raw[0] !== 6 && raw[0] !== 10) || raw.length < raw[0]) return null;
+  const word = (p) => raw[p] * 2 ** 24 + (raw[p + 1] << 16) + (raw[p + 2] << 8) + raw[p + 3];
+  const low = word(2);
+  if (raw[0] === 6) return low === 0xffffffff ? null : low;
+  return low + word(6) * 2 ** 32;
 }

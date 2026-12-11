@@ -134,10 +134,10 @@ export class TleTable {
       }
       const type = store.ownerType[i];
       const ref = store.ownerRef[i];
-      // Owners with a row are keyed by it; document-level TLEs without one share a row; a page or
-      // page group an index TLE names but that is not found (or not unique) gets a row of its
-      // own, so TLEs of different documents never share a row (test report finding 2).
-      const key = ref >= 0 ? ref * 4 + type : OWNER_TYPES[type] === 'document' ? -1 - type : `t${i}`;
+      // Owners with a row are keyed by it; document-level TLEs without one share a row; an index
+      // TLE whose page or page group is not found (or not unique) gets a row of its own, so TLEs
+      // of different pages or documents never share a row (test reports: findings 2 and 3).
+      const key = ref >= 0 ? ref * 4 + type : store.inIndex?.[i] ? `t${i}` : -1 - type;
       let r = rowOf.get(key);
       if (r === undefined) {
         r = ownerType.length;

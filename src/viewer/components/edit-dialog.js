@@ -185,5 +185,6 @@ export function errorText(e) {
   if (e?.reason === 'unknownCodePage') return t('edit.error.unknownCodePage', { codePage: e.codePage ?? '' });
   if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
   if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');
+  if (e?.reason === 'unknownTle') return t('edit.error.unknownTle');
   return t('edit.error.other', { message: e?.message ?? String(e) });
 }
