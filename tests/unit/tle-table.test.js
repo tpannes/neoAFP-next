@@ -14,7 +14,7 @@ test('rows per owner, columns per name, repeated names joined', () => {
     t(9, 'Name', 'Bob', 'pageGroup', 8), t(12, 'Tag', 'x', 'page', 11, 3), t(20, 'Doc', 'd', 'document', null),
   ], (ref) => ({ 0: [1, 2], 8: [3, 3], 11: [3, 3] })[ref] ?? null);
   assert.deepEqual(table.columns, ['Name', 'Zip', 'Tag', 'Doc']);
-  assert.deepEqual(table.rows.map((r) => [r.ownerType, r.ownerName, r.firstPage, r.lastPage, r.fieldIndex, r.values]), [
+  assert.deepEqual(table.rows.map((r) => [r.ownerType, r.ownerName, r.firstPage, r.lastPage, r.fieldIndex, { ...r.values }]), [
     ['pageGroup', 'N0', 1, 2, 1, { Name: 'Ann', Zip: '1; 2' }],
     ['pageGroup', 'N8', 3, 3, 9, { Name: 'Bob' }],
     ['page', 'N11', 3, 3, 12, { Tag: 'x' }],

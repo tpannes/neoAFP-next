@@ -37,6 +37,37 @@ export class NotEncodableError extends Error {
   }
 }
 
+/** GB18030 four-byte sequences of BMP characters (char → bytes), built on first use. */
+let gbFour = null;
+
+/**
+ * The GB18030 four-byte sequence of a character (test report finding 16). Characters beyond the
+ * BMP follow a linear rule from X'90308130' (GB 18030-2005, 4.2); the BMP characters without a
+ * one- or two-byte code are the 39,420 sequences X'81308130'–X'8431A439', read once from the
+ * decoder.
+ * @param {string} c One character.
+ * @returns {number[]|null} Four bytes, or null if the character has none.
+ */
+function gb18030FourBytes(c) {
+  const bytesOf = (p) => [0x81 + Math.floor(p / 12600), 0x30 + (Math.floor(p / 1260) % 10), 0x81 + (Math.floor(p / 10) % 126), 0x30 + (p % 10)];
+  const cp = c.codePointAt(0);
+  if (cp >= 0x10000) {
+    // Pointer 189,000 is X'90308130' (= 0x10000).
+    const p = 189000 + cp - 0x10000;
+    return bytesOf(p);
+  }
+  if (!gbFour) {
+    gbFour = new Map();
+    const seq = new Uint8Array(4);
+    for (let p = 0; p < 39420; p++) {
+      seq.set(bytesOf(p));
+      const ch = decode('gb18030', seq);
+      if ([...ch].length === 1 && ch !== '\ufffd' && !gbFour.has(ch)) gbFour.set(ch, [...seq]);
+    }
+  }
+  return gbFour.get(c) ?? null;
+}
+
 /**
  * Builds (once) the reverse table of a code page.
  * @param {string} id Code page id (loaded).
@@ -83,6 +114,10 @@ function reverseTable(id) {
  */
 export async function encodeText(id, text) {
   await loadCodePage(id);
+  // A lone surrogate is no character: it cannot be written in any encoding (test report
+  // finding 13; UTF-16 would write it unchanged and read it back the same).
+  const lone = /\p{Cs}/u.exec(text);
+  if (lone) throw new NotEncodableError(id, lone[0]);
   let bytes;
   if (id === 'utf-8') {
     bytes = new TextEncoder().encode(text);
@@ -105,6 +140,8 @@ export async function encodeText(id, text) {
         if (MIXED_EBCDIC.has(id) && !double) { out.push(0x0e); double = true; }
         const v = t.two.get(c);
         out.push(v >> 8, v & 0xff);
+      } else if (id === 'gb18030' && gb18030FourBytes(c)) {
+        out.push(...gb18030FourBytes(c));
       } else {
         throw new NotEncodableError(id, c);
       }

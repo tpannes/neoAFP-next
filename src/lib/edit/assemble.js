@@ -58,7 +58,9 @@ export async function copyParts(file, state, options = {}) {
       flush(index.offset[r]);
       if (change.op === 'replace') {
         parts.push(change.bytes);
-        const gap = await gapOf(r, change.keepGap);
+        // After the last field the rest of the file stays as it is (a truncated field there would
+        // otherwise be lost; test report finding 17).
+        const gap = await gapOf(r, change.keepGap || r === index.count - 1);
         if (gap.length) parts.push(gap);
       }
       runStart = endOf(r);
@@ -113,7 +115,8 @@ export async function copyLayout(file, state) {
     const gap = change?.op === 'replace' || added.length ? await gapOf(r) : 0;
     if (change) {
       bytes -= endOf(r) - index.offset[r];
-      if (change.op === 'replace') bytes += change.bytes.length + gap;
+      // As copyParts: a replacement keeps its whole separator when marked, or after the last field.
+      if (change.op === 'replace') bytes += change.bytes.length + (change.keepGap || r === index.count - 1 ? endOf(r) - index.offset[r] - index.length[r] : gap);
       else fields -= 1;
     }
     for (const a of added) bytes += a.bytes.length + gap;

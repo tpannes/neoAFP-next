@@ -46,7 +46,7 @@ export function tleTable(tles, pagesOf) {
       row = {
         key, ownerType: t.ownerType, ownerName: t.ownerName ?? null,
         firstPage: pages?.[0] ?? t.pageNumber ?? null, lastPage: pages?.[1] ?? t.pageNumber ?? null,
-        fieldIndex: t.index, values: {},
+        fieldIndex: t.index, values: Object.create(null),
       };
       rows.set(key, row);
     }
@@ -134,8 +134,10 @@ export class TleTable {
       }
       const type = store.ownerType[i];
       const ref = store.ownerRef[i];
-      // Owners with a row are keyed by it; owners without one (document level) share one row per type.
-      const key = ref >= 0 ? ref * 4 + type : -1 - type;
+      // Owners with a row are keyed by it; document-level TLEs without one share a row; a page or
+      // page group an index TLE names but that is not found (or not unique) gets a row of its
+      // own, so TLEs of different documents never share a row (test report finding 2).
+      const key = ref >= 0 ? ref * 4 + type : OWNER_TYPES[type] === 'document' ? -1 - type : `t${i}`;
       let r = rowOf.get(key);
       if (r === undefined) {
         r = ownerType.length;
@@ -184,7 +186,7 @@ export class TleTable {
    */
   row(r) {
     const type = OWNER_TYPES[this.ownerType[r]];
-    const values = {};
+    const values = Object.create(null); // TLE names are any text, also "__proto__" (finding 15)
     this.columns.forEach((name, c) => {
       const v = this.values[c][r];
       if (v !== undefined) values[name] = v;
@@ -238,8 +240,8 @@ export class TleTable {
     for (const r of this.touched) {
       for (const column of this.values) column[r] = undefined;
       for (const name of this.columns) this.multi.delete(`${name}\u0000${r}`);
-      const marks = {};
-      const before = {};
+      const marks = Object.create(null);
+      const before = Object.create(null);
       const put = (name, value) => {
         const c = columnOf(name);
         const column = this.values[c];
@@ -263,7 +265,7 @@ export class TleTable {
         marks[a.name] = before[a.name] === undefined ? 'added' : 'changed';
       }
       // A deleted cell keeps a mark only while nothing else is left in it.
-      const out = {};
+      const out = Object.create(null);
       for (const [name, state] of Object.entries(marks)) {
         const now = this.values[this.columns.indexOf(name)][r];
         if (state === 'deleted' && now !== undefined) out[name] = { state: 'changed', before: before[name] ?? '' };
@@ -404,7 +406,7 @@ export class TleTable {
     }
     const names = columns.filter((c) => c.key.startsWith('tle:')).map((c) => c.key.slice(4));
     const out = [...rows].map((r) => {
-      const values = {};
+      const values = Object.create(null);
       for (const name of names) values[name] = this.cell(r, `tle:${name}`);
       return { owner: this.ownerNames[r], level: OWNER_TYPES[this.ownerType[r]], firstPage: this.firstPage[r] || null, lastPage: this.lastPage[r] || null, values };
     });

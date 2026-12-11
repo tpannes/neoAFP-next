@@ -180,5 +180,10 @@ export function errorText(e) {
   if (e?.reason === 'noOwner') return t('edit.error.noOwner');
   if (e?.reason === 'noSearch') return t('tleEdit.searchMissing');
   if (e?.reason === 'nameExists') return t('tleEdit.nameExists', { name: e.existing ?? '' });
+  if (e?.reason === 'noName') return t('tleEdit.nameMissing');
+  if (e?.reason === 'segmented') return t('edit.error.segmented');
+  if (e?.reason === 'unknownCodePage') return t('edit.error.unknownCodePage', { codePage: e.codePage ?? '' });
+  if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
+  if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');
   return t('edit.error.other', { message: e?.message ?? String(e) });
 }

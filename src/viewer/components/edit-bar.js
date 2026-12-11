@@ -153,15 +153,27 @@ export class EditBar extends HTMLElement {
   #referenceNotes(prepared) {
     const refs = prepared.unsatisfiedRefs.filter((r) => r.kind !== 'separateIndex');
     const separate = prepared.unsatisfiedRefs.some((r) => r.kind === 'separateIndex');
-    if (!prepared.indexUpdates.length && !refs.length && !separate) return undefined;
+    const problems = prepared.problems ?? [];
+    if (!prepared.indexUpdates.length && !refs.length && !separate && !problems.length) return undefined;
     const box = document.createElement('div');
     box.className = 'edit-dialog-notes';
-    const line = (text) => {
+    const line = (text, className = 'edit-dialog-intro') => {
       const p = document.createElement('p');
-      p.className = 'edit-dialog-intro';
+      p.className = className;
       p.textContent = text;
       box.append(p);
     };
+    // Fields that would break the copy: saving is refused (FR-009b).
+    if (problems.length) {
+      line(t('edit.saveBlocked'), 'edit-dialog-intro error');
+      const list = document.createElement('ul');
+      for (const p of problems.slice(0, 20)) {
+        const li = document.createElement('li');
+        li.textContent = t(`edit.problem.${p.reason}`, { offset: `X'${p.offset.toString(16).toUpperCase()}'` });
+        list.append(li);
+      }
+      box.append(list);
+    }
     if (prepared.indexUpdates.length) line(t('edit.indexAdjusted', { count: prepared.indexUpdates.length }));
     if (refs.length) {
       line(t('edit.refsKept', { count: refs.length }));
@@ -222,6 +234,7 @@ export class EditBar extends HTMLElement {
       fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: this.state.copyName }],
       okLabel: t('edit.save'),
       submit: async ({ name }) => {
+        if (prepared.problems?.length) throw new Error(t('edit.saveBlocked'));
         const fileName = name.trim() || this.state.copyName;
         // The save dialog needs the click that opened it, so it comes before the copy is built.
         let handle = null;
@@ -260,6 +273,7 @@ function referenceText(r) {
   }
   if (r.kind === 'afpTag') return t(`edit.ref.afpTag.${r.reason}`, { page: r.pageNumber ?? '–' });
   if (r.kind === 'link') return t('edit.ref.link', { name: r.name });
+  if (r.kind === 'documentTle') return t('edit.ref.documentTle', { count: r.count });
   return r.kind;
 }
 

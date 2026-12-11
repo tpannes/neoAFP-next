@@ -49,6 +49,7 @@ import { EditSession } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
+import { checkCopy } from './edit/check.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
@@ -1266,6 +1267,12 @@ export class Workspace {
             return { name: printable(decodeBytes(cp.name, st.nameBytes(i))), value: printable(decodeBytes(cp.value, st.valueBytes(i))) };
           };
           const table = new TleTable(store, decodeAt, (row) => pagesWithin(file.index, row));
+          // Edits work on the decoded text itself; "·" for control characters is only for showing
+          // (test report finding 11).
+          table.rawAt = (st, i) => {
+            const cp = st.codePagesOf(i, override);
+            return { name: decodeBytes(cp.name, st.nameBytes(i)), value: decodeBytes(cp.value, st.valueBytes(i)) };
+          };
           // Pending edits stay visible after the table is rebuilt for another code page.
           const session = this.editSessions.get(fileId);
           if (session?.count) table.applyEdits(tleEdits(session), touchedTleRows(session, table));
@@ -1384,18 +1391,21 @@ export class Workspace {
    * @param {string} fileId File id.
    * @returns {Promise<{name: string, indexUpdates: {row: number, values: object[]}[],
    *   unsatisfiedRefs: {kind: 'indexEntry'|'afpTag'|'link'|'separateIndex'}[],
-   *   orphanResources: object[]}>} Summary for the save dialog (references: doc-index.js
-   *   KeptEntry and references.js Reference).
+   *   problems: {row: number, offset: number, reason: string}[], orphanResources: object[]}>}
+   *   Summary for the save dialog (references: doc-index.js KeptEntry and references.js
+   *   Reference; problems: check.js, they block saving, FR-009b).
    */
   async prepareCopy(fileId) {
     const file = this.getFileRecord(fileId);
     const state = this.#session(fileId).fold();
     const { updates, kept } = await planIndexUpdates(file, state);
     const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId));
+    const problems = await checkCopy(file, withIndexUpdates(state, updates));
     return {
       name: copyName(file.name),
       indexUpdates: updates.map(({ row, values }) => ({ row, values })),
       unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
+      problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
       orphanResources: [],
     };
   }
@@ -1410,7 +1420,15 @@ export class Workspace {
     const file = this.getFileRecord(fileId);
     const state = this.#session(fileId).fold();
     const { updates } = await planIndexUpdates(file, state);
-    const blob = await assembleCopy(file, withIndexUpdates(state, updates), {
+    const final = withIndexUpdates(state, updates);
+    // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
+    const problems = await checkCopy(file, final);
+    if (problems.length) {
+      const e = new NotAllowedError(`the copy would contain invalid fields (${problems.map((p) => p.reason).join(', ')})`, 'copyInvalid');
+      e.problems = problems;
+      throw e;
+    }
+    const blob = await assembleCopy(file, final, {
       onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
     });
     return { blob, name: copyName(file.name) };

@@ -456,7 +456,8 @@ export class TleBrowser extends HTMLElement {
       ],
       submit: async ({ name, value }) => {
         if (!name.trim()) throw new Error(t('tleEdit.nameMissing'));
-        await this.#edit('setTleColumn', this.#which(), name.trim(), value);
+        // The chosen name exactly as the file has it (blanks included, finding 14).
+        await this.#edit('setTleColumn', this.#which(), name, value);
       },
     });
   }

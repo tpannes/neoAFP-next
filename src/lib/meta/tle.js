@@ -16,6 +16,7 @@ import { parseTriplets } from '../modca/registry/triplets.js';
 import { tripletRegistry } from '../modca/registry/index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, BPG, BNG, BDI } from './owner.js';
+import { documentOfIndex, findIndexed, nameKey } from '../modca/index-target.js';
 import { printable, DEFAULT_CODE_PAGE } from './hex.js';
 
 const TLE = 0xd3a090;
@@ -185,27 +186,27 @@ export async function collectTles(file, report) {
   const store = new TleStore();
   const read = sequentialReader(file);
   let indexRef = null; // page or page group named by the last Index Element in a document index
-  let namedRows = null; // Begin Page / Begin Named Page Group rows by name, built when needed
-  const rowNamed = async (id, name) => {
-    if (!namedRows) {
-      namedRows = new Map();
-      const names = sequentialReader(file);
-      for (let r = 0; r < index.count; r++) {
-        if (index.id[r] === BPG || index.id[r] === BNG) namedRows.set(`${index.id[r]}:${ebcdicName(await names(r), 0, 8)}`, r);
-      }
-    }
-    return namedRows.get(`${id}:${name}`) ?? null;
-  };
+  let indexDocument = -1; // document of the current document index
   for (let row = 0; row < index.count; row++) {
     const id = index.id[row];
-    if (id === IEL) indexRef = referenceOf(parseTriplets(await read(row)));
+    if (id === BDI) {
+      indexDocument = await documentOfIndex(file, row);
+      indexRef = null;
+    }
+    if (id === IEL) indexRef = referenceOf(parseTriplets(await read(row)), true);
     if (id !== TLE) continue;
     const { triplets, ...t } = await readTle(file, row, read, report);
     let owner = await ownerOf(file, row, read);
     if (owner.ownerType !== 'page' && owner.ownerType !== 'pageGroup') {
       const ref = index.parent[row] >= 0 && index.id[index.parent[row]] === BDI ? (referenceOf(triplets) ?? indexRef) : null;
       if (ref) {
-        const target = await rowNamed(ref.type === 'page' ? BPG : BNG, ref.name);
+        // The object in the index's own document (test report finding 2): by the IEL's byte
+        // offset, else by a name only that object has; otherwise the owner stays unresolved.
+        const sameAsIel = indexRef && indexRef.type === ref.type && nameKey(indexRef.bytes) === nameKey(ref.bytes);
+        const found = indexDocument >= 0 ? await findIndexed(file, indexDocument, {
+          kind: ref.type === 'page' ? BPG : BNG, name: ref.bytes, byteOffset: sameAsIel ? indexRef.byteOffset : null,
+        }) : null;
+        const target = found && !found.ambiguous ? found.row : null;
         owner = { ownerType: ref.type, ownerRef: target, ownerName: ref.name, pageNumber: ref.type === 'page' && target !== null ? pageNumberOfBegin(file, target) : null };
       } else {
         owner = { ...owner, ownerType: 'document' };
@@ -360,13 +361,23 @@ export async function loadTleCodePages(store, override) {
  * Reads the page or page group reference of a TLE or Index Element in a document index
  * (FQN type X'87' Begin Page Name, X'0D' Begin Page Group Name; names in EBCDIC like Begin names).
  * @param {object[]} triplets Parsed triplets.
- * @returns {{type: 'page'|'pageGroup', name: string}|null} Reference.
+ * @param {boolean} [withOffset] Also read an IEL's byte offset (X'2D').
+ * @returns {{type: 'page'|'pageGroup', name: string, bytes: Uint8Array, byteOffset: number|null}|null} Reference.
  */
-function referenceOf(triplets) {
+function referenceOf(triplets, withOffset = false) {
   for (const t of triplets) {
     const body = t.raw.subarray(2);
     if (t.id !== 0x02 || (body[0] !== 0x87 && body[0] !== 0x0d)) continue;
-    return { type: body[0] === 0x87 ? 'page' : 'pageGroup', name: ebcdicName(body, 2, body.length - 2) };
+    const ref = { type: body[0] === 0x87 ? 'page' : 'pageGroup', name: ebcdicName(body, 2, body.length - 2), bytes: body.subarray(2), byteOffset: null };
+    if (withOffset) {
+      // An IEL's Object Byte Offset X'2D' (4-byte form; X'FFFFFFFF' = outside the document).
+      const off = triplets.find((x) => x.id === 0x2d && x.raw.length === 6);
+      if (off) {
+        const v = u32(off.raw, 2);
+        if (v !== 0xffffffff) ref.byteOffset = v;
+      }
+    }
+    return ref;
   }
   return null;
 }
