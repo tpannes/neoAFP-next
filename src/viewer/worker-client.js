@@ -36,7 +36,7 @@ export class WorkerClient {
     if (!entry) return;
     this.pending.delete(message.id);
     if (message.ok) entry.resolve(message.result);
-    else entry.reject(Object.assign(new Error(message.error.message), { name: message.error.name }));
+    else entry.reject(Object.assign(new Error(message.error.message), message.error));
   }
 
   /**

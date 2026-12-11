@@ -15,7 +15,8 @@ import { ebcdicName } from '../modca/bytes.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { tripletRegistry } from '../modca/registry/index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
-import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, BPG, BNG, BDI } from './owner.js';
+import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, beginName, BPG, BNG, BDI } from './owner.js';
+import { documentOfIndex, findIndexed, nameKey, byteOffsetOf, isOutside } from '../modca/index-target.js';
 import { printable, DEFAULT_CODE_PAGE } from './hex.js';
 
 const TLE = 0xd3a090;
@@ -59,7 +60,7 @@ export class TleStore {
    */
   #grow(capacity) {
     const columns = { row: Int32Array, ownerType: Uint8Array, ownerRef: Int32Array, pageNumber: Int32Array, sequence: Float64Array,
-      level: Float64Array, nameCp: Uint16Array, valueCp: Uint16Array, nameAt: Float64Array, nameLen: Uint16Array, valueAt: Float64Array, valueLen: Uint16Array };
+      level: Float64Array, inIndex: Uint8Array, nameCp: Uint16Array, valueCp: Uint16Array, nameAt: Float64Array, nameLen: Uint16Array, valueAt: Float64Array, valueLen: Uint16Array };
     for (const [key, Type] of Object.entries(columns)) {
       const next = new Type(capacity);
       if (this[key]) next.set(this[key].subarray(0, this.count));
@@ -115,6 +116,7 @@ export class TleStore {
     this.pageNumber[i] = t.pageNumber ?? 0;
     this.sequence[i] = t.sequence ?? NaN;
     this.level[i] = t.level ?? NaN;
+    this.inIndex[i] = t.inIndex ? 1 : 0;
     this.nameCp[i] = this.#codePage(t.nameCp);
     this.valueCp[i] = this.#codePage(t.valueCp ?? t.nameCp);
     this.nameAt[i] = this.#keep(t.nameBytes);
@@ -163,7 +165,9 @@ export class TleStore {
    */
   codePagesOf(i, override) {
     const value = override ?? this.codePages[this.valueCp[i]]?.id ?? DEFAULT_CODE_PAGE;
-    const name = override ?? this.codePages[this.nameCp[i]]?.id ?? this.codePages[this.valueCp[i]]?.id ?? DEFAULT_CODE_PAGE;
+    // An X'01' applies to the strings after it: a name without one before it does not take the
+    // value's (MO:DCA TLE; test report 2 finding 14).
+    const name = override ?? this.codePages[this.nameCp[i]]?.id ?? DEFAULT_CODE_PAGE;
     return { name, value };
   }
 
@@ -185,33 +189,51 @@ export async function collectTles(file, report) {
   const store = new TleStore();
   const read = sequentialReader(file);
   let indexRef = null; // page or page group named by the last Index Element in a document index
-  let namedRows = null; // Begin Page / Begin Named Page Group rows by name, built when needed
-  const rowNamed = async (id, name) => {
-    if (!namedRows) {
-      namedRows = new Map();
-      const names = sequentialReader(file);
-      for (let r = 0; r < index.count; r++) {
-        if (index.id[r] === BPG || index.id[r] === BNG) namedRows.set(`${index.id[r]}:${ebcdicName(await names(r), 0, 8)}`, r);
-      }
-    }
-    return namedRows.get(`${id}:${name}`) ?? null;
-  };
+  let indexDocument = -1; // document of the current document index
   for (let row = 0; row < index.count; row++) {
     const id = index.id[row];
-    if (id === IEL) indexRef = referenceOf(parseTriplets(await read(row)));
+    if (id === BDI) {
+      indexDocument = await documentOfIndex(file, row);
+      indexRef = null;
+    }
+    if (id === IEL) {
+      const triplets = parseTriplets(await read(row));
+      indexRef = ielReference(triplets);
+      if (indexRef) Object.assign(indexRef, { row, triplets });
+    }
     if (id !== TLE) continue;
     const { triplets, ...t } = await readTle(file, row, read, report);
     let owner = await ownerOf(file, row, read);
+    const inIndex = index.parent[row] >= 0 && index.id[index.parent[row]] === BDI;
     if (owner.ownerType !== 'page' && owner.ownerType !== 'pageGroup') {
-      const ref = index.parent[row] >= 0 && index.id[index.parent[row]] === BDI ? (referenceOf(triplets) ?? indexRef) : null;
+      const own = inIndex ? referenceOf(triplets) : null;
+      // The TLE's own reference, else the one of the preceding IEL (which may have no name and
+      // only a byte offset, test report 2 finding 3).
+      const ref = own ?? (inIndex ? indexRef : null);
       if (ref) {
-        const target = await rowNamed(ref.type === 'page' ? BPG : BNG, ref.name);
-        owner = { ownerType: ref.type, ownerRef: target, ownerName: ref.name, pageNumber: ref.type === 'page' && target !== null ? pageNumberOfBegin(file, target) : null };
+        // The object in the index's own document (report findings 2): by the IEL's byte offset,
+        // else by a name only that object has; otherwise the owner stays unresolved.
+        // The TLE's own reference names the IEL's object when both names are the same text, each
+        // read in the encoding in force at it (report 3 finding 4).
+        const sameAsIel = !own || (indexRef?.type === own.type && (nameKey(indexRef.bytes) === nameKey(own.bytes)
+          || (await referenceText(file, indexRef.row, indexRef.triplets, read)) === (await referenceText(file, row, triplets, read))));
+        const byteOffset = sameAsIel ? indexRef?.byteOffset ?? null : null;
+        // An object outside the document (X'FFFFFFFF') is never a local page of the same name
+        // (report 3 finding 3): the owner stays unresolved.
+        const outside = sameAsIel && Boolean(indexRef?.outside);
+        const doc = indexDocument;
+        const found = doc >= 0 && !outside ? await findIndexed(file, doc, {
+          kind: ref.type === 'page' ? BPG : ref.type === 'pageGroup' ? BNG : 0, name: ref.bytes, byteOffset,
+        }) : null;
+        const target = found && !found.ambiguous ? found.row : null;
+        const type = ref.type ?? (target !== null ? (index.id[target] === BPG ? 'page' : 'pageGroup') : 'document');
+        const name = ref.name ?? (target !== null ? await beginName(file, target) : null);
+        owner = { ownerType: type, ownerRef: target, ownerName: name, pageNumber: type === 'page' && target !== null ? pageNumberOfBegin(file, target) : null };
       } else {
         owner = { ...owner, ownerType: 'document' };
       }
     }
-    store.add({ row, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp ?? t.nameCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });
+    store.add({ row, inIndex, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp ?? t.nameCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });
   }
   store.trim();
   return store;
@@ -269,18 +291,19 @@ const PREVIEW_LENGTH = 200;
  * @param {number} row TLE row.
  * @param {Uint8Array} data Field data of the TLE.
  * @param {string|null} override Code page chosen for TLEs, or null.
- * @returns {Promise<{name: string, value: string}>} Texts, the value cut to PREVIEW_LENGTH.
+ * @param {number} [limit] Longest value text (the structure search takes the whole value).
+ * @returns {Promise<{name: string, value: string}>} Texts, the value cut to `limit`.
  */
-export async function tlePreview(file, row, data, override) {
+export async function tlePreview(file, row, data, override, limit = PREVIEW_LENGTH) {
   // Enclosing fields are read on their own (and cached per file), not through the caller's
   // sequential reader, which would jump back in the file.
   const t = tleOfTriplets(file, row, parseTriplets(data), await inheritedCodePage(file, row), () => {});
-  const name = override ?? t.nameCp?.id ?? t.valueCp?.id ?? DEFAULT_CODE_PAGE;
+  const name = override ?? t.nameCp?.id ?? DEFAULT_CODE_PAGE;
   const value = override ?? (t.valueCp ?? t.nameCp)?.id ?? DEFAULT_CODE_PAGE;
   await loadCodePage(name);
   await loadCodePage(value);
   const text = printable(decode(value, t.valueBytes));
-  return { name: printable(decode(name, t.nameBytes)), value: text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH)}…` : text };
+  return { name: printable(decode(name, t.nameBytes)), value: text.length > limit ? `${text.slice(0, limit)}…` : text };
 }
 
 /**
@@ -305,7 +328,7 @@ export async function tlesOfPage(file, pageRow, override) {
     for (let r = owner + 1; r < end;) {
       if (index.id[r] === TLE && index.parent[r] === owner) {
         const t = await readTle(file, r, read, () => {});
-        const name = override ?? t.nameCp?.id ?? t.valueCp?.id ?? DEFAULT_CODE_PAGE;
+        const name = override ?? t.nameCp?.id ?? DEFAULT_CODE_PAGE;
         const value = override ?? (t.valueCp ?? t.nameCp)?.id ?? DEFAULT_CODE_PAGE;
         await loadCodePage(name);
         await loadCodePage(value);
@@ -359,13 +382,53 @@ export async function loadTleCodePages(store, override) {
  * Reads the page or page group reference of a TLE or Index Element in a document index
  * (FQN type X'87' Begin Page Name, X'0D' Begin Page Group Name; names in EBCDIC like Begin names).
  * @param {object[]} triplets Parsed triplets.
- * @returns {{type: 'page'|'pageGroup', name: string}|null} Reference.
+ * @returns {{type: 'page'|'pageGroup', name: string, bytes: Uint8Array, byteOffset: null}|null} Reference.
  */
 function referenceOf(triplets) {
   for (const t of triplets) {
     const body = t.raw.subarray(2);
     if (t.id !== 0x02 || (body[0] !== 0x87 && body[0] !== 0x0d)) continue;
-    return { type: body[0] === 0x87 ? 'page' : 'pageGroup', name: ebcdicName(body, 2, body.length - 2) };
+    return { type: body[0] === 0x87 ? 'page' : 'pageGroup', name: ebcdicName(body, 2, body.length - 2), bytes: body.subarray(2), byteOffset: null };
+  }
+  return null;
+}
+
+/**
+ * The object an Index Element refers to: its page or page group name (optional) and its Object
+ * Byte Offset X'2D' (4 or 8 bytes).
+ * @param {object[]} triplets Parsed triplets of the IEL.
+ * @returns {{type: 'page'|'pageGroup'|null, name: string|null, bytes: Uint8Array|null, byteOffset: number|null, outside: boolean}|null}
+ *   Reference (type and name null when the IEL names no object; `outside` for X'FFFFFFFF'), or
+ *   null when it has none of these.
+ */
+function ielReference(triplets) {
+  const named = referenceOf(triplets);
+  const raw = triplets.find((x) => x.id === 0x2d)?.raw;
+  const byteOffset = byteOffsetOf(raw);
+  const outside = isOutside(raw);
+  if (!named && byteOffset === null && !outside) return null;
+  return { ...(named ?? { type: null, name: null, bytes: null }), byteOffset, outside };
+}
+
+/**
+ * The page or page group name a TLE or IEL refers to, as text in the encoding in force at it
+ * (an X'01' before it in the field, else the inherited one, else the default).
+ * @param {object} file File record.
+ * @param {number} row The field's row.
+ * @param {object[]} triplets Its parsed triplets.
+ * @param {(row: number) => Promise<Uint8Array>} read Field reader.
+ * @returns {Promise<string|null>} The name without trailing blanks, or null.
+ */
+async function referenceText(file, row, triplets, read) {
+  let cp = await inheritedCodePage(file, row, read);
+  for (const t of triplets) {
+    if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
+    const body = t.raw.subarray(2);
+    if (t.id === 0x02 && (body[0] === 0x87 || body[0] === 0x0d) && body[1] === 0x00) {
+      const id = cp?.id ?? DEFAULT_CODE_PAGE;
+      await loadCodePage(id);
+      return decode(id, body.subarray(2)).replace(/[\s\u0000]+$/u, '');
+    }
   }
   return null;
 }

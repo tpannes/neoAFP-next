@@ -70,6 +70,7 @@ export class AppShell extends HTMLElement {
       this.#updateLogButton();
       this.#updateThemeButton();
       if (this.statusKey) this.#setStatusKey(...this.statusKey);
+      this.setFileInfo(this.fileInfo);
     });
   }
 
@@ -78,6 +79,14 @@ export class AppShell extends HTMLElement {
     const bar = el('header', { className: 'topbar', attrs: { role: 'toolbar' } });
     const brand = el('span', { className: 'brand' });
     brand.append(brandLogo('brand-logo'));
+    // A pre-release (a version with a suffix such as "-preview") says so next to the logo.
+    if (VERSION.includes('-')) {
+      const badge = el('span', { className: 'preview-badge' });
+      badge.dataset.i18n = 'app.preview';
+      badge.dataset.i18nAttr = 'title:app.previewHint';
+      badge.dataset.i18nParams = JSON.stringify({ version: VERSION });
+      brand.append(badge);
+    }
     this.screenItems = el('div', { className: 'topbar-screen' });
     const open = iconButton('open', 'toolbar.open');
     const openFolder = iconButton('folder', 'toolbar.openFolder');
@@ -122,7 +131,10 @@ export class AppShell extends HTMLElement {
     this.about = el('about-dialog');
     const aboutButton = iconButton('info', 'about.open', { iconOnly: true, className: 'about-button' });
     aboutButton.addEventListener('click', () => this.about.open());
-    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.logButton, version, aboutButton);
+    // Number of documents and pages of the shown AFP file, always visible while one is open.
+    this.fileInfoText = el('span', { className: 'file-info' });
+    this.fileInfoText.hidden = true;
+    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.fileInfoText, this.logButton, version, aboutButton);
     // The dialog sits outside the status bar, whose content screen readers announce.
     this.replaceChildren(bar, workspace, status, this.about);
     applyTranslations(this);
@@ -215,6 +227,18 @@ export class AppShell extends HTMLElement {
   }
 
   /**
+   * Shows the number of documents and pages of the shown AFP file in the status bar.
+   * @param {{documents: number, pages: number}|null} info Counts, or null when no file is shown.
+   * @returns {void}
+   */
+  setFileInfo(info) {
+    this.fileInfo = info ?? null;
+    if (!this.fileInfoText) return;
+    this.fileInfoText.hidden = !info;
+    this.fileInfoText.textContent = info ? t('status.fileInfo', info) : '';
+  }
+
+  /**
    * Sends files to the parser worker.
    * @param {{blob: Blob, name: string, path: string}[]} files Files to open.
    * @param {'file'|'folder'} origin How they were opened.
@@ -242,6 +266,12 @@ export class AppShell extends HTMLElement {
       this.progress.max = p.total || 1;
       this.progress.value = p.done;
       this.#setStatusKey('status.indexing', { done: p.done, total: p.total });
+    } else if (p.phase === 'copy') {
+      // Building an edited copy (feature 002, FR-008).
+      this.progress.hidden = p.done >= p.total;
+      this.progress.max = p.total || 1;
+      this.progress.value = p.done;
+      if (p.done < p.total) this.#setStatusKey('edit.saving', {});
     }
   }
 

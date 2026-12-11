@@ -127,14 +127,19 @@ export function currentLanguage() {
 
 /**
  * Translates a text key, inserting `{placeholder}` values. Numbers are formatted for the
- * active language.
+ * active language. `{name|singular|plural}` picks a word by the number `name` and the
+ * language's plural rules, e.g. "{documents} {documents|Dokument|Dokumente}".
  * @param {string} key Text key, e.g. "toolbar.open".
  * @param {Record<string, string|number>} [params] Placeholder values.
  * @returns {string} The translated text (the key itself if no language has it).
  */
 export function t(key, params = {}) {
   const template = messages[key] ?? fallbackMessages[key] ?? key;
-  return template.replace(/\{(\w+)\}/g, (match, name) => {
+  return template.replace(/\{(\w+)\|([^|}]*)\|([^}]*)\}/g, (match, name, one, other) => {
+    const value = params[name];
+    if (typeof value !== 'number') return other;
+    return new Intl.PluralRules(current).select(value) === 'one' ? one : other;
+  }).replace(/\{(\w+)\}/g, (match, name) => {
     if (!(name in params)) return match;
     const value = params[name];
     return typeof value === 'number' ? new Intl.NumberFormat(current).format(value) : String(value ?? '');
@@ -155,9 +160,11 @@ export function applyTranslations(root) {
     el.textContent = t(el.dataset.i18n, params);
   }
   for (const el of root.querySelectorAll('[data-i18n-attr]')) {
+    let params = {};
+    try { params = el.dataset.i18nParams ? JSON.parse(el.dataset.i18nParams) : {}; } catch { params = {}; }
     for (const pair of el.dataset.i18nAttr.split(',')) {
       const [attr, key] = pair.split(':');
-      el.setAttribute(attr.trim(), t(key.trim()));
+      el.setAttribute(attr.trim(), t(key.trim(), params));
     }
   }
 }

@@ -23,11 +23,16 @@
  * `pickclick` (detail: { clientX, clientY, pointerType, altKey }); the picker asks pickSpot()
  * what lies there and has its element outlined with outlineItem(); leaving the pages fires
  * `inspectleave` (not when a finger is lifted).
+ *
+ * Millimetre grid (`setGrid(true)`, as in neoPCL): graph paper over every page or sheet side
+ * (mm-grid.js), measured from the side's top left corner as shown; while it is on and neither
+ * Inspect nor the color picker is, the pointer position is shown in millimetres next to it.
  */
 
 import { ScrollLayout } from './scroll-layout.js';
 import { hitTest, hitAll, itemBox, pageAt } from '../../lib/render/hit-test.js';
 import { t, onLanguageChange } from '../i18n/i18n.js';
+import { mmGrid } from './mm-grid.js';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -35,6 +40,8 @@ const MAX_ZOOM = 4;
 const MAX_SCROLL = 8_000_000;
 /** CSS pixels per page unit at 100 % zoom (96 px per inch / 1440 units per inch). */
 export const BASE_SCALE = 96 / 1440;
+/** Page units per millimetre (1440 units per inch). */
+const UNITS_PER_MM = 1440 / 25.4;
 const PADDING = 16;
 const GAP = 16;
 const COLUMN_GAP = 24;
@@ -98,12 +105,14 @@ export class PageScroller extends HTMLElement {
     this.highlight = null;
     this.inspecting = false;
     this.picking = false;
+    this.grid = false;
   }
 
   /** Builds the scroll area when added to the page. */
   connectedCallback() {
     if (this.spacer) return;
-    this.className = 'page-scroller';
+    // classList, not className: a grid switched on before (setGrid) keeps its class.
+    this.classList.add('page-scroller');
     this.spacer = document.createElement('div');
     this.spacer.className = 'scroll-spacer';
     this.append(this.spacer);
@@ -117,6 +126,13 @@ export class PageScroller extends HTMLElement {
     });
     this.spacer.addEventListener('pointerdown', (e) => { this.lastPointerType = e.pointerType; });
     this.spacer.addEventListener('click', (e) => this.#onInspectClick(e));
+    // The pointer position in millimetres while the grid is shown.
+    this.readout = document.createElement('div');
+    this.readout.className = 'mm-readout';
+    this.readout.hidden = true;
+    document.body.append(this.readout);
+    this.spacer.addEventListener('pointermove', (e) => this.#onGridMove(e));
+    this.spacer.addEventListener('pointerleave', () => { this.readout.hidden = true; });
     new ResizeObserver(() => this.#relayout()).observe(this);
     onLanguageChange(() => {
       for (const row of this.rows.values()) this.#labels(row);
@@ -509,6 +525,67 @@ export class PageScroller extends HTMLElement {
   }
 
   /**
+   * Shows or hides the millimetre grid over the pages.
+   * @param {boolean} on Grid shown.
+   * @returns {void}
+   */
+  setGrid(on) {
+    this.grid = on;
+    this.classList.toggle('with-grid', on);
+    for (const row of this.rows.values()) this.#place(row);
+    if (!on && this.readout) this.readout.hidden = true;
+  }
+
+  /**
+   * Puts the grid of the current size on a page or sheet side, or removes it when the grid is off.
+   * Built again only when the size changed.
+   * @param {{frame: HTMLElement, grid?: SVGSVGElement, gridKey?: string}} side Side of a row.
+   * @param {number} width Width in page units.
+   * @param {number} height Height in page units.
+   * @returns {void}
+   */
+  #gridOn(side, width, height) {
+    if (!this.grid) {
+      side.grid?.remove();
+      side.grid = null;
+      side.gridKey = null;
+      return;
+    }
+    const { scale } = this.layout;
+    const key = `${width}|${height}|${scale}`;
+    if (side.gridKey !== key || !side.grid) {
+      side.grid?.remove();
+      side.grid = mmGrid(width * scale, height * scale, UNITS_PER_MM * scale);
+      side.gridKey = key;
+    }
+    if (side.grid.parentNode !== side.frame) side.frame.append(side.grid);
+  }
+
+  /**
+   * While the grid is on, shows the pointer position on a page in millimetres from the top left
+   * corner of the page or sheet side (not while Inspect or the color picker has its own tooltip).
+   * @param {PointerEvent} e Move.
+   * @returns {void}
+   */
+  #onGridMove(e) {
+    if (!this.grid || this.inspecting || this.picking || e.pointerType === 'touch') {
+      this.readout.hidden = true;
+      return;
+    }
+    const frame = e.target.closest?.('.page-frame');
+    if (!frame || !this.layout) {
+      this.readout.hidden = true;
+      return;
+    }
+    const r = frame.getBoundingClientRect();
+    const mm = (px) => Math.round((px / this.layout.scale / UNITS_PER_MM) * 10) / 10;
+    this.readout.textContent = t('grid.position', { x: mm(e.clientX - r.left), y: mm(e.clientY - r.top) });
+    this.readout.style.left = `${e.clientX + 14}px`;
+    this.readout.style.top = `${e.clientY + 16}px`;
+    this.readout.hidden = false;
+  }
+
+  /**
    * Turns inspect mode on or off (the outline and hover are cleared when off).
    * @param {boolean} on True to inspect.
    * @returns {void}
@@ -720,8 +797,11 @@ export class PageScroller extends HTMLElement {
     const models = row.data ? this.#sideModels(row.data) : null;
     for (const [i, s] of row.sides.entries()) {
       const model = models?.[i].model;
-      s.frame.style.width = `${(model?.widthUnits ?? size.width) * layout.scale}px`;
-      s.frame.style.height = `${(model?.heightUnits ?? size.height) * layout.scale}px`;
+      const width = model?.widthUnits ?? size.width;
+      const height = model?.heightUnits ?? size.height;
+      s.frame.style.width = `${width * layout.scale}px`;
+      s.frame.style.height = `${height * layout.scale}px`;
+      this.#gridOn(s, width, height);
     }
   }
 
@@ -893,6 +973,7 @@ export class PageScroller extends HTMLElement {
       releaseCanvas(side.canvas);
       side.frame.replaceChildren(canvas);
       side.canvas = canvas;
+      this.#gridOn(side, s.model.widthUnits, s.model.heightUnits);
       side.figure.classList.toggle('blank', Boolean(s.blank));
       side.figure.classList.toggle('absent', Boolean(s.absent));
     }

@@ -25,3 +25,38 @@ test('theme: null by default, light or dark when stored, anything else ignored',
   savePrefs({ theme: null });
   assert.equal(loadPrefs().theme, null);
 });
+
+test('thumbnail width: any width from 64 to 320 px (stepless zoom), older forms taken over', () => {
+  store.clear();
+  assert.equal(loadPrefs().thumbWidth, 120);
+  savePrefs({ thumbWidth: 133 });
+  assert.equal(loadPrefs().thumbWidth, 133);
+  savePrefs({ thumbWidth: 251.6 });
+  assert.equal(loadPrefs().thumbWidth, 252);
+  for (const bad of [10, 900, 'big', null]) {
+    store.set('neoafp.prefs', JSON.stringify({ thumbWidth: bad }));
+    assert.equal(loadPrefs().thumbWidth, 120, String(bad));
+  }
+  store.set('neoafp.prefs', JSON.stringify({ thumbSize: 'large' }));
+  assert.equal(loadPrefs().thumbWidth, 170);
+});
+
+test('millimetre grid: off by default, remembered when switched on', () => {
+  store.clear();
+  assert.equal(loadPrefs().showGrid, false);
+  savePrefs({ showGrid: true });
+  assert.equal(loadPrefs().showGrid, true);
+  store.set('neoafp.prefs', JSON.stringify({ showGrid: 'yes' }));
+  assert.equal(loadPrefs().showGrid, false);
+});
+
+test('TLE column widths: kept per column key, invalid entries dropped', () => {
+  store.clear();
+  assert.deepEqual(loadPrefs().tleColumnWidths, {});
+  savePrefs({ tleColumnWidths: { 'tle:NAME': 240, owner: 180 } });
+  assert.deepEqual(loadPrefs().tleColumnWidths, { 'tle:NAME': 240, owner: 180 });
+  store.set('neoafp.prefs', JSON.stringify({ tleColumnWidths: { 'tle:A': 'wide', 'tle:B': 5, 'tle:C': 300 } }));
+  assert.deepEqual(loadPrefs().tleColumnWidths, { 'tle:C': 300 });
+  store.set('neoafp.prefs', JSON.stringify({ tleColumnWidths: [1, 2] }));
+  assert.deepEqual(loadPrefs().tleColumnWidths, {});
+});

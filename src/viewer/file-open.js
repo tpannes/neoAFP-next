@@ -105,3 +105,35 @@ export function enableDrop(target, onFiles) {
     if (files.length) onFiles(files, folder ? 'folder' : 'file');
   });
 }
+
+/**
+ * Receives the files the operating system hands to the installed app (double-click on a .afp,
+ * .ovl, .psg or .pseg file, "Open with"; manifest.webmanifest `file_handlers`). Only Chromium
+ * browsers (Chrome, Edge, Brave) offer this, after neoAFP was installed as an app; elsewhere
+ * nothing happens. The files are read on the device like files from the file picker.
+ *
+ * The browser may refuse to read a handed-over file (SecurityError), e.g. by a policy in
+ * virtual desktops or for files on redirected drives; the file picker is not affected by that.
+ * Such files are reported to `blocked` by name, so the viewer can offer the file picker.
+ * @param {(files: {blob: File, name: string, path: string}[]) => void} callback Receives the files.
+ * @param {(names: string[]) => void} blocked Receives the names of files that could not be read.
+ * @returns {void}
+ */
+export function onLaunchFiles(callback, blocked) {
+  if (!('launchQueue' in window)) return;
+  window.launchQueue.setConsumer(async (params) => {
+    if (!params.files?.length) return;
+    const files = [];
+    const refused = [];
+    for (const handle of params.files) {
+      try {
+        const file = await handle.getFile();
+        files.push({ blob: file, name: file.name, path: file.name });
+      } catch {
+        refused.push(handle.name);
+      }
+    }
+    if (files.length) callback(files);
+    if (refused.length) blocked(refused);
+  });
+}

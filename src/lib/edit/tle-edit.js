@@ -1,0 +1,479 @@
+/**
+ * TLE editing (feature 002-afp-editor, FR-010–FR-016, research E4/E5/E7).
+ *
+ * A Tag Logical Element (MO:DCA Reference AFPC-0004-11, "Tag Logical Element (TLE)") holds its
+ * attribute name in a Fully Qualified Name triplet X'02' of type X'0B' (format X'00', character
+ * string) and its value in an Attribute Value triplet X'36' (2 reserved bytes, then the value),
+ * optionally with an Attribute Qualifier X'80' and Coded Graphic Character Set Global Identifier
+ * triplets X'01' that give the code page of the strings after them. Name and value are at most
+ * 250 bytes each.
+ *
+ * A changed TLE keeps every triplet of the original and gets a new X'36'. A new TLE carries only
+ * its name (X'02' type X'0B'), its value (X'36') and the X'01' triplets they need: it is written
+ * in the encoding of the first TLE of the same owner (so it fits the table's column), and
+ * declares it with X'01' where the place it goes to has another one. References to pages or page
+ * groups (allowed in a document index only), a Process Element Name (X'0C') or the qualifier of
+ * that TLE are never copied (test report findings 1, 10, 17). New TLEs are placed where MO:DCA
+ * allows TLEs: in a page group directly after Begin Named Page Group and its TLEs (Figure 28), in
+ * a page after the Active Environment Group and the page's TLEs (Figure "Page Structure"). TLEs
+ * of a document index (no owner row) can be changed and deleted, not added.
+ *
+ * Text is written in the encoding that applies to it in the file (its own X'01', else the one
+ * inherited from the enclosing objects); the code page the user chose for showing TLEs (core
+ * FR-037) is used only where the file declares none. A TLE whose declared encoding differs from
+ * that choice, or is not known to neoAFP, cannot be changed (findings 3, 6). Segmented TLEs (one
+ * TLE over several fields) cannot be edited (finding 7, maintainer decision 2026-12-11).
+ *
+ * All functions take a context `{file, store, table, session, override}`: the file record, its
+ * TleStore and TleTable, the EditSession and the user's TLE code page choice (or null).
+ */
+
+import { parseTriplets } from '../modca/registry/triplets.js';
+import { fieldData } from '../modca/access.js';
+import { encodeText } from '../codepages/encode.js';
+import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
+import { TLE_OWNER_TYPES } from '../meta/tle.js';
+import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
+import { codePageWithin } from '../meta/owner.js';
+
+const TLE = 0xd3a090;
+const BAG = 0xd3a8c9;
+const BNG = 0xd3a8ad;
+const BPG = 0xd3a8af;
+const BDT = 0xd3a8a8;
+/** Longest TLE name and value in bytes (MO:DCA, triplets X'02' and X'36'). */
+export const MAX_TLE_TEXT = 250;
+/** Number of samples a search-and-replace preview returns. */
+const PREVIEW_SAMPLES = 20;
+
+/** Error for an edit MO:DCA or the editor does not allow (code `notAllowed`). */
+export class NotAllowedError extends Error {
+  /**
+   * @param {string} message What is not allowed.
+   * @param {string} [reason] Short reason code for the viewer.
+   */
+  constructor(message, reason = 'notAllowed') {
+    super(message);
+    this.code = 'notAllowed';
+    this.reason = reason;
+  }
+}
+
+/**
+ * The current state of all TLE edits, folded from the session's changes.
+ * @param {import('./session.js').EditSession} session Session.
+ * @returns {{values: Map<number, string|null>, added: Map<string, {row: number, name: string, value: string|null}>}}
+ *   Changed value per TLE number (null = deleted); added TLEs by key (value null = deleted again).
+ */
+export function tleEdits(session) {
+  const values = new Map();
+  const added = new Map();
+  for (const change of session.changes) {
+    for (const t of change.data?.tles ?? []) {
+      if (t.key) {
+        const a = added.get(t.key);
+        if (t.add) added.set(t.key, { row: t.add.row, name: t.add.name, value: t.add.value });
+        else if (a) a.value = t.value;
+      } else {
+        values.set(t.i, t.value);
+      }
+    }
+  }
+  return { values, added };
+}
+
+/**
+ * The value a TLE has now (with pending edits).
+ * @param {object} ctx Context.
+ * @param {{values: Map<number, string|null>}} edits Folded edits.
+ * @param {number} i TLE number.
+ * @returns {string|null} Value, or null if deleted.
+ */
+function currentValue(ctx, edits, i) {
+  if (edits.values.has(i)) return edits.values.get(i);
+  return (ctx.table.rawAt ?? ctx.table.decodeAt)(ctx.store, i).value;
+}
+
+/**
+ * The TLEs of one cell (row and name), with their current values.
+ * @param {object} ctx Context.
+ * @param {number} row Table row.
+ * @param {string} name Attribute name.
+ * @returns {{id: string, value: string}[]} TLEs ("t<number>" for TLEs of the file, the key of
+ *   added ones) in order; deleted ones are left out.
+ */
+export function cellTles(ctx, row, name) {
+  const edits = tleEdits(ctx.session);
+  const out = [];
+  for (const i of ctx.table.tlesOfRow(row)) {
+    if (ctx.table.decodeAt(ctx.store, i).name !== name) continue;
+    const value = currentValue(ctx, edits, i);
+    if (value !== null) out.push({ id: `t${i}`, value });
+  }
+  for (const [key, a] of edits.added) if (a.row === row && a.name === name && a.value !== null) out.push({ id: key, value: a.value });
+  return out;
+}
+
+/**
+ * Encodes a TLE name or value and checks its length.
+ * @param {string} text Text.
+ * @param {string} codePage Code page id.
+ * @param {string} what "TLE name" or "TLE value" (for the message).
+ * @returns {Promise<Uint8Array>} Bytes.
+ */
+async function encodeTleText(text, codePage, what) {
+  const bytes = await encodeText(codePage, text);
+  if (bytes.length > MAX_TLE_TEXT) throw new TooLongError(what, bytes.length, MAX_TLE_TEXT);
+  return bytes;
+}
+
+/**
+ * A changed TLE: the introducer of the original (with its extension, test report 2 finding 11;
+ * padding is not kept, the length changes) and every triplet of the original with a new value.
+ * @param {Uint8Array} head The original's bytes from X'5A' to its data (introducer, extension).
+ * @param {Uint8Array} data Field data of the original TLE.
+ * @param {Uint8Array} value New value bytes.
+ * @returns {Uint8Array} The TLE field with X'5A'.
+ */
+function changedTle(head, data, value) {
+  const plain = changedTleData(data, value);
+  const length = head.length - 1 + plain.length;
+  if (!(head[6] & 0x80)) return structuredField(TLE, plain);
+  if (length > MAX_FIELD_LENGTH) throw new TooLongError('structured field', length, MAX_FIELD_LENGTH);
+  const out = new Uint8Array(1 + length);
+  out.set(head);
+  out[1] = length >> 8;
+  out[2] = length & 0xff;
+  out[6] = head[6] & 0x80; // extension kept; padding and segmentation not
+  out.set(plain, head.length);
+  return out;
+}
+
+/**
+ * The data of a changed TLE: every triplet of the original, with a new value (X'36').
+ * @param {Uint8Array} data Field data of the original TLE.
+ * @param {Uint8Array} value New value bytes.
+ * @returns {Uint8Array} The new field data.
+ */
+function changedTleData(data, value) {
+  const out = [];
+  let hasValue = false;
+  for (const t of parseTriplets(data)) {
+    if (t.id === 0x36) {
+      if (!hasValue) out.push(triplet(0x36, join([Uint8Array.of(0, 0), value])));
+      hasValue = true;
+    } else out.push(t.raw);
+  }
+  if (!hasValue) out.push(triplet(0x36, join([Uint8Array.of(0, 0), value])));
+  return join(out);
+}
+
+/**
+ * The X'01' triplet that declares a code page.
+ * @param {{number: number, ccsid?: number, gcsgid?: number, cpgid?: number}} cp Code page.
+ * @returns {Uint8Array} Triplet: X'0000' and the CCSID, or GCSGID and CPGID as read.
+ */
+function codePageTriplet(cp) {
+  const two = (n) => [(n >> 8) & 0xff, n & 0xff];
+  const body = cp.ccsid === undefined && cp.cpgid !== undefined ? [...two(cp.gcsgid), ...two(cp.cpgid)] : [0, 0, ...two(cp.ccsid ?? cp.number)];
+  return triplet(0x01, Uint8Array.from(body));
+}
+
+/**
+ * Tells whether two code pages are the same encoding.
+ * @param {object|null} a Code page.
+ * @param {object|null} b Code page.
+ * @returns {boolean} True if both are given and have the same id.
+ */
+const sameCodePage = (a, b) => Boolean(a?.id && b?.id && a.id === b.id);
+
+/**
+ * A new TLE: the X'01' triplets it needs, its name and its value (findings 1, 5, 10, 17).
+ * @param {{name: {id: string}, value: {id: string}}} enc Code pages name and value are written in.
+ * @param {object|null} scope Code page that applies where the TLE goes (null: none declared).
+ * @param {{name: Uint8Array, value: Uint8Array}} parts Name and value bytes.
+ * @returns {Uint8Array} The TLE field with X'5A'.
+ */
+function newTleField(enc, scope, parts) {
+  const out = [];
+  let current = scope;
+  for (const [cp, t] of [[enc.name, triplet(0x02, join([Uint8Array.of(0x0b, 0x00), parts.name]))], [enc.value, triplet(0x36, join([Uint8Array.of(0, 0), parts.value]))]]) {
+    if (cp.number !== null && cp.number !== undefined && !sameCodePage(cp, current)) {
+      out.push(codePageTriplet(cp));
+      current = cp;
+    }
+    out.push(t);
+  }
+  return structuredField(TLE, join(out));
+}
+
+/**
+ * Tells whether a TLE is part of a segmented one (segmentation flag X'20' on it or on the TLE
+ * field before it, MO:DCA "Structured Field Segmentation").
+ * @param {object} ctx Context.
+ * @param {number} i TLE number.
+ * @returns {boolean} True if segmented.
+ */
+function isSegmented(ctx, i) {
+  const { index } = ctx.file;
+  const row = ctx.store.row[i];
+  return Boolean(index.flags[row] & 0x20) || (row > 0 && index.id[row - 1] === TLE && Boolean(index.flags[row - 1] & 0x20));
+}
+
+/**
+ * Refuses edits of segmented TLEs (finding 7).
+ * @param {object} ctx Context.
+ * @param {number} i TLE number.
+ * @returns {void}
+ * @throws {NotAllowedError} Reason `segmented`.
+ */
+function checkNotSegmented(ctx, i) {
+  if (isSegmented(ctx, i)) throw new NotAllowedError('a segmented TLE (one TLE over several fields) cannot be edited', 'segmented');
+}
+
+/**
+ * Where a new TLE of an owner goes. An owner that already has TLEs of its own gets the new one
+ * directly after the last of them, wherever the file put them (maintainer decision 2026-12-03).
+ * Otherwise the place MO:DCA gives: after Begin Named Page Group (Figure 28) or after the Active
+ * Environment Group of a page. Documents carry TLEs only when the file already puts them there
+ * (not in MO:DCA Figure 24, but written by some producers).
+ * @param {object} ctx Context.
+ * @param {number} row Table row of the owner.
+ * @returns {number} Field row to insert after.
+ * @throws {NotAllowedError} For other owners (document index TLEs, documents without TLEs of
+ *   their own).
+ */
+function insertionRow(ctx, row) {
+  const { index } = ctx.file;
+  const owner = ctx.table.ownerRef[row];
+  const type = TLE_OWNER_TYPES[ctx.table.ownerType[row]];
+  const kind = owner >= 0 ? index.id[owner] : -1;
+  if (kind === BDT || kind === BNG || kind === BPG) {
+    const own = index.children(owner).filter((r) => index.id[r] === TLE);
+    if (own.length) return own[own.length - 1];
+  }
+  if (kind !== BNG && kind !== BPG) {
+    throw new NotAllowedError(`TLEs cannot be added to a ${type} without a page group or page`, 'noOwner');
+  }
+  if (kind === BPG) {
+    const bag = index.children(owner).find((r) => index.id[r] === BAG);
+    if (bag !== undefined && index.end[bag] >= 0) return index.end[bag];
+  }
+  return owner;
+}
+
+/**
+ * The code pages a TLE's name and value are written in: the ones the file gives (its own X'01'
+ * or inherited), else the code page the user chose for TLEs, else the default (findings 3, 6).
+ * @param {object} ctx Context.
+ * @param {number} i TLE number.
+ * @returns {{name: object, value: object}} Code pages ({id, number, …}).
+ * @throws {NotAllowedError} Reason `unknownCodePage` for a declared code page neoAFP does not
+ *   know, `codePageChoice` when the chosen code page differs from the declared one.
+ */
+function writeCodePages(ctx, i) {
+  const { store } = ctx;
+  const fallback = { id: ctx.override ?? DEFAULT_CODE_PAGE, number: null };
+  const pick = (cp) => {
+    if (!cp) return fallback;
+    if (!cp.id) {
+      const e = new NotAllowedError(`the TLE declares code page ${cp.number}, which neoAFP cannot write`, 'unknownCodePage');
+      e.codePage = cp.number;
+      throw e;
+    }
+    if (ctx.override && ctx.override !== cp.id) {
+      throw new NotAllowedError(`the TLE is written in ${cp.id}, but shown in ${ctx.override}`, 'codePageChoice');
+    }
+    return cp;
+  };
+  const name = store.codePages[store.nameCp[i]] ?? null;
+  return { name: pick(name), value: pick(store.codePages[store.valueCp[i]] ?? null) };
+}
+
+/**
+ * Builds the TLE parts of a change (data for the views) and its field operations.
+ * @param {object} ctx Context.
+ * @param {{id: string, value: string|null}[]} sets New values (null = delete) of existing or
+ *   added TLEs ("t<number>" or an added TLE's key).
+ * @param {{row: number, name: string, value: string}[]} adds New TLEs.
+ * @returns {Promise<{tles: object[], ops: object[], rows: Set<number>}>} View data, operations
+ *   and touched table rows.
+ */
+async function buildChange(ctx, sets, adds) {
+  const edits = tleEdits(ctx.session);
+  const tles = [];
+  const ops = [];
+  const rows = new Set();
+  // Each TLE once per change: two orders for the same TLE would be judged against the state
+  // before the change and contradict each other (test report 3 finding 8).
+  const ids = sets.map((x) => x.id);
+  if (new Set(ids).size !== ids.length) throw new NotAllowedError('the same TLE is given more than once', 'duplicateTle');
+  for (const s of sets) {
+    if (/^t\d+$/.test(s.id)) {
+      const i = Number(s.id.slice(1));
+      if (i >= ctx.store.count) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
+      const fieldRow = ctx.store.row[i];
+      rows.add(ctx.table.rowOfTle[i]);
+      tles.push({ i, value: s.value });
+      checkNotSegmented(ctx, i);
+      // Deleting needs the same agreement between shown and declared code page as changing: the
+      // user must see the TLE as it is (test report 2 finding 5).
+      const enc = writeCodePages(ctx, i);
+      if (s.value === null) {
+        ops.push({ op: 'remove', row: fieldRow });
+      } else {
+        const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
+        const { index, byteSource } = ctx.file;
+        const head = await byteSource.read(index.offset[fieldRow], index.header[fieldRow]);
+        ops.push({ op: 'replace', row: fieldRow, bytes: changedTle(head, await fieldData(ctx.file, fieldRow), bytes) });
+      }
+    } else {
+      const a = edits.added.get(s.id);
+      // An added TLE that was deleted again is gone: its key cannot bring it back (finding 12).
+      if (!a || a.value === null) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
+      rows.add(a.row);
+      tles.push({ key: s.id, value: s.value });
+      if (s.value === null) ops.push({ op: 'removeInsert', key: s.id });
+      else ops.push({ op: 'replaceInsert', key: s.id, bytes: await newTle(ctx, a.row, a.name, s.value, insertionRow(ctx, a.row)) });
+    }
+  }
+  for (const a of adds) {
+    const key = ctx.session.newKey();
+    rows.add(a.row);
+    tles.push({ key, add: { row: a.row, name: a.name, value: a.value } });
+    const after = insertionRow(ctx, a.row);
+    ops.push({ op: 'insert', after, key, bytes: await newTle(ctx, a.row, a.name, a.value, after) });
+  }
+  return { tles, ops, rows };
+}
+
+/**
+ * Builds a new TLE for an owner, in the encoding of the owner's first TLE.
+ * @param {object} ctx Context.
+ * @param {number} row Table row.
+ * @param {string} name Attribute name.
+ * @param {string} value Attribute value.
+ * @param {number} after Field row the new TLE follows (its owner sets the encoding in force).
+ * @returns {Promise<Uint8Array>} The TLE field.
+ * @throws {NotAllowedError} Reason `noName` for an empty name (finding 12).
+ */
+async function newTle(ctx, row, name, value, after) {
+  if (!name) throw new NotAllowedError('a TLE needs an attribute name', 'noName');
+  const template = ctx.table.firstInRow[row];
+  checkNotSegmented(ctx, template);
+  const fromTemplate = writeCodePages(ctx, template);
+  const { index } = ctx.file;
+  const owner = index.id[after] === BDT || index.id[after] === BNG || index.id[after] === BPG ? after : index.parent[after];
+  const scope = owner >= 0 ? await codePageWithin(ctx.file, owner) : null;
+  // A part the template gives no code page for is written in the one its new place has (test
+  // report 2 finding 6), else in the chosen or default one.
+  const declared = (cp) => cp.number !== null && cp.number !== undefined;
+  const enc = {
+    name: declared(fromTemplate.name) ? fromTemplate.name : scope?.id ? scope : fromTemplate.name,
+    value: declared(fromTemplate.value) ? fromTemplate.value : scope?.id ? scope : fromTemplate.value,
+  };
+  const nameBytes = await encodeTleText(name, enc.name.id, 'TLE name');
+  const valueBytes = await encodeTleText(value, enc.value.id, 'TLE value');
+  return newTleField(enc, scope, { name: nameBytes, value: valueBytes });
+}
+
+/**
+ * Applies TLE edits as one change.
+ * @param {object} ctx Context.
+ * @param {string} kind Change kind ('tle.set', 'tle.delete', 'tle.add', 'tle.replace').
+ * @param {string} label Short description.
+ * @param {{id: string, value: string|null}[]} sets Changed or deleted TLEs.
+ * @param {{row: number, name: string, value: string}[]} [adds] New TLEs.
+ * @returns {Promise<number>} Number of TLEs the change touches.
+ */
+export async function applyTleChange(ctx, kind, label, sets, adds = []) {
+  if (!sets.length && !adds.length) return 0;
+  const { tles, ops, rows } = await buildChange(ctx, sets, adds);
+  ctx.session.apply({ kind, label, ops, data: { tles } });
+  ctx.table.applyEdits(tleEdits(ctx.session), rows);
+  return tles.length;
+}
+
+/**
+ * Sets one value for an attribute in many rows (FR-011): each TLE of that name in a row gets the
+ * value; rows without one get a new TLE.
+ * @param {object} ctx Context.
+ * @param {number[]} rows Table rows.
+ * @param {string} name Attribute name.
+ * @param {string} value Value.
+ * @returns {Promise<number>} Number of TLEs changed or added.
+ */
+export async function setTleColumn(ctx, rows, name, value) {
+  const sets = [];
+  const adds = [];
+  for (const row of rows) {
+    const cell = cellTles(ctx, row, name);
+    if (cell.length) for (const t of cell) { if (t.value !== value) sets.push({ id: t.id, value }); }
+    else adds.push({ row, name, value });
+  }
+  return applyTleChange(ctx, 'tle.set', `${name} = ${value}`, sets, adds);
+}
+
+/**
+ * Escapes text for use inside a regular expression, so every character means itself.
+ * @param {string} text Text.
+ * @returns {string} Escaped text.
+ */
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Finds what a search and replace changes (FR-014): plain text, no placeholders and no regular
+ * expressions; every occurrence in a value is replaced.
+ * @param {object} ctx Context.
+ * @param {{search: string, replacement: string, ignoreCase?: boolean, columns?: string[]|null, rows: number[]}} spec
+ *   Text to find, text to put in, case, columns (null = all) and table rows.
+ * @returns {{sets: {id: string, value: string}[], samples: object[], empty: number}} Changes,
+ *   the first samples and how many values become empty.
+ * @throws {NotAllowedError} If the search text is empty (reason `noSearch`).
+ */
+function findReplacements(ctx, spec) {
+  if (!spec.search) throw new NotAllowedError('nothing to search for', 'noSearch');
+  const re = new RegExp(literal(spec.search), `gu${spec.ignoreCase ? 'i' : ''}`);
+  const columns = spec.columns?.length ? new Set(spec.columns) : null;
+  const edits = tleEdits(ctx.session);
+  const sets = [];
+  const samples = [];
+  let empty = 0;
+  const consider = (id, row, name, before) => {
+    if (before === null || (columns && !columns.has(name))) return;
+    // A function as replacement: "$1" or "$&" in the text are characters like any other.
+    const after = before.replace(re, () => spec.replacement);
+    if (after === before) return;
+    sets.push({ id, value: after });
+    if (after === '') empty++;
+    if (samples.length < PREVIEW_SAMPLES) samples.push({ row, owner: ctx.table.ownerNames[row], name, before, after });
+  };
+  for (const row of spec.rows) {
+    for (const i of ctx.table.tlesOfRow(row)) consider(`t${i}`, row, ctx.table.decodeAt(ctx.store, i).name, currentValue(ctx, edits, i));
+    for (const [key, a] of edits.added) if (a.row === row) consider(key, row, a.name, a.value);
+  }
+  return { sets, samples, empty };
+}
+
+/**
+ * Previews a search and replace.
+ * @param {object} ctx Context.
+ * @param {object} spec See findReplacements.
+ * @returns {{count: number, empty: number, samples: {row: number, owner: string|null, name: string, before: string, after: string}[]}}
+ *   Number of values that change, how many become empty, and the first changes.
+ */
+export function previewTleReplace(ctx, spec) {
+  const { sets, samples, empty } = findReplacements(ctx, spec);
+  return { count: sets.length, empty, samples };
+}
+
+/**
+ * Applies a search and replace as one change (one undo reverts it all).
+ * @param {object} ctx Context.
+ * @param {object} spec See findReplacements.
+ * @returns {Promise<number>} Number of values changed.
+ */
+export async function applyTleReplace(ctx, spec) {
+  const { sets } = findReplacements(ctx, spec);
+  return applyTleChange(ctx, 'tle.replace', `${spec.search} → ${spec.replacement}`, sets);
+}

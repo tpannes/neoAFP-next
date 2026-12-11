@@ -16,6 +16,9 @@
  * @property {string} path Path relative to the opened folder (equals name for single files).
  * @property {number} size Total number of bytes.
  * @property {(offset: number, length: number) => Promise<Uint8Array>} read Reads bytes.
+ * @property {(start: number, end: number) => Blob|Uint8Array} [slice] A part of the source for
+ *   building a Blob without reading it (the editor's copy, feature 002): a lazy Blob slice for
+ *   files, a view for bytes in memory.
  */
 
 /** Window size of a Blob source's read cache. */
@@ -75,6 +78,9 @@ export function createBlobSource(blob, name, path = name) {
       const w = windows[hit];
       return w.bytes.slice(start - w.start, end - w.start);
     },
+    slice(start, end) {
+      return blob.slice(...clampRange(blob.size, start, end - start));
+    },
   };
 }
 
@@ -94,6 +100,9 @@ export function createBufferSource(bytes, name, path = name) {
     async read(offset, length) {
       const [start, end] = clampRange(bytes.length, offset, length);
       return bytes.subarray(start, end);
+    },
+    slice(start, end) {
+      return bytes.subarray(...clampRange(bytes.length, start, end - start));
     },
   };
 }

@@ -105,7 +105,10 @@ async function run(request) {
     const result = prepareTransfer(await fn(...(request.args ?? [])), transfer);
     self.postMessage({ id: request.id, ok: true, result }, transfer);
   } catch (error) {
-    emit({ id: request.id, ok: false, error: { name: error?.name ?? 'Error', message: String(error?.message ?? error) } });
+    // Plain extra fields of the error (code, reason, char …: refused edits, feature 002) go along.
+    const extra = {};
+    for (const [k, v] of Object.entries(error ?? {})) if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) extra[k] = v;
+    emit({ id: request.id, ok: false, error: { ...extra, name: error?.name ?? 'Error', message: String(error?.message ?? error) } });
   }
 }
 
