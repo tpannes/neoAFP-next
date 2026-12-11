@@ -16,10 +16,11 @@
 import { inheritedCodePage, codePageOf, codePageWithin } from '../meta/owner.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { encodeText } from '../codepages/encode.js';
+import { tripletRegistry } from '../modca/registry/index.js';
 import { fieldData } from '../modca/access.js';
 import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
-import { documentOfIndex, documentByOffset, findIndexed, byteOffsetOf } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, byteOffsetOf } from '../modca/index-target.js';
 
 const TLE = 0xd3a090;
 const IEL = 0xd3b2a7;
@@ -78,6 +79,7 @@ async function checkField(bytes, place) {
   let values = 0;
   let processNames = 0;
   let references = 0;
+  let qualifiers = 0;
   let cp = place.scope;
   for (let at = 0; at < d.length; ) {
     const tl = d[at];
@@ -90,11 +92,14 @@ async function checkField(bytes, place) {
       if (tl !== 6) return 'structure';
       cp = codePageOf(body[0] === 0 && body[1] === 0 ? { ccsid: (body[2] << 8) | body[3] } : { gcsgid: (body[0] << 8) | body[1], cpgid: (body[2] << 8) | body[3] });
     } else if (tid === 0x80) {
-      if (tl !== 10) return 'structure';
+      // At most one qualifier; sequence and level numbers at most X'7FFFFFFF' (MO:DCA X'80';
+      // test report 3 finding 6).
+      if (tl !== 10 || ++qualifiers > 1 || body[0] & 0x80 || body[4] & 0x80) return 'structure';
     } else if (tid === 0x36) {
       if (tl < 4) return 'tleValue';
     } else if (tid === 0x02) {
       if (tl < 5) return body[0] === 0x0b ? 'tleName' : 'structure';
+      if (body[1] !== 0x00) return 'structure'; // FQN format: character string
       if (body[0] === 0x0c && ++processNames > 1) return 'structure';
       if (body[0] === 0x87 || body[0] === 0x0d) {
         if (!place.inIndex) return 'tleReference';
@@ -102,7 +107,13 @@ async function checkField(bytes, place) {
       } else if (body[0] !== 0x0b && body[0] !== 0x0c) {
         return 'structure';
       }
+    } else if (tripletRegistry.lookup(tid)) {
+      // A triplet MO:DCA knows but the TLE does not allow (only X'01', X'02', X'36', X'80');
+      // private ones the registry does not know are kept as the file has them.
+      return 'structure';
     }
+    // A process name (FQN X'0C') read back in Unicode encodings too (finding 6).
+    if (tid === 0x02 && body[0] === 0x0c && cp?.id && /^utf-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
     const text = tid === 0x02 && body[0] === 0x0b ? 'name' : tid === 0x36 ? 'value' : null;
     if (text) {
       const t = body.subarray(2);
@@ -154,21 +165,25 @@ export async function checkCopy(file, state) {
   // would lose those bytes or put the new field behind them (test report 2 finding 10).
   const last = index.count - 1;
   if (last >= 0 && (state.rows.get(last)?.op === 'remove' || state.inserts.has(last))) {
-    const from = index.offset[last] + index.length[last];
+    // The reader stopped at a cut-off field, or anything but separators follows (the whole rest,
+    // in blocks; report 3 finding 7).
+    let cut = index.truncatedAt !== null;
     const size = file.byteSource.size;
-    if (size > from) {
-      const tail = await file.byteSource.read(from, Math.min(size - from, 65536));
-      if (tail.some((b) => b !== 0x0d && b !== 0x0a && b !== 0x40 && b !== 0x00 && b !== 0x1a)) out.push({ row: last, reason: 'truncatedFile' });
+    for (let from = index.offset[last] + index.length[last]; !cut && from < size; from += 1 << 20) {
+      const block = await file.byteSource.read(from, Math.min(size - from, 1 << 20));
+      cut = block.some((b) => b !== 0x0d && b !== 0x0a && b !== 0x40 && b !== 0x00 && b !== 0x1a);
     }
+    if (cut) out.push({ row: last, reason: 'truncatedFile' });
   }
   return out;
 }
 
 /**
- * The end check of a built copy (task T113, FR-009b; test report 2 findings 1 and 2): every
- * Index Element whose Object Byte Offset hit the beginning of a page or page group in the
- * original must, in the copy, lead to that same Begin field, and its byte extent to that
- * object's End field. The copy is read in small pieces through a windowed reader, so this costs
+ * The end check of a built copy (task T113, FR-009b; test reports 2 and 3): every Index Element
+ * whose Object Byte Offset hit the beginning of a page or page group in the original must, in
+ * the copy, give exactly the place where that object now starts (and its bytes must be there),
+ * its byte extent must end at that object's End field, and its structured field offset and
+ * extent must match the object's position and number of fields. The copy is read in small pieces through a windowed reader, so this costs
  * no second field index: a few reads per IEL, none for files without an index.
  *
  * Segmented IELs are not rewritten yet: when the changes move bytes, they block the copy.
@@ -196,14 +211,10 @@ export async function verifyIndex(file, state, copy) {
     }
     const offset = byteOffsetOf(positionTriplet(await fieldData(file, row)));
     if (offset === null || layout.removed(row)) continue;
-    // The document: the index's own when the offset hits one of its objects, else the one the
-    // offset hits (names may be encoded differently).
-    let bdt = await documentOfIndex(file, index.parent[row]);
-    let found = bdt >= 0 ? await findIndexed(file, bdt, { kind: 0, name: null, byteOffset: offset }) : null;
-    if (!found) {
-      bdt = documentByOffset(file, offset);
-      found = bdt >= 0 ? await findIndexed(file, bdt, { kind: 0, name: null, byteOffset: offset }) : null;
-    }
+    // The document is the one the index is tied to by its place (MO:DCA Figure 23); without one
+    // in this file, nothing here moves relative to the indexed document.
+    const bdt = await documentOfIndex(file, index.parent[row]);
+    const found = bdt >= 0 ? await findIndexed(file, bdt, { kind: 0, name: null, byteOffset: offset }) : null;
     if (!found) continue; // wrong in the original already: a warning (doc-index.js)
     const begin = found.row;
     const end = index.end[begin];
@@ -211,23 +222,39 @@ export async function verifyIndex(file, state, copy) {
       out.push({ row, reason: 'indexOffset' });
       continue;
     }
-    // The IEL as the copy has it.
+    // The IEL as the copy has it, and where its object really is in the copy (report 3 finding
+    // 5: not just any field with the same first bytes, but this object at this place).
     const ielBytes = await source.read(layout.start(row), layout.length(row));
     const ext = ielBytes[6] & 0x80 ? ielBytes[9] : 0;
     const triplets = ielBytes.subarray(9 + ext);
-    const newOffset = byteOffsetOf(positionTriplet(triplets));
-    const target = newOffset === null ? null : layout.start(bdt) + newOffset;
+    const docStart = layout.start(bdt);
+    const beginAt = layout.start(begin);
     const want = await file.byteSource.read(index.offset[begin], Math.min(17, index.length[begin]));
-    if (target === null || !same(await source.read(target, want.length), want)) {
-      out.push({ row, reason: 'indexOffset' });
+    const bad = () => out.push({ row, reason: 'indexOffset' });
+    if (byteOffsetOf(positionTriplet(triplets)) !== beginAt - docStart || !same(await source.read(beginAt, want.length), want)) {
+      bad();
       continue;
     }
-    const extent = byteExtentOf(triplets);
-    if (extent !== null && end >= 0) {
-      const endAt = target + extent - layout.length(end);
+    if (end >= 0) {
+      const endAt = layout.start(end);
       const head = await source.read(endAt, 6);
-      if (head[0] !== 0x5a || ((head[3] << 16) | (head[4] << 8) | head[5]) !== index.id[end]) out.push({ row, reason: 'indexOffset' });
+      if (head[0] !== 0x5a || ((head[3] << 16) | (head[4] << 8) | head[5]) !== index.id[end]) {
+        bad();
+        continue;
+      }
+      const extent = valueOf(triplets, 0x57);
+      if (extent !== null && extent !== endAt + layout.length(end) - beginAt) {
+        bad();
+        continue;
+      }
+      const sfExtent = valueOf(triplets, 0x59);
+      if (sfExtent !== null && sfExtent !== layout.ordinal(end) - layout.ordinal(begin) + 1) {
+        bad();
+        continue;
+      }
     }
+    const sfOffset = valueOf(triplets, 0x58);
+    if (sfOffset !== null && sfOffset !== layout.ordinal(begin) - layout.ordinal(bdt)) bad();
   }
   return out;
 }
@@ -243,13 +270,14 @@ function positionTriplet(d) {
 }
 
 /**
- * The Object Byte Extent X'57' of IEL data (4 or 8 bytes).
+ * A 4- or 8-byte position value (X'57', X'58', X'59') of IEL data.
  * @param {Uint8Array} d Field data (triplets).
- * @returns {number|null} The extent, or null without one.
+ * @param {number} id Triplet id.
+ * @returns {number|null} The value, or null without one.
  */
-function byteExtentOf(d) {
+function valueOf(d, id) {
   for (let at = 0; at + 2 <= d.length && d[at] >= 2 && at + d[at] <= d.length; at += d[at]) {
-    if (d[at + 1] !== 0x57 || (d[at] !== 6 && d[at] !== 10)) continue;
+    if (d[at + 1] !== id || (d[at] !== 6 && d[at] !== 10)) continue;
     const word = (p) => d[p] * 2 ** 24 + (d[p + 1] << 16) + (d[p + 2] << 8) + d[p + 3];
     return word(at + 2) + (d[at] === 10 ? word(at + 6) * 2 ** 32 : 0);
   }

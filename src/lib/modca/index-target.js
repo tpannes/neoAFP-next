@@ -4,10 +4,9 @@
  * Element or an index TLE names. Used by the TLE table (owners of index TLEs) and by the
  * document index rewrite of the editor, so both agree (test report findings 2 and 8).
  *
- * The document of an index: the enclosing Begin Document for an index inside a document; else
- * the document named by the BDI's Fully Qualified Name type X'83'; else a document with the BDI's
- * name (as ACIF writes it, the index precedes its document); else the next document. Documents
- * are those at the top level or directly in a print file (BPF … EPF).
+ * The document of an index: the enclosing Begin Document for an index inside a document, else
+ * the document that follows the index (MO:DCA Figure 23). Documents are those at the top level or
+ * directly in a print file (BPF … EPF).
  *
  * Names are compared as bytes (trailing blanks and zeros removed): the 8-byte token name of a
  * Begin field and its Fully Qualified Name type X'01' (which replaces the token name), read with
@@ -79,31 +78,19 @@ export function documentRows(file) {
 }
 
 /**
- * The BDT row a document index belongs to.
+ * The BDT row a document index belongs to (MO:DCA Figure 23, note 3; test report 3 findings 1
+ * and 2): an index inside a document belongs to that document; an index before a document is
+ * implicitly tied to the document that follows it, and a Begin Document reference (FQN X'83')
+ * on its BDI is ignored. Names are not used: they may be encoded or replaced in many ways.
  * @param {object} file File record.
  * @param {number} bdi Row of the Begin Document Index.
- * @returns {Promise<number>} BDT row, or −1.
+ * @returns {Promise<number>} BDT row, or −1 when no document follows the index.
  */
 export async function documentOfIndex(file, bdi) {
   const { index } = file;
-  if (!file.indexDocuments) file.indexDocuments = new Map();
-  if (file.indexDocuments.has(bdi)) return file.indexDocuments.get(bdi);
-  let found = -1;
-  for (let p = index.parent[bdi]; p >= 0 && found < 0; p = index.parent[p]) if (index.id[p] === BDT) found = p;
-  if (found < 0) {
-    const documents = documentRows(file);
-    const d = await fieldData(file, bdi);
-    const named = fqnName(fieldTriplets(index.id[bdi], d), 0x83);
-    const wanted = named ? nameKey(named) : d.length >= 8 ? nameKey(d.subarray(0, 8)) : null;
-    let byName = [];
-    if (wanted !== null) {
-      for (const r of documents) if ((await beginNameKeys(file, r)).has(wanted)) byName.push(r);
-    }
-    if (byName.length) found = byName.find((r) => r > bdi) ?? byName[0];
-    else if (!named) found = documents.find((r) => r > bdi) ?? -1;
-  }
-  file.indexDocuments.set(bdi, found);
-  return found;
+  for (let p = index.parent[bdi]; p >= 0; p = index.parent[p]) if (index.id[p] === BDT) return p;
+  const after = index.end[bdi] >= 0 ? index.end[bdi] : bdi;
+  return documentRows(file).find((r) => r > after) ?? -1;
 }
 
 /**
@@ -189,31 +176,13 @@ async function namesOfDocument(file, bdt) {
 }
 
 /**
- * The document whose indexed objects a byte offset hits (an IEL's X'2D' counts from its
- * document's BDT): used when an index's document cannot be found by name.
- * @param {object} file File record.
- * @param {number} byteOffset Byte offset from a BDT.
- * @returns {number} BDT row, or −1 if no document or more than one fits.
+ * Tells whether an Object Byte Offset triplet marks its object as outside the document
+ * (X'FFFFFFFF' in the 4-byte form only; in the 8-byte form it is a real offset).
+ * @param {Uint8Array|null} raw The triplet.
+ * @returns {boolean} True for "outside".
  */
-export function documentByOffset(file, byteOffset) {
-  const { index } = file;
-  const hits = [];
-  for (const bdt of documentRows(file)) {
-    const objects = indexedObjects(file, bdt);
-    const target = index.offset[bdt] + byteOffset;
-    let lo = 0;
-    let hi = objects.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const at = index.offset[objects[mid]];
-      if (at === target) {
-        hits.push(bdt);
-        break;
-      }
-      if (at < target) lo = mid + 1; else hi = mid - 1;
-    }
-  }
-  return hits.length === 1 ? hits[0] : -1;
+export function isOutside(raw) {
+  return Boolean(raw && raw[0] === 6 && raw[1] === 0x2d && raw[2] === 0xff && raw[3] === 0xff && raw[4] === 0xff && raw[5] === 0xff);
 }
 
 /**

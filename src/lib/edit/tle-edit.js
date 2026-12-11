@@ -304,6 +304,10 @@ async function buildChange(ctx, sets, adds) {
   const tles = [];
   const ops = [];
   const rows = new Set();
+  // Each TLE once per change: two orders for the same TLE would be judged against the state
+  // before the change and contradict each other (test report 3 finding 8).
+  const ids = sets.map((x) => x.id);
+  if (new Set(ids).size !== ids.length) throw new NotAllowedError('the same TLE is given more than once', 'duplicateTle');
   for (const s of sets) {
     if (/^t\d+$/.test(s.id)) {
       const i = Number(s.id.slice(1));

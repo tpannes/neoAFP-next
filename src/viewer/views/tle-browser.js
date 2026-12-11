@@ -431,7 +431,7 @@ export class TleBrowser extends HTMLElement {
     const owner = row.ownerName ?? t(`owner.${row.ownerType}`);
     const fields = tles.length
       ? tles.flatMap((tle, k) => [
-        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: 'text', value: tle.value },
+        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: /[\r\n]/.test(tle.value) ? 'textarea' : 'text', value: tle.value },
         { key: `d${k}`, label: t('tleEdit.deleteThis'), type: 'checkbox', value: false },
       ])
       : [{ key: 'v', label: t('tleEdit.value'), type: 'text', value: '' }];
@@ -439,13 +439,14 @@ export class TleBrowser extends HTMLElement {
       title: t('tleEdit.editCell', { name, owner }),
       intro: tles.length ? '' : t('tleEdit.noTle'),
       fields,
-      submit: async (v) => {
+      submit: async (v, changed) => {
         if (!tles.length) {
           if (v.v !== '') await this.#edit('setTleColumn', { rows: [row.row] }, name, v.v);
           return;
         }
+        // Only values the user changed (a field left alone keeps the TLE as it is).
         const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : v[`v${k}`] }))
-          .filter((s, k) => s.value === null || s.value !== tles[k].value);
+          .filter((s, k) => s.value === null || (changed.has(`v${k}`) && s.value !== tles[k].value));
         if (sets.length) await this.#edit('setTleValues', sets, `${owner}: ${name}`);
       },
     });

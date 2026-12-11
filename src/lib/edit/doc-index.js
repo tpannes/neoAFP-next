@@ -28,7 +28,7 @@
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
-import { documentOfIndex, documentByOffset, findIndexed, byteOffsetOf } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed } from '../modca/index-target.js';
 
 const BDI = 0xd3a8a7;
 const IEL = 0xd3b2a7;
@@ -163,19 +163,7 @@ export async function planIndexUpdates(file, state) {
     const iels = [];
     for (let r = bdi + 1; r < last; r++) if (index.id[r] === IEL && index.parent[r] === bdi) iels.push(r);
     if (!iels.length) continue;
-    let bdt = await documentOfIndex(file, bdi);
-    if (bdt < 0) {
-      // No document by name (it may be encoded differently): the one the IELs' offsets hit.
-      for (const row of iels) {
-        const d = await fieldData(file, row);
-        const t = tripletsAt(d).find((x) => x.id === 0x2d);
-        const off = t ? byteOffsetOf(d.subarray(t.at, t.at + t.length)) : null;
-        if (off !== null) {
-          bdt = documentByOffset(file, off);
-          break;
-        }
-      }
-    }
+    const bdt = await documentOfIndex(file, bdi);
     if (bdt < 0) {
       kept.push({ row: bdi, name: '', reason: 'noDocument' });
       continue;

@@ -3428,9 +3428,15 @@ resources-view > .empty-state {
 }
 
 .edit-field input[type="text"],
+.edit-field textarea,
 .edit-field select {
   width: 100%;
   min-width: 0;
+}
+
+.edit-field textarea {
+  font: inherit;
+  resize: vertical;
 }
 
 .edit-field input.mono {
