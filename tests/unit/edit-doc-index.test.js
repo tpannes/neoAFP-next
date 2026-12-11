@@ -260,10 +260,12 @@ test('an entry whose page is not in the document is reported', async () => {
   const data = build();
   const renamed = new Uint8Array(data);
   const f = listFields(data).filter((x) => x.id === IEL)[4];
-  // Last character of the X'87' name in the fifth IEL: PAGE0003 → PAGE0009.
+  // Last character of the X'87' name in the fifth IEL: PAGE0003 → PAGE0009, and its byte offset
+  // off by one (an offset that hits the page would identify it whatever the name says).
   const d = renamed.subarray(f.offset + 9, f.offset + f.length);
   const at = d.indexOf(0x87);
   d[at + 9] = 0xf9;
+  for (let t = 0; t < d.length; t += d[t]) if (d[t + 1] === 0x2d) d[t + 5] ^= 0x01;
   const { ws, id } = await open(renamed);
   await setValue(ws, id, 'GROUP001', 'ACCOUNT', 'A-100 longer');
   assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs.map((r) => [r.name, r.reason]), [['PAGE0009', 'notFound']]);
@@ -272,7 +274,7 @@ test('an entry whose page is not in the document is reported', async () => {
 test('without changes nothing is rewritten, and the copy is the original', async () => {
   const data = build();
   const { ws, id } = await open(data);
-  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], unsatisfiedRefs: [], orphanResources: [] });
+  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], unsatisfiedRefs: [], problems: [], orphanResources: [] });
   assert.equal(Buffer.compare(Buffer.from(await copyOf(ws, id)), Buffer.from(data)), 0);
 });
 
@@ -308,6 +310,11 @@ test('an index whose document is not in the file is reported once', async () => 
   const index = data.subarray(0, bdt);
   const renamed = new Uint8Array(index);
   for (const f of listFields(renamed).filter((x) => x.id === ID.BDI || x.id === ID.EDI)) renamed.set(ebcdic('OTHERDOC', 8), f.offset + 9);
+  // Offsets that hit no page either (an offset hitting a page would identify the document).
+  for (const f of listFields(renamed).filter((x) => x.id === IEL)) {
+    const d = renamed.subarray(f.offset + 9, f.offset + f.length);
+    for (let t = 0; t < d.length; t += d[t]) if (d[t + 1] === 0x2d) d[t + 5] ^= 0x01;
+  }
   const { ws, id } = await open(bytes(data.subarray(bdt), renamed));
   await setValue(ws, id, 'GROUP001', 'ACCOUNT', 'A-100 longer');
   assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs.map((r) => r.reason), ['noDocument']);

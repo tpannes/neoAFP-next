@@ -93,7 +93,27 @@ export function fieldTriplets(id, data) {
  */
 export function codePageOf(decoded) {
   const number = decoded?.ccsid ?? decoded?.cpgid ?? null;
-  return { id: number === null ? null : codePageIdFromCcsid(number), number };
+  const out = { id: number === null ? null : codePageIdFromCcsid(number), number };
+  // The X'01' content, so the editor can declare the same encoding again (T100).
+  if (decoded?.ccsid !== undefined) out.ccsid = decoded.ccsid;
+  else if (decoded?.cpgid !== undefined) Object.assign(out, { gcsgid: decoded.gcsgid, cpgid: decoded.cpgid });
+  return out;
+}
+
+/**
+ * The code page that applies to the fields a Begin field encloses: IS/3's CCSID 500, else the
+ * last X'01' of the Begin field itself, else the one it inherits.
+ * @param {object} file File record.
+ * @param {number} beginRow Row of the Begin field.
+ * @returns {Promise<{id: string|null, number: number|null}|null>} Code page, or null if none.
+ */
+export async function codePageWithin(file, beginRow) {
+  const { index } = file;
+  for (let r = beginRow; r >= 0; r = index.parent[r]) {
+    if ((index.id[r] === BDT || index.id[r] === BPF) && (await isIs3(file, r))) return IS3_CODE_PAGE;
+  }
+  const own = fieldTriplets(index.id[beginRow], await fieldData(file, beginRow)).findLast((t) => t.id === 0x01 && t.decoded);
+  return own ? codePageOf(own.decoded) : inheritedCodePage(file, beginRow);
 }
 
 /**
@@ -108,6 +128,11 @@ export async function inheritedCodePage(file, row, read = (r) => fieldData(file,
   const { index } = file;
   if (!file.inheritedCodePages) file.inheritedCodePages = new Map();
   const cache = file.inheritedCodePages;
+  // IS/3 has no inheritance: an X'01' on a Begin field (also on the BDT) is ignored and the
+  // default is CCSID 500 (MO:DCA "IS/3", X'01' rules; test report finding 4).
+  for (let r = index.parent[row]; r >= 0; r = index.parent[r]) {
+    if ((index.id[r] === BDT || index.id[r] === BPF) && (await isIs3(file, r, read))) return IS3_CODE_PAGE;
+  }
   const chain = [];
   let found = null;
   for (let r = index.parent[row]; r >= 0; r = index.parent[r]) {
@@ -116,7 +141,9 @@ export async function inheritedCodePage(file, row, read = (r) => fieldData(file,
       break;
     }
     chain.push(r);
-    const own = fieldTriplets(index.id[r], await read(r)).find((t) => t.id === 0x01 && t.decoded);
+    // With several X'01' on a Begin field, the last one applies to the fields it encloses (the
+    // first may apply to its own parameters; MO:DCA X'01' semantics, test report finding 4).
+    const own = fieldTriplets(index.id[r], await read(r)).findLast((t) => t.id === 0x01 && t.decoded);
     if (own) {
       found = codePageOf(own.decoded);
       break;
@@ -124,6 +151,27 @@ export async function inheritedCodePage(file, row, read = (r) => fieldData(file,
   }
   for (const r of chain) cache.set(r, found);
   return found;
+}
+
+/** The IS/3 default encoding: CCSID 500 (CPGID 500, GCSGID 697). */
+export const IS3_CODE_PAGE = Object.freeze({ id: codePageIdFromCcsid(500), number: 500, ccsid: 500 });
+
+/**
+ * Tells whether a Begin Print File or Begin Document declares the MO:DCA interchange set IS/3
+ * (MO:DCA Interchange Set triplet X'18': type X'01', identifier X'0D00'), cached per row.
+ * @param {object} file File record.
+ * @param {number} row Row of the BPF or BDT.
+ * @param {(row: number) => Promise<Uint8Array>} [read] Field reader.
+ * @returns {Promise<boolean>} True for IS/3.
+ */
+export async function isIs3(file, row, read = (r) => fieldData(file, r)) {
+  if (!file.is3) file.is3 = new Map();
+  if (!file.is3.has(row)) {
+    const t = fieldTriplets(file.index.id[row], await read(row)).find((x) => x.id === 0x18);
+    const d = t?.raw;
+    file.is3.set(row, Boolean(d && d.length >= 5 && d[2] === 0x01 && d[3] === 0x0d && d[4] === 0x00));
+  }
+  return file.is3.get(row);
 }
 
 /**

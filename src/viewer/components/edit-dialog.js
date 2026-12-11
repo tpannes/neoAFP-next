@@ -11,7 +11,7 @@ import { t } from '../i18n/i18n.js';
  * @typedef {object} DialogField
  * @property {string} key Result key.
  * @property {string} label Label text (already translated).
- * @property {'text'|'select'|'checkbox'|'radio'} type Input type.
+ * @property {'text'|'textarea'|'select'|'checkbox'|'radio'} type Input type.
  * @property {string|boolean} [value] Initial value.
  * @property {{value: string, label: string}[]} [options] Choices (select, radio).
  * @property {string[]} [suggestions] Suggested texts (text: a datalist).
@@ -22,10 +22,10 @@ let lists = 0;
 /**
  * Opens a form dialog.
  * @param {{title: string, intro?: string, body?: Node, fields: DialogField[], okLabel?: string,
- *   preview?: (values: object) => Promise<string|Node>, submit: (values: object) => Promise<void>}} spec
+ *   preview?: (values: object) => Promise<string|Node>, submit: (values: object, changed: Set<string>) => Promise<void>}} spec
  *   Title, introduction, extra content, fields, label of the OK button, optional preview (button
  *   "Preview" shows its result) and the action run on OK (it may throw an error whose message
- *   is shown).
+ *   is shown; it also gets the keys of the fields the user changed).
  * @returns {Promise<boolean>} True when the action ran, false when cancelled.
  */
 export function formDialog(spec) {
@@ -50,6 +50,7 @@ export function formDialog(spec) {
     }
     if (spec.body) form.append(spec.body);
     const inputs = new Map();
+    const changed = new Set();
     for (const f of spec.fields) {
       const row = document.createElement('div');
       row.className = `edit-field edit-field-${f.type}`;
@@ -79,6 +80,12 @@ export function formDialog(spec) {
         if (f.type === 'select') {
           input = document.createElement('select');
           for (const o of f.options) input.append(new Option(o.label, o.value, false, o.value === f.value));
+        } else if (f.type === 'textarea') {
+          // Several lines (a value with line breaks; a one-line field would drop them).
+          input = document.createElement('textarea');
+          input.rows = 3;
+          input.value = f.value ?? '';
+          input.spellcheck = false;
         } else {
           input = document.createElement('input');
           input.type = f.type === 'checkbox' ? 'checkbox' : 'text';
@@ -95,6 +102,9 @@ export function formDialog(spec) {
         }
         if (f.type === 'checkbox') label.append(input, text); else label.append(text, input);
         inputs.set(f.key, () => (f.type === 'checkbox' ? input.checked : input.value));
+        // Fields the user changed: a field left alone keeps its value exactly, even if the
+        // browser showed it changed (line breaks in a one-line field; test report 3 finding 9).
+        input.addEventListener(f.type === 'checkbox' || f.type === 'select' ? 'change' : 'input', () => changed.add(f.key));
         row.append(label);
       }
       form.append(row);
@@ -138,7 +148,7 @@ export function formDialog(spec) {
       out.classList.remove('error');
       out.setAttribute('role', 'status');
       try {
-        await spec.submit(values());
+        await spec.submit(values(), changed);
         done = true;
         dialog.close();
       } catch (err) {
@@ -180,5 +190,11 @@ export function errorText(e) {
   if (e?.reason === 'noOwner') return t('edit.error.noOwner');
   if (e?.reason === 'noSearch') return t('tleEdit.searchMissing');
   if (e?.reason === 'nameExists') return t('tleEdit.nameExists', { name: e.existing ?? '' });
+  if (e?.reason === 'noName') return t('tleEdit.nameMissing');
+  if (e?.reason === 'segmented') return t('edit.error.segmented');
+  if (e?.reason === 'unknownCodePage') return t('edit.error.unknownCodePage', { codePage: e.codePage ?? '' });
+  if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
+  if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');
+  if (e?.reason === 'unknownTle') return t('edit.error.unknownTle');
   return t('edit.error.other', { message: e?.message ?? String(e) });
 }

@@ -37,6 +37,9 @@ import { saveBlob, tableFileName } from '../download.js';
 import '../components/edit-bar.js';
 import { formDialog, errorText } from '../components/edit-dialog.js';
 
+/** What the library shows for characters that cannot be shown (lib/meta/hex.js PLACEHOLDER). */
+const PLACEHOLDER = '·';
+
 /** Rows of the file whose values set the automatic column widths. */
 const WIDTH_SAMPLE = 200;
 /** Column widths kept per column (TLE name), the most recent first; older ones are dropped. */
@@ -124,7 +127,14 @@ export class TleBrowser extends HTMLElement {
     this.table.decorate = (span, row, key) => this.#decorate(span, row, key);
     this.table.describe = (row, key) => this.#describe(row, key);
     // Editing in the cells (edit mode): one field per cell, a dialog where a cell holds several TLEs.
-    this.table.canEdit = (row, key) => (this.editing && key.startsWith('tle:') ? (row.multi?.includes(key.slice(4)) ? 'dialog' : 'inline') : false);
+    // A cell with several TLEs of its name, or whose shown text has "·" for characters that
+    // cannot be shown, opens in the dialog: it edits the values as they are, so characters the
+    // user did not touch stay (test report 2 finding 7).
+    this.table.canEdit = (row, key) => {
+      if (!this.editing || !key.startsWith('tle:')) return false;
+      const name = key.slice(4);
+      return row.multi?.includes(name) || String(row.values?.[name] ?? '').includes(PLACEHOLDER) ? 'dialog' : 'inline';
+    };
     this.table.commitEdit = (row, key, text) => this.#commitCell(row, key.slice(4), text);
     this.table.openDialog = (row, key) => this.#cellDialog(row, key.slice(4));
     this.table.deleteCell = (row, key) => this.#deleteCell(row, key.slice(4));
@@ -421,7 +431,7 @@ export class TleBrowser extends HTMLElement {
     const owner = row.ownerName ?? t(`owner.${row.ownerType}`);
     const fields = tles.length
       ? tles.flatMap((tle, k) => [
-        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: 'text', value: tle.value },
+        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: /[\r\n]/.test(tle.value) ? 'textarea' : 'text', value: tle.value },
         { key: `d${k}`, label: t('tleEdit.deleteThis'), type: 'checkbox', value: false },
       ])
       : [{ key: 'v', label: t('tleEdit.value'), type: 'text', value: '' }];
@@ -429,13 +439,14 @@ export class TleBrowser extends HTMLElement {
       title: t('tleEdit.editCell', { name, owner }),
       intro: tles.length ? '' : t('tleEdit.noTle'),
       fields,
-      submit: async (v) => {
+      submit: async (v, changed) => {
         if (!tles.length) {
           if (v.v !== '') await this.#edit('setTleColumn', { rows: [row.row] }, name, v.v);
           return;
         }
+        // Only values the user changed (a field left alone keeps the TLE as it is).
         const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : v[`v${k}`] }))
-          .filter((s, k) => s.value === null || s.value !== tles[k].value);
+          .filter((s, k) => s.value === null || (changed.has(`v${k}`) && s.value !== tles[k].value));
         if (sets.length) await this.#edit('setTleValues', sets, `${owner}: ${name}`);
       },
     });
@@ -456,7 +467,8 @@ export class TleBrowser extends HTMLElement {
       ],
       submit: async ({ name, value }) => {
         if (!name.trim()) throw new Error(t('tleEdit.nameMissing'));
-        await this.#edit('setTleColumn', this.#which(), name.trim(), value);
+        // The chosen name exactly as the file has it (blanks included, finding 14).
+        await this.#edit('setTleColumn', this.#which(), name, value);
       },
     });
   }

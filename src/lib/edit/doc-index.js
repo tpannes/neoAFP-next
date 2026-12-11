@@ -19,27 +19,25 @@
  * nothing else moves. An IEL that does not match the original (already wrong), whose object is
  * not found, or whose new value does not fit, is kept byte for byte and reported.
  *
- * Which document an index belongs to: the enclosing BDT for an index inside a document;
- * otherwise the document named by the BDI's Fully Qualified Name type X'83', else a document
- * with the BDI's name (as written by ACIF, the index precedes the document), else the next
- * document after the index. Each IEL is matched to the next Begin Page (FQN X'87') or Begin
- * Named Page Group (FQN X'0D') of that name, since the IELs are in the order of the indexed
- * Begin fields (MO:DCA "Index Elements").
+ * Which document an index belongs to and which object an IEL names: modca/index-target.js
+ * (also documents in a print file, BDT names replaced by FQN type X'01'). An IEL is matched by
+ * its byte offset when that points at a Begin Page or Begin Named Page Group of its kind and
+ * name, else to the next object of its name (IELs are in the order of the indexed Begin fields,
+ * MO:DCA "Index Elements"); the object name on an IEL is optional (test report finding 8).
  */
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
+import { documentOfIndex, findIndexed } from '../modca/index-target.js';
 
-const BDT = 0xd3a8a8;
 const BDI = 0xd3a8a7;
 const IEL = 0xd3b2a7;
 const BPG = 0xd3a8af;
 const BNG = 0xd3a8ad;
 
-/** FQN types: indexed page, indexed page group, the indexed document of a BDI. */
+/** FQN types: indexed page, indexed page group. */
 const FQN_PAGE = 0x87;
 const FQN_GROUP = 0x0d;
-const FQN_DOCUMENT = 0x83;
 
 /** The position triplets, in the order the report lists them. */
 const POSITION_TRIPLETS = [0x2d, 0x57, 0x58, 0x59];
@@ -80,17 +78,6 @@ function tripletsAt(d) {
 }
 
 /**
- * A name without trailing blanks (X'40') and zeros.
- * @param {Uint8Array} d Name bytes.
- * @returns {string} The bytes as hex, for comparing.
- */
-function nameKey(d) {
-  let n = d.length;
-  while (n > 0 && (d[n - 1] === 0x40 || d[n - 1] === 0x00)) n--;
-  return Array.from(d.subarray(0, n), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/**
  * The Fully Qualified Name of one type in triplet data (character names only, FQNFmt X'00').
  * @param {Uint8Array} d Field data.
  * @param {{id: number, at: number, length: number}[]} list Its triplets.
@@ -100,19 +87,6 @@ function nameKey(d) {
 function fqn(d, list, type) {
   const t = list.find((x) => x.id === 0x02 && x.length > 4 && d[x.at + 2] === type && d[x.at + 3] === 0x00);
   return t ? d.subarray(t.at + 4, t.at + t.length) : null;
-}
-
-/**
- * The names a Begin field goes by: its 8-byte token name and a Fully Qualified Name type X'01'.
- * @param {Uint8Array} d Begin field data.
- * @returns {Set<string>} Name keys.
- */
-function beginNames(d) {
-  const names = new Set();
-  if (d.length >= 8) names.add(nameKey(d.subarray(0, 8)));
-  const full = fqn(d, tripletsAt(d.subarray(8)).map((t) => ({ ...t, at: t.at + 8 })), 0x01);
-  if (full) names.add(nameKey(full));
-  return names;
 }
 
 /**
@@ -168,30 +142,6 @@ function writeValue(d, at, length, value) {
 }
 
 /**
- * The BDT row a document index belongs to.
- * @param {object} file File record.
- * @param {number} bdi Row of the Begin Document Index.
- * @returns {Promise<number>} BDT row, or −1.
- */
-async function documentOf(file, bdi) {
-  const { index } = file;
-  for (let p = index.parent[bdi]; p >= 0; p = index.parent[p]) if (index.id[p] === BDT) return p;
-  const documents = [];
-  for (let r = 0; r < index.count; r++) if (index.id[r] === BDT && index.parent[r] < 0) documents.push(r);
-  const d = await fieldData(file, bdi);
-  const named = fqn(d, tripletsAt(d.subarray(Math.min(8, d.length))).map((t) => ({ ...t, at: t.at + 8 })), FQN_DOCUMENT);
-  const wanted = named ? nameKey(named) : d.length >= 8 ? nameKey(d.subarray(0, 8)) : null;
-  if (wanted !== null) {
-    const byName = [];
-    for (const r of documents) if (beginNames(await fieldData(file, r)).has(wanted)) byName.push(r);
-    const after = byName.find((r) => r > bdi);
-    if (after !== undefined || byName.length) return after ?? byName[0];
-    if (named) return -1;
-  }
-  return documents.find((r) => r > bdi) ?? -1;
-}
-
-/**
  * Plans the document index entries of the copy.
  * @param {object} file File record (`index`, `byteSource`).
  * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
@@ -213,20 +163,11 @@ export async function planIndexUpdates(file, state) {
     const iels = [];
     for (let r = bdi + 1; r < last; r++) if (index.id[r] === IEL && index.parent[r] === bdi) iels.push(r);
     if (!iels.length) continue;
-    const bdt = await documentOf(file, bdi);
+    const bdt = await documentOfIndex(file, bdi);
     if (bdt < 0) {
       kept.push({ row: bdi, name: '', reason: 'noDocument' });
       continue;
     }
-    // Indexed Begin fields of the document, in file order; their names are read when needed.
-    const docEnd = index.end[bdt] >= 0 ? index.end[bdt] : index.count;
-    const candidates = [];
-    for (let r = bdt + 1; r < docEnd; r++) if (index.id[r] === BPG || index.id[r] === BNG) candidates.push(r);
-    const names = new Map();
-    const namesOf = async (r) => {
-      if (!names.has(r)) names.set(r, beginNames(await fieldData(file, r)));
-      return names.get(r);
-    };
     let next = 0;
 
     for (const row of iels) {
@@ -240,19 +181,16 @@ export async function planIndexUpdates(file, state) {
       if (!positions.length) continue;
       if (positions.some((t) => t.length === 6 && OUTSIDE_MARK.has(t.id) && readValue(d, t.at, 6) === 0xffffffff)) continue;
 
-      // The object: the next Begin field of the right kind with that name.
-      let begin = -1;
-      if (objectName) {
-        const kind = pageName ? BPG : BNG;
-        const key = nameKey(objectName);
-        for (let i = next; i < candidates.length; i++) {
-          if (index.id[candidates[i]] === kind && (await namesOf(candidates[i])).has(key)) {
-            begin = candidates[i];
-            next = i + 1;
-            break;
-          }
-        }
-      }
+      // The object: by its byte offset when that points at a Begin field of the right kind and
+      // name, else the next one of that kind and name (the name is optional on an IEL).
+      const offsetTriplet = positions.find((t) => t.id === 0x2d);
+      const found = await findIndexed(file, bdt, {
+        kind: pageName ? BPG : groupName ? BNG : 0,
+        name: objectName,
+        byteOffset: offsetTriplet ? readValue(d, offsetTriplet.at, offsetTriplet.length) : null,
+      }, next);
+      const begin = found ? found.row : -1;
+      if (found) next = found.position + 1;
       const end = begin >= 0 ? index.end[begin] : -1;
       if (end < 0) {
         kept.push({ row, name, reason: 'notFound' });

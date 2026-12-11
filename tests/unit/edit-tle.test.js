@@ -32,7 +32,8 @@ async function open(data, name = 'struc.afp') {
  */
 async function values(ws, id) {
   const { rows } = await ws.queryTleTable(id, { count: 100 });
-  return Object.fromEntries(rows.map((r) => [r.ownerName, r.values]));
+  // Values come without a prototype (any text can be a TLE name); compared as plain objects.
+  return Object.fromEntries(rows.map((r) => [r.ownerName, { ...r.values }]));
 }
 
 /**
