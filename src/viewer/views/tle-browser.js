@@ -41,19 +41,22 @@ import { formDialog, errorText } from '../components/edit-dialog.js';
 const PLACEHOLDER = '·';
 
 /**
- * Shows CR and LF in a value as the symbols ␍ and ␊, so a one-line field keeps them exactly
- * (a browser drops or normalizes line breaks in form fields; test report 4 finding 10).
+ * Shows CR and LF in a value as "\r" and "\n" (a backslash shown as "\\"), so a one-line
+ * field keeps them exactly and any other character stays as it is (a browser drops or
+ * normalizes line breaks in form fields; test reports 4 and 5, findings 10 and 7). Values
+ * without line breaks are shown unchanged.
  * @param {string} value Value as it is.
  * @returns {string} Value for the field.
  */
-const showBreaks = (value) => value.replace(/\r/g, '\u240d').replace(/\n/g, '\u240a');
+const showBreaks = (value) => (/[\r\n]/.test(value) ? value.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n') : value);
 
 /**
- * Turns ␍ and ␊ back into CR and LF.
+ * Turns the field's text back into the value (the reverse of showBreaks for a value that had
+ * line breaks).
  * @param {string} text Text of the field.
  * @returns {string} Value.
  */
-const readBreaks = (text) => text.replace(/\u240d/g, '\r').replace(/\u240a/g, '\n');
+const readBreaks = (text) => text.replace(/\\(\\|r|n)/g, (_, c) => (c === 'r' ? '\r' : c === 'n' ? '\n' : '\\'));
 
 /** Rows of the file whose values set the automatic column widths. */
 const WIDTH_SAMPLE = 200;
@@ -460,7 +463,7 @@ export class TleBrowser extends HTMLElement {
           return;
         }
         // Only values the user changed (a field left alone keeps the TLE as it is).
-        const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : readBreaks(v[`v${k}`]) }))
+        const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : /[\r\n]/.test(tle.value) ? readBreaks(v[`v${k}`]) : v[`v${k}`] }))
           .filter((s, k) => s.value === null || (changed.has(`v${k}`) && s.value !== tles[k].value));
         if (sets.length) await this.#edit('setTleValues', sets, `${owner}: ${name}`);
       },

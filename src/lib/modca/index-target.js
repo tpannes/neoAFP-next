@@ -21,6 +21,8 @@ export const BDT = 0xd3a8a8;
 export const BPF = 0xd3a8a5;
 export const BPG = 0xd3a8af;
 export const BNG = 0xd3a8ad;
+/** Include Page. */
+export const IPG = 0xd3afaf;
 
 /**
  * A name as comparable text: trailing blanks (U+0020) and NULs removed from the decoded text, so
@@ -36,12 +38,14 @@ export function nameText(text) {
  * Decodes name bytes in a code page.
  * @param {{id: string|null}|null} cp Code page in force (null: the default).
  * @param {Uint8Array} bytes Name bytes.
- * @returns {Promise<string>} Comparable name text.
+ * @param {boolean} [trim] Remove trailing blanks (for a padded 8-byte token only).
+ * @returns {Promise<string>} Name text.
  */
-async function decodeName(cp, bytes) {
+async function decodeName(cp, bytes, trim = false) {
   const id = cp?.id ?? DEFAULT_CODE_PAGE;
   await loadCodePage(id);
-  return nameText(decode(id, bytes));
+  const text = decode(id, bytes);
+  return trim ? nameText(text) : text;
 }
 
 /**
@@ -52,7 +56,7 @@ async function decodeName(cp, bytes) {
  * @param {number} row The field's row.
  * @param {object[]} triplets Its parsed triplets.
  * @param {number[]} types FQN types to look for (the first found counts).
- * @returns {Promise<{type: number, text: string}|null>} Type and name, or null.
+ * @returns {Promise<{type: number, text: string}|null>} Type and name (exactly as it is), or null.
  */
 export async function fqnText(file, row, triplets, types) {
   let cp = await inheritedCodePage(file, row);
@@ -65,19 +69,27 @@ export async function fqnText(file, row, triplets, types) {
 
 /**
  * The name a Begin field goes by: its Fully Qualified Name type X'01' when it has one (it
- * replaces the token, MO:DCA BDT/BPG/BNG semantics), else its 8-byte token name; decoded in the
- * code page its parameters use (its first X'01', else the inherited one).
+ * replaces the token, MO:DCA BDT/BPG/BNG semantics), exactly as it is, else its 8-byte token
+ * name without padding blanks; as a key "F:name" or "T:name" (findIndexed compares a reference
+ * with both forms).
  * @param {object} file File record.
  * @param {number} row Begin row.
- * @returns {Promise<string>} The name.
+ * @returns {Promise<string>} The name key.
  */
 export async function beginNameText(file, row) {
   const d = await logicalData(file, row);
   const triplets = fieldTriplets(file.index.id[row], d);
+  const inherited = await inheritedCodePage(file, row);
+  // A replacing name is read in the code page in force at it (the last X'01' before it, test
+  // report 5 finding 3) and compared as it is; the token in the field's first X'01', without
+  // its padding blanks.
+  let cp = inherited;
+  for (const t of triplets) {
+    if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
+    if (t.id === 0x02 && t.raw.length > 4 && t.raw[2] === 0x01 && t.raw[3] === 0x00) return `F:${await decodeName(cp, t.raw.subarray(4))}`;
+  }
   const own = triplets.find((t) => t.id === 0x01 && t.decoded);
-  const cp = own ? codePageOf(own.decoded) : await inheritedCodePage(file, row);
-  const full = triplets.find((t) => t.id === 0x02 && t.raw.length > 4 && t.raw[2] === 0x01 && t.raw[3] === 0x00);
-  return decodeName(cp, full ? full.raw.subarray(4) : d.subarray(0, Math.min(8, d.length)));
+  return `T:${await decodeName(own ? codePageOf(own.decoded) : inherited, d.subarray(0, Math.min(8, d.length)), true)}`;
 }
 
 /**
@@ -116,7 +128,8 @@ export async function documentOfIndex(file, bdi) {
 }
 
 /**
- * The indexed objects of a document: its Begin Page and Begin Named Page Group rows.
+ * The indexed objects of a document: its Begin Page and Begin Named Page Group rows, and its
+ * Include Page fields outside pages.
  * @param {object} file File record.
  * @param {number} bdt BDT row.
  * @returns {number[]} Rows in file order (cached per document).
@@ -127,7 +140,12 @@ export function indexedObjects(file, bdt) {
     const { index } = file;
     const end = index.end[bdt] >= 0 ? index.end[bdt] : index.count;
     const out = [];
-    for (let r = bdt + 1; r < end; r++) if (index.id[r] === BPG || index.id[r] === BNG) out.push(r);
+    for (let r = bdt + 1; r < end; r++) {
+      const id = index.id[r];
+      // Pages, page groups, and Include Page fields directly in the document or in a page group
+      // (MO:DCA IPG note 6; test report 5 finding 2): those an IEL can point to.
+      if (id === BPG || id === BNG || (id === IPG && (index.id[index.parent[r]] === BDT || index.id[index.parent[r]] === BNG))) out.push(r);
+    }
     file.indexedObjects.set(bdt, out);
   }
   return file.indexedObjects.get(bdt);
@@ -147,7 +165,8 @@ export function indexedObjects(file, bdt) {
 export async function findIndexed(file, bdt, ref, from = 0) {
   const { index } = file;
   const objects = indexedObjects(file, bdt);
-  const kindFits = (r) => !ref.kind || index.id[r] === ref.kind;
+  // An IEL naming a page (X'87') may point to an Include Page of it.
+  const kindFits = (r) => !ref.kind || index.id[r] === ref.kind || (ref.kind === BPG && index.id[r] === IPG);
   // A byte offset identifies the object exactly (when it is right).
   if (ref.byteOffset !== null && ref.byteOffset !== undefined) {
     const target = index.offset[bdt] + ref.byteOffset;
@@ -168,8 +187,11 @@ export async function findIndexed(file, bdt, ref, from = 0) {
   }
   if (ref.name === null || ref.name === undefined) return null;
   const names = await namesOfDocument(file, bdt);
-  const key = nameText(ref.name);
-  const rows = ref.kind ? names.get(`${ref.kind}:${key}`) ?? [] : [...(names.get(`${BPG}:${key}`) ?? []), ...(names.get(`${BNG}:${key}`) ?? [])].sort((a, b) => a - b);
+  // A reference (an FQN, exact) names an object by its replacing name exactly, or by its token
+  // (padded to 8 bytes, so compared without trailing blanks; report 5 finding 4).
+  const keys = [`F:${ref.name}`, `T:${nameText(ref.name)}`];
+  const kinds = ref.kind ? [ref.kind] : [BPG, BNG];
+  const rows = [...new Set(kinds.flatMap((k) => keys.flatMap((n) => names.get(`${k}:${n}`) ?? [])))].sort((a, b) => a - b);
   const startRow = objects[from] ?? Infinity;
   const row = rows.find((r) => r >= startRow);
   if (row === undefined) return null;
@@ -187,7 +209,9 @@ async function namesOfDocument(file, bdt) {
   if (!file.documentNames.has(bdt)) {
     const map = new Map();
     for (const r of indexedObjects(file, bdt)) {
-      const k = `${file.index.id[r]}:${await beginNameText(file, r)}`;
+      // An Include Page goes by the name of the page it includes, among the pages.
+      const kind = file.index.id[r] === IPG ? BPG : file.index.id[r];
+      const k = `${kind}:${await beginNameText(file, r)}`;
       if (!map.has(k)) map.set(k, []);
       map.get(k).push(r);
     }

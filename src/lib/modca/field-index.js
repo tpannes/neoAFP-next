@@ -256,5 +256,11 @@ export function lastSegment(index, row) {
  */
 export function firstSegment(index, row) {
   const p = index.parent[row];
-  return p >= 0 && index.id[p] === index.id[row] && isBegin(index.id[row]) && (index.flags[p] & 0x20) ? p : row;
+  if (p < 0 || index.id[p] !== index.id[row] || !isBegin(index.id[row]) || !(index.flags[p] & 0x20)) return row;
+  // Only inside the parent's unbroken run of segments: a nested Begin of the same kind after
+  // the run (an inner page group) is a field of its own (test report 5 finding 1).
+  for (let r = p + 1; r <= row; r++) {
+    if (index.parent[r] !== p || index.id[r] !== index.id[p] || !(index.flags[r - 1] & 0x20)) return row;
+  }
+  return p;
 }

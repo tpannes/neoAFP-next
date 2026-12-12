@@ -21,7 +21,7 @@ import { fieldData } from '../modca/access.js';
 import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
-import { documentOfIndex, findIndexed, byteOffsetOf } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, byteOffsetOf, IPG } from '../modca/index-target.js';
 
 const TLE = 0xd3a090;
 const IEL = 0xd3b2a7;
@@ -226,7 +226,7 @@ export async function verifyIndex(file, state, copy) {
     const found = bdt >= 0 ? await findIndexed(file, bdt, { kind: 0, name: null, byteOffset: offset }) : null;
     if (!found) continue; // wrong in the original already: a warning (doc-index.js)
     const begin = found.row;
-    const end = index.end[begin];
+    const end = index.id[begin] === IPG ? begin : index.end[begin];
     if (layout.removed(bdt) || layout.removed(begin) || (end >= 0 && layout.removed(end))) {
       out.push({ row, reason: 'indexOffset' });
       continue;

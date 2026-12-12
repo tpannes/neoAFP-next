@@ -339,6 +339,9 @@ async function buildChange(ctx, sets, adds) {
       const a = edits.added.get(s.id);
       // An added TLE that was deleted again is gone: its key cannot bring it back (finding 12).
       if (!a || a.value === null) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
+      // The same code page rule as for TLEs of the file, also for deleting (report 5 finding 10):
+      // an added TLE is written in the encoding of its row's first TLE.
+      writeCodePages(ctx, ctx.table.firstInRow[a.row]);
       rows.add(a.row);
       tles.push({ key: s.id, value: s.value });
       if (s.value === null) ops.push({ op: 'removeInsert', key: s.id });

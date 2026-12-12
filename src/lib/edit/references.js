@@ -20,7 +20,7 @@
 
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
-import { documentOfIndex } from '../modca/index-target.js';
+import { documentOfIndex, documentRows, findIndexed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
 import { tagScope } from '../meta/afp-tagging.js';
 import { inheritedCodePage, codePageOf } from '../meta/owner.js';
@@ -32,8 +32,6 @@ const LLE = 0xd3b490;
 const BDI = 0xd3a8a7;
 const BOC = 0xd3a892;
 const BDT = 0xd3a8a8;
-const BNG = 0xd3a8ad;
-const BPG = 0xd3a8af;
 
 /**
  * @typedef {object} Reference
@@ -148,31 +146,81 @@ async function processNames(d, from, to, start) {
 }
 
 /**
- * Link Logical Elements that name a deleted TLE by its Process Element Name.
+ * What a link group names, each name decoded in the code page in force at it: process names
+ * (FQN X'0C') and the document (X'83'), page (X'87') and page group (X'0D') that qualify them.
+ * @param {Uint8Array} d Bytes.
+ * @param {number} from First triplet.
+ * @param {number} to End of the triplets.
+ * @param {object|null} start Code page in force at the start.
+ * @returns {Promise<{names: string[], doc: string|null, page: string|null, group: string|null}>} Names.
+ */
+async function groupNames(d, from, to, start) {
+  const out = { names: [], doc: null, page: null, group: null };
+  let cp = start;
+  for (let at = from; at + 2 <= to && d[at] >= 2 && at + d[at] <= to; at += d[at]) {
+    const length = d[at];
+    if (d[at + 1] === 0x01 && length >= 6) cp = codePageOf(d[at + 2] === 0 && d[at + 3] === 0 ? { ccsid: (d[at + 4] << 8) | d[at + 5] } : { gcsgid: (d[at + 2] << 8) | d[at + 3], cpgid: (d[at + 4] << 8) | d[at + 5] });
+    if (d[at + 1] !== 0x02 || length <= 4 || d[at + 3] !== 0x00) continue;
+    const id = cp?.id ?? DEFAULT_CODE_PAGE;
+    await loadCodePage(id);
+    const text = decode(id, d.subarray(at + 4, at + length));
+    const type = d[at + 2];
+    if (type === 0x0c) out.names.push(text.replace(/[\s\u0000]+$/u, ''));
+    else if (type === 0x83) out.doc = text;
+    else if (type === 0x87) out.page = text;
+    else if (type === 0x0d) out.group = text;
+  }
+  return out;
+}
+
+/**
+ * The data of a field and of the segments that continue it (segmentation flag X'20', the same
+ * identifier in the next fields; test report 5 finding 6).
+ * @param {object} file File record.
+ * @param {number} row First segment.
+ * @returns {Promise<Uint8Array>} Joined data.
+ */
+async function joinedData(file, row) {
+  const { index } = file;
+  const parts = [await fieldData(file, row)];
+  for (let r = row; (index.flags[r] & 0x20) && r + 1 < index.count && index.id[r + 1] === index.id[row]; r++) parts.push(await fieldData(file, r + 1));
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/**
+ * Link Logical Elements that name a deleted TLE by its Process Element Name. Each source or
+ * target group is resolved with its own qualifiers (test report 5 findings 5 and 8): the
+ * document it names (else the LLE's own), the page or page group it names (else any), and the
+ * process name; only a deleted TLE that matches all of them counts.
  * @param {object} file File record.
  * @param {{rows: Map<number, object>}} state Folded changes.
  * @returns {Promise<Reference[]>} One entry per LLE and name.
  */
 async function linkRefs(file, state) {
   const { index } = file;
-  // Deleted process names per document (report 4 finding 12: a link only names elements of its
-  // own document hierarchy; −1 for fields outside any document).
-  const names = new Map();
+  const deleted = [];
   for (const [row, c] of state.rows) {
     if (c.op !== 'remove' || index.id[row] !== TLE) continue;
     const d = await fieldData(file, row);
-    const doc = await documentOfField(file, row);
-    if (!names.has(doc)) names.set(doc, new Set());
-    for (const n of await processNames(d, 0, d.length, await inheritedCodePage(file, row))) names.get(doc).add(n);
+    const names = await processNames(d, 0, d.length, await inheritedCodePage(file, row));
+    if (!names.length) continue;
+    const owners = new Set();
+    for (let p = index.parent[row]; p >= 0; p = index.parent[p]) if (index.id[p] === BPG || index.id[p] === BNG) owners.add(p);
+    deleted.push({ doc: await documentOfField(file, row), owners, names });
   }
-  if (!names.size) return [];
+  if (!deleted.length) return [];
   const out = [];
   for (let row = 0; row < index.count; row++) {
     if (index.id[row] !== LLE) continue;
-    const doc = await documentOfField(file, row);
-    const wanted = doc < 0 ? new Set([...names.values()].flatMap((x) => [...x])) : new Set([...(names.get(doc) ?? []), ...(names.get(-1) ?? [])]);
-    if (!wanted.size) continue;
-    const d = await fieldData(file, row);
+    if (row > 0 && index.id[row - 1] === LLE && (index.flags[row - 1] & 0x20)) continue; // a later segment
+    const d = await joinedData(file, row);
     const groups = [];
     // Link type and a reserved byte, then repeating groups: length (2), function, triplets.
     for (let at = 2; at + 3 <= d.length; ) {
@@ -185,12 +233,38 @@ async function linkRefs(file, state) {
     // their own (MO:DCA LLE; report 4 finding 4).
     let start = await inheritedCodePage(file, row);
     for (const g of groups.filter((x) => x.fn === 0x01)) start = lastCodePage(d, g.from, g.to, start);
+    const own = await documentOfField(file, row);
+    const found = new Set();
     for (const g of groups) {
       if (g.fn !== 0x02 && g.fn !== 0x03) continue;
-      for (const n of await processNames(d, g.from, g.to, start)) if (wanted.has(n)) out.push({ kind: 'link', row, name: n });
+      const q = await groupNames(d, g.from, g.to, start);
+      if (!q.names.length) continue;
+      // null: the group names something this file does not resolve; then any matches.
+      const doc = q.doc === null ? own : await documentNamed(file, q.doc);
+      const page = q.page !== null && doc >= 0 ? (await findIndexed(file, doc, { kind: BPG, name: q.page }))?.row ?? null : null;
+      const group = q.group !== null && doc >= 0 ? (await findIndexed(file, doc, { kind: BNG, name: q.group }))?.row ?? null : null;
+      for (const x of deleted) {
+        if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;
+        if (page !== null && !x.owners.has(page)) continue;
+        if (group !== null && !x.owners.has(group)) continue;
+        for (const n of q.names) if (x.names.includes(n)) found.add(n);
+      }
     }
+    for (const n of found) out.push({ kind: 'link', row, name: n });
   }
   return out;
+}
+
+/**
+ * The document of a file with a name (its replacing FQN X'01' exactly, or its token).
+ * @param {object} file File record.
+ * @param {string} name Name as text.
+ * @returns {Promise<number|null>} BDT row, or null when no document of this file has the name.
+ */
+async function documentNamed(file, name) {
+  const keys = [`F:${name}`, `T:${nameText(name)}`];
+  for (const r of documentRows(file)) if (keys.includes(await beginNameText(file, r))) return r;
+  return null;
 }
 
 /**

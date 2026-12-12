@@ -1359,9 +1359,11 @@ export class Workspace {
    * @returns {Promise<object>} Edit state.
    */
   async undo(fileId) {
-    this.#session(fileId).undo();
-    await this.#refreshEdits(fileId);
-    return this.getEditState(fileId);
+    return this.#serial(fileId, async () => {
+      this.#session(fileId).undo();
+      await this.#refreshEdits(fileId);
+      return this.getEditState(fileId);
+    });
   }
 
   /**
@@ -1370,9 +1372,11 @@ export class Workspace {
    * @returns {Promise<object>} Edit state.
    */
   async redo(fileId) {
-    this.#session(fileId).redo();
-    await this.#refreshEdits(fileId);
-    return this.getEditState(fileId);
+    return this.#serial(fileId, async () => {
+      this.#session(fileId).redo();
+      await this.#refreshEdits(fileId);
+      return this.getEditState(fileId);
+    });
   }
 
   /**
@@ -1381,9 +1385,11 @@ export class Workspace {
    * @returns {Promise<object>} Edit state.
    */
   async discardChanges(fileId) {
-    this.#session(fileId).discard();
-    await this.#refreshEdits(fileId);
-    return this.getEditState(fileId);
+    return this.#serial(fileId, async () => {
+      this.#session(fileId).discard();
+      await this.#refreshEdits(fileId);
+      return this.getEditState(fileId);
+    });
   }
 
   /**
@@ -1461,6 +1467,19 @@ export class Workspace {
    * @param {{rows?: number[], view?: {filter?: string, sort?: object|null}}} which Rows.
    * @returns {number[]} Row numbers.
    */
+  /**
+   * Runs the edits of one file one after another (each sees the state the one before left).
+   * @param {string} fileId File id.
+   * @param {() => Promise<*>} task The edit.
+   * @returns {Promise<*>} Its result.
+   */
+  #serial(fileId, task) {
+    this.editQueues ??= new Map();
+    const run = (this.editQueues.get(fileId) ?? Promise.resolve()).then(task, task);
+    this.editQueues.set(fileId, run.catch(() => {}));
+    return run;
+  }
+
   #tleRows(table, which) {
     // Each row once, and only rows the table has (test report 2 finding 13).
     const rows = which?.view ? [...table.rowsOf(which.view)] : [...(which?.rows ?? [])];
@@ -1486,8 +1505,10 @@ export class Workspace {
    * @returns {Promise<object>} Edit state.
    */
   async setTleValues(fileId, sets, label = 'TLE') {
-    await applyTleChange(await this.#tleContext(fileId), sets.some((t) => t.value !== null) ? 'tle.set' : 'tle.delete', label, sets);
-    return this.getEditState(fileId);
+    return this.#serial(fileId, async () => {
+      await applyTleChange(await this.#tleContext(fileId), sets.some((t) => t.value !== null) ? 'tle.set' : 'tle.delete', label, sets);
+      return this.getEditState(fileId);
+    });
   }
 
   /**
@@ -1499,9 +1520,11 @@ export class Workspace {
    * @returns {Promise<object>} Edit state and the number of TLEs touched (`touched`).
    */
   async setTleColumn(fileId, which, name, value) {
-    const ctx = await this.#tleContext(fileId);
-    const touched = await setTleColumn(ctx, this.#tleRows(ctx.table, which), name, value);
-    return { ...this.getEditState(fileId), touched };
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const touched = await setTleColumn(ctx, this.#tleRows(ctx.table, which), name, value);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**
@@ -1512,10 +1535,12 @@ export class Workspace {
    * @returns {Promise<object>} Edit state and `touched`.
    */
   async deleteTleColumn(fileId, which, name) {
-    const ctx = await this.#tleContext(fileId);
-    const sets = this.#tleRows(ctx.table, which).flatMap((row) => cellTles(ctx, row, name).map((t) => ({ id: t.id, value: null })));
-    const touched = await applyTleChange(ctx, 'tle.delete', `${name} ✕`, sets);
-    return { ...this.getEditState(fileId), touched };
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const sets = this.#tleRows(ctx.table, which).flatMap((row) => cellTles(ctx, row, name).map((t) => ({ id: t.id, value: null })));
+      const touched = await applyTleChange(ctx, 'tle.delete', `${name} ✕`, sets);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**
@@ -1531,15 +1556,19 @@ export class Workspace {
    *   name exists.
    */
   async addTle(fileId, which, name, value) {
-    const ctx = await this.#tleContext(fileId);
-    const key = name.trim().toLowerCase();
-    const existing = ctx.table.columns.find((c) => c.trim().toLowerCase() === key);
-    if (existing !== undefined) {
-      throw Object.assign(new NotAllowedError(`a TLE named "${existing}" exists`, 'nameExists'), { existing });
-    }
-    const adds = this.#tleRows(ctx.table, which).map((row) => ({ row, name, value }));
-    const touched = await applyTleChange(ctx, 'tle.add', `+ ${name} = ${value}`, [], adds);
-    return { ...this.getEditState(fileId), touched };
+    // One edit after the other: two calls at once would both pass the name check (test report
+    // 5 finding 9).
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const key = name.trim().toLowerCase();
+      const existing = ctx.table.columns.find((c) => c.trim().toLowerCase() === key);
+      if (existing !== undefined) {
+        throw Object.assign(new NotAllowedError(`a TLE named "${existing}" exists`, 'nameExists'), { existing });
+      }
+      const adds = this.#tleRows(ctx.table, which).map((row) => ({ row, name, value }));
+      const touched = await applyTleChange(ctx, 'tle.add', `+ ${name} = ${value}`, [], adds);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**
@@ -1561,9 +1590,11 @@ export class Workspace {
    * @returns {Promise<object>} Edit state and `touched`.
    */
   async applyTleReplace(fileId, spec) {
-    const ctx = await this.#tleContext(fileId);
-    const touched = await applyTleReplace(ctx, { ...spec, rows: this.#tleRows(ctx.table, spec.which) });
-    return { ...this.getEditState(fileId), touched };
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const touched = await applyTleReplace(ctx, { ...spec, rows: this.#tleRows(ctx.table, spec.which) });
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**
