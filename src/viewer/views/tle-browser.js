@@ -40,6 +40,21 @@ import { formDialog, errorText } from '../components/edit-dialog.js';
 /** What the library shows for characters that cannot be shown (lib/meta/hex.js PLACEHOLDER). */
 const PLACEHOLDER = '·';
 
+/**
+ * Shows CR and LF in a value as the symbols ␍ and ␊, so a one-line field keeps them exactly
+ * (a browser drops or normalizes line breaks in form fields; test report 4 finding 10).
+ * @param {string} value Value as it is.
+ * @returns {string} Value for the field.
+ */
+const showBreaks = (value) => value.replace(/\r/g, '\u240d').replace(/\n/g, '\u240a');
+
+/**
+ * Turns ␍ and ␊ back into CR and LF.
+ * @param {string} text Text of the field.
+ * @returns {string} Value.
+ */
+const readBreaks = (text) => text.replace(/\u240d/g, '\r').replace(/\u240a/g, '\n');
+
 /** Rows of the file whose values set the automatic column widths. */
 const WIDTH_SAMPLE = 200;
 /** Column widths kept per column (TLE name), the most recent first; older ones are dropped. */
@@ -431,7 +446,7 @@ export class TleBrowser extends HTMLElement {
     const owner = row.ownerName ?? t(`owner.${row.ownerType}`);
     const fields = tles.length
       ? tles.flatMap((tle, k) => [
-        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: /[\r\n]/.test(tle.value) ? 'textarea' : 'text', value: tle.value },
+        { key: `v${k}`, label: tles.length > 1 ? `${t('tleEdit.value')} ${k + 1}` : t('tleEdit.value'), type: 'text', value: showBreaks(tle.value) },
         { key: `d${k}`, label: t('tleEdit.deleteThis'), type: 'checkbox', value: false },
       ])
       : [{ key: 'v', label: t('tleEdit.value'), type: 'text', value: '' }];
@@ -445,7 +460,7 @@ export class TleBrowser extends HTMLElement {
           return;
         }
         // Only values the user changed (a field left alone keeps the TLE as it is).
-        const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : v[`v${k}`] }))
+        const sets = tles.map((tle, k) => ({ id: tle.id, value: v[`d${k}`] ? null : readBreaks(v[`v${k}`]) }))
           .filter((s, k) => s.value === null || (changed.has(`v${k}`) && s.value !== tles[k].value));
         if (sets.length) await this.#edit('setTleValues', sets, `${owner}: ${name}`);
       },

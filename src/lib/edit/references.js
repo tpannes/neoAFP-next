@@ -19,6 +19,8 @@
  */
 
 import { copyLayout } from './assemble.js';
+import { firstSegment } from '../modca/field-index.js';
+import { documentOfIndex } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
 import { tagScope } from '../meta/afp-tagging.js';
 import { inheritedCodePage, codePageOf } from '../meta/owner.js';
@@ -153,30 +155,74 @@ async function processNames(d, from, to, start) {
  */
 async function linkRefs(file, state) {
   const { index } = file;
-  const names = new Set();
+  // Deleted process names per document (report 4 finding 12: a link only names elements of its
+  // own document hierarchy; −1 for fields outside any document).
+  const names = new Map();
   for (const [row, c] of state.rows) {
     if (c.op !== 'remove' || index.id[row] !== TLE) continue;
     const d = await fieldData(file, row);
-    for (const n of await processNames(d, 0, d.length, await inheritedCodePage(file, row))) names.add(n);
+    const doc = await documentOfField(file, row);
+    if (!names.has(doc)) names.set(doc, new Set());
+    for (const n of await processNames(d, 0, d.length, await inheritedCodePage(file, row))) names.get(doc).add(n);
   }
   if (!names.size) return [];
   const out = [];
   for (let row = 0; row < index.count; row++) {
     if (index.id[row] !== LLE) continue;
+    const doc = await documentOfField(file, row);
+    const wanted = doc < 0 ? new Set([...names.values()].flatMap((x) => [...x])) : new Set([...(names.get(doc) ?? []), ...(names.get(-1) ?? [])]);
+    if (!wanted.size) continue;
     const d = await fieldData(file, row);
-    const inherited = await inheritedCodePage(file, row);
+    const groups = [];
     // Link type and a reserved byte, then repeating groups: length (2), function, triplets.
     for (let at = 2; at + 3 <= d.length; ) {
       const length = (d[at] << 8) | d[at + 1];
       if (length < 3 || at + length > d.length) break;
-      const fn = d[at + 2];
-      if (fn === 0x02 || fn === 0x03) {
-        for (const n of await processNames(d, at + 3, at + length, inherited)) if (names.has(n)) out.push({ kind: 'link', row, name: n });
-      }
+      groups.push({ fn: d[at + 2], from: at + 3, to: at + length });
       at += length;
+    }
+    // The attribute group's X'01' applies to the source and target groups unless they give
+    // their own (MO:DCA LLE; report 4 finding 4).
+    let start = await inheritedCodePage(file, row);
+    for (const g of groups.filter((x) => x.fn === 0x01)) start = lastCodePage(d, g.from, g.to, start);
+    for (const g of groups) {
+      if (g.fn !== 0x02 && g.fn !== 0x03) continue;
+      for (const n of await processNames(d, g.from, g.to, start)) if (wanted.has(n)) out.push({ kind: 'link', row, name: n });
     }
   }
   return out;
+}
+
+/**
+ * The code page in force after a run of triplets (its last X'01', else `start`).
+ * @param {Uint8Array} d Bytes.
+ * @param {number} from First triplet.
+ * @param {number} to End of the triplets.
+ * @param {object|null} start Code page in force before them.
+ * @returns {object|null} Code page.
+ */
+function lastCodePage(d, from, to, start) {
+  let cp = start;
+  for (let at = from; at + 2 <= to && d[at] >= 2 && at + d[at] <= to; at += d[at]) {
+    if (d[at + 1] === 0x01 && d[at] >= 6) cp = codePageOf(d[at + 2] === 0 && d[at + 3] === 0 ? { ccsid: (d[at + 4] << 8) | d[at + 5] } : { gcsgid: (d[at + 2] << 8) | d[at + 3], cpgid: (d[at + 4] << 8) | d[at + 5] });
+  }
+  return cp;
+}
+
+/**
+ * The document a field belongs to: its enclosing Begin Document, or for a field in a document
+ * index the document the index is tied to.
+ * @param {object} file File record.
+ * @param {number} row Field row.
+ * @returns {Promise<number>} BDT row, or −1.
+ */
+async function documentOfField(file, row) {
+  const { index } = file;
+  for (let p = index.parent[row]; p >= 0; p = index.parent[p]) {
+    if (index.id[p] === BDT) return p;
+    if (index.id[p] === BDI) return documentOfIndex(file, p);
+  }
+  return -1;
 }
 
 /**
@@ -196,7 +242,8 @@ export async function findUnsatisfiedRefs(file, state, packets) {
   // has no place for them (Figure 24; test report finding 17c, maintainer decision 2026-12-11).
   let documentTles = 0;
   for (const [after, list] of state.inserts) {
-    const owner = [BDT, BNG, BPG, BDI].includes(index.id[after]) ? after : index.parent[after];
+    const begin = firstSegment(index, after);
+    const owner = [BDT, BNG, BPG, BDI].includes(index.id[begin]) ? begin : index.parent[after];
     if (owner >= 0 && index.id[owner] === BDT) documentTles += list.filter((a) => idOf(a.bytes) === TLE).length;
   }
   if (documentTles) out.push({ kind: 'documentTle', count: documentTles });

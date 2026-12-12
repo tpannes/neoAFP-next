@@ -7,6 +7,7 @@
  */
 
 import { fieldData } from '../modca/access.js';
+import { lastSegment } from '../modca/field-index.js';
 import { ebcdicName } from '../modca/bytes.js';
 import { lookupField } from '../modca/registry/index.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
@@ -67,6 +68,29 @@ export async function beginName(file, row) {
 }
 
 /**
+ * The data of a whole field: for a segmented Begin field all its segments joined (MO:DCA
+ * "Structured Field Segmentation"; test report 4 finding 2), else the field's own data.
+ * @param {object} file File record.
+ * @param {number} row Row of the field (its first segment).
+ * @param {(row: number) => Promise<Uint8Array>} [read] Field reader.
+ * @returns {Promise<Uint8Array>} Data.
+ */
+export async function logicalData(file, row, read = (r) => fieldData(file, r)) {
+  const { index } = file;
+  const last = lastSegment(index, row);
+  if (last === row) return read(row);
+  const parts = [];
+  for (let r = row; r <= last; r++) parts.push(await read(r));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/**
  * Parses the triplets of a field using the registry's layout of the field (where the triplets
  * start); fields without a decoder are assumed to have an 8-byte name followed by triplets.
  * @param {number} id Field identifier.
@@ -112,7 +136,7 @@ export async function codePageWithin(file, beginRow) {
   for (let r = beginRow; r >= 0; r = index.parent[r]) {
     if ((index.id[r] === BDT || index.id[r] === BPF) && (await isIs3(file, r))) return IS3_CODE_PAGE;
   }
-  const own = fieldTriplets(index.id[beginRow], await fieldData(file, beginRow)).findLast((t) => t.id === 0x01 && t.decoded);
+  const own = fieldTriplets(index.id[beginRow], await logicalData(file, beginRow)).findLast((t) => t.id === 0x01 && t.decoded);
   return own ? codePageOf(own.decoded) : inheritedCodePage(file, beginRow);
 }
 
@@ -143,7 +167,7 @@ export async function inheritedCodePage(file, row, read = (r) => fieldData(file,
     chain.push(r);
     // With several X'01' on a Begin field, the last one applies to the fields it encloses (the
     // first may apply to its own parameters; MO:DCA X'01' semantics, test report finding 4).
-    const own = fieldTriplets(index.id[r], await read(r)).findLast((t) => t.id === 0x01 && t.decoded);
+    const own = fieldTriplets(index.id[r], await logicalData(file, r, read)).findLast((t) => t.id === 0x01 && t.decoded);
     if (own) {
       found = codePageOf(own.decoded);
       break;
@@ -167,7 +191,7 @@ export const IS3_CODE_PAGE = Object.freeze({ id: codePageIdFromCcsid(500), numbe
 export async function isIs3(file, row, read = (r) => fieldData(file, r)) {
   if (!file.is3) file.is3 = new Map();
   if (!file.is3.has(row)) {
-    const t = fieldTriplets(file.index.id[row], await read(row)).find((x) => x.id === 0x18);
+    const t = fieldTriplets(file.index.id[row], await logicalData(file, row, read)).find((x) => x.id === 0x18);
     const d = t?.raw;
     file.is3.set(row, Boolean(d && d.length >= 5 && d[2] === 0x01 && d[3] === 0x0d && d[4] === 0x00));
   }

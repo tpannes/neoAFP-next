@@ -20,6 +20,7 @@ import { tripletRegistry } from '../modca/registry/index.js';
 import { fieldData } from '../modca/access.js';
 import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
+import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, findIndexed, byteOffsetOf } from '../modca/index-target.js';
 
 const TLE = 0xd3a090;
@@ -100,6 +101,7 @@ async function checkField(bytes, place) {
     } else if (tid === 0x02) {
       if (tl < 5) return body[0] === 0x0b ? 'tleName' : 'structure';
       if (body[1] !== 0x00) return 'structure'; // FQN format: character string
+      if (tl > 254) return 'structure'; // FQN: at most 254 bytes (MO:DCA X'02'; report 4 finding 8)
       if (body[0] === 0x0c && ++processNames > 1) return 'structure';
       if (body[0] === 0x87 || body[0] === 0x0d) {
         if (!place.inIndex) return 'tleReference';
@@ -112,8 +114,9 @@ async function checkField(bytes, place) {
       // private ones the registry does not know are kept as the file has them.
       return 'structure';
     }
-    // A process name (FQN X'0C') read back in Unicode encodings too (finding 6).
-    if (tid === 0x02 && body[0] === 0x0c && cp?.id && /^utf-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
+    // Process names (FQN X'0C') and page or page group references (X'87', X'0D') read back in
+    // Unicode encodings too (report 3 finding 6, report 4 finding 8).
+    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && cp?.id && /^utf-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
     const text = tid === 0x02 && body[0] === 0x0b ? 'name' : tid === 0x36 ? 'value' : null;
     if (text) {
       const t = body.subarray(2);
@@ -153,8 +156,14 @@ export async function checkCopy(file, state) {
     if (reason) out.push({ row, reason });
   }
   for (const [after, list] of state.inserts) {
+    // Never between the segments of a segmented field (test report 4 finding 1).
+    if (index.flags[after] & 0x20) {
+      out.push({ row: after, reason: 'structure' });
+      continue;
+    }
     // The new field's parent: the Begin field it directly follows, else that field's parent.
-    const owner = [BDT, BNG, BPG, BDI].includes(index.id[after]) ? after : index.parent[after];
+    const begin = firstSegment(index, after);
+    const owner = [BDT, BNG, BPG, BDI].includes(index.id[begin]) ? begin : index.parent[after];
     const scope = owner >= 0 ? await codePageWithin(file, owner) : null;
     for (const a of list) {
       const reason = await checkField(a.bytes, { inIndex: owner >= 0 && index.id[owner] === BDI, scope, newName: true });
@@ -226,7 +235,14 @@ export async function verifyIndex(file, state, copy) {
     // 5: not just any field with the same first bytes, but this object at this place).
     const ielBytes = await source.read(layout.start(row), layout.length(row));
     const ext = ielBytes[6] & 0x80 ? ielBytes[9] : 0;
-    const triplets = ielBytes.subarray(9 + ext);
+    // Without the padding (flag X'08'): its last byte gives its length, or, when that is zero,
+    // the two bytes before it (MO:DCA "Structured Field Introducer"; report 4 finding 6).
+    let pad = 0;
+    if (ielBytes[6] & 0x08) {
+      const n = ielBytes.length;
+      pad = ielBytes[n - 1] || ((ielBytes[n - 3] << 8) | ielBytes[n - 2]);
+    }
+    const triplets = ielBytes.subarray(9 + ext, Math.max(9 + ext, ielBytes.length - pad));
     const docStart = layout.start(bdt);
     const beginAt = layout.start(begin);
     const want = await file.byteSource.read(index.offset[begin], Math.min(17, index.length[begin]));

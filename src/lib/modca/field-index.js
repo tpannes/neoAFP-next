@@ -95,9 +95,10 @@ export class FieldIndex {
    * Appends one field (in file order).
    * @param {import('./reader.js').FieldRecord} field Field from the reader.
    * @param {number} parent Row of the enclosing Begin field, or −1.
+   * @param {boolean} [continuation] A later segment of a segmented Begin field (no new page).
    * @returns {number} The new row number.
    */
-  add(field, parent) {
+  add(field, parent, continuation = false) {
     if (this.count === this.capacity) this.#grow(this.count + 1);
     const row = this.count++;
     this.offset[row] = field.offset;
@@ -110,7 +111,7 @@ export class FieldIndex {
     this.end[row] = -1;
     // Pages of documents kept in a resource group (for Include Page, T280) are no pages of the
     // file's own page sequence.
-    if (field.id === BEGIN_PAGE && !this.#inResourceGroup(parent)) this.pages.push(row);
+    if (field.id === BEGIN_PAGE && !continuation && !this.#inResourceGroup(parent)) this.pages.push(row);
     return row;
   }
 
@@ -188,7 +189,18 @@ export class FieldIndex {
 export async function buildFieldIndex(source, options = {}) {
   const index = new FieldIndex();
   const stack = [];
+  // A Begin field with the segmentation flag continues in the next field(s) with the same
+  // identifier (MO:DCA "Structured Field Segmentation"): those are one logical Begin field. Its
+  // later segments are kept as children of its first one, not as new (nested) Begins, and a
+  // segmented Begin Page counts as one page (test report 4 findings 1 and 2).
+  let segmentOf = -1;
   const summary = await scanFields(source, (field) => {
+    if (segmentOf >= 0 && field.id === index.id[segmentOf]) {
+      index.add(field, segmentOf, true);
+      if (!(field.flags & 0x20)) segmentOf = -1;
+      return;
+    }
+    segmentOf = -1;
     const top = stack.length ? stack[stack.length - 1] : -1;
     if (isEnd(field.id)) {
       const category = field.id & 0xff;
@@ -209,7 +221,10 @@ export async function buildFieldIndex(source, options = {}) {
       return;
     }
     const row = index.add(field, top);
-    if (isBegin(field.id)) stack.push(row);
+    if (isBegin(field.id)) {
+      stack.push(row);
+      if (field.flags & 0x20) segmentOf = row;
+    }
   }, options);
   for (const row of stack) index.pairingProblems.push({ row, problem: 'notClosed' });
   index.truncatedAt = summary.truncatedAt;
@@ -217,4 +232,29 @@ export async function buildFieldIndex(source, options = {}) {
   index.overlong = summary.overlong;
   index.recordFormat = summary.recordFormat;
   return index;
+}
+
+/**
+ * The last segment of a segmented Begin field (its later segments are its first children with
+ * the same identifier, see buildFieldIndex); for any other field the field itself.
+ * @param {FieldIndex} index Field index.
+ * @param {number} row Row of a field (the first segment).
+ * @returns {number} Row of its last segment.
+ */
+export function lastSegment(index, row) {
+  let r = row;
+  while ((index.flags[r] & 0x20) && r + 1 < index.count && index.parent[r + 1] === row && index.id[r + 1] === index.id[row]) r++;
+  return r;
+}
+
+/**
+ * The first segment of a field: for a later segment of a segmented Begin field its first one,
+ * else the field itself.
+ * @param {FieldIndex} index Field index.
+ * @param {number} row Row.
+ * @returns {number} Row of the first segment.
+ */
+export function firstSegment(index, row) {
+  const p = index.parent[row];
+  return p >= 0 && index.id[p] === index.id[row] && isBegin(index.id[row]) && (index.flags[p] & 0x20) ? p : row;
 }

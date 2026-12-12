@@ -11,7 +11,7 @@ import { t } from '../i18n/i18n.js';
  * @typedef {object} DialogField
  * @property {string} key Result key.
  * @property {string} label Label text (already translated).
- * @property {'text'|'textarea'|'select'|'checkbox'|'radio'} type Input type.
+ * @property {'text'|'select'|'checkbox'|'radio'} type Input type.
  * @property {string|boolean} [value] Initial value.
  * @property {{value: string, label: string}[]} [options] Choices (select, radio).
  * @property {string[]} [suggestions] Suggested texts (text: a datalist).
@@ -80,12 +80,6 @@ export function formDialog(spec) {
         if (f.type === 'select') {
           input = document.createElement('select');
           for (const o of f.options) input.append(new Option(o.label, o.value, false, o.value === f.value));
-        } else if (f.type === 'textarea') {
-          // Several lines (a value with line breaks; a one-line field would drop them).
-          input = document.createElement('textarea');
-          input.rows = 3;
-          input.value = f.value ?? '';
-          input.spellcheck = false;
         } else {
           input = document.createElement('input');
           input.type = f.type === 'checkbox' ? 'checkbox' : 'text';

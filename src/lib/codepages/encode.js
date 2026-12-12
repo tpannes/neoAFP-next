@@ -81,7 +81,9 @@ function reverseTable(id) {
   if (!DOUBLE_EBCDIC.has(id)) {
     for (let b = 0; b < 256; b++) {
       if (MIXED_EBCDIC.has(id) && (b === 0x0e || b === 0x0f)) continue;
-      if (MULTI_ASCII.has(id) && b >= 0x81) continue;
+      // Lead bytes of two-byte characters; in Shift-JIS X'A1'–X'DF' are half-width katakana of
+      // their own (WHATWG Encoding, Shift_JIS; test report 4 finding 9).
+      if (MULTI_ASCII.has(id) && b >= 0x81 && !(id === 'shift-jis' && b >= 0xa1 && b <= 0xdf)) continue;
       const c = decode(id, Uint8Array.of(b));
       if ([...c].length === 1 && c !== '�' && !t.one.has(c)) t.one.set(c, b);
     }

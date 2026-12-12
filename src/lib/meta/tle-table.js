@@ -10,6 +10,7 @@
 import { tableCsv } from '../export/csv.js';
 import { words, wordFilter } from '../search/text-filter.js';
 import { TLE_OWNER_TYPES as OWNER_TYPES } from './tle.js';
+import { printable } from './hex.js';
 
 /**
  * @typedef {object} TleRow
@@ -258,10 +259,12 @@ export class TleTable {
         }
         if (edited !== value) marks[name] = 'changed';
         else if (marks[name] === 'deleted') marks[name] = 'changed';
-        put(name, edited);
+        // Shown like values read from the file (report 4 finding 10: table and export the same
+        // before and after saving).
+        put(name, printable(edited));
       }
       for (const a of addedByRow.get(r) ?? []) {
-        put(a.name, a.value);
+        put(a.name, printable(a.value));
         marks[a.name] = before[a.name] === undefined ? 'added' : 'changed';
       }
       // A deleted cell keeps a mark only while nothing else is left in it.

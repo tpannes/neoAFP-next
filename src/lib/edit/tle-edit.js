@@ -35,6 +35,7 @@ import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from '
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
 import { codePageWithin } from '../meta/owner.js';
+import { lastSegment, firstSegment } from '../modca/field-index.js';
 
 const TLE = 0xd3a090;
 const BAG = 0xd3a8c9;
@@ -259,7 +260,9 @@ function insertionRow(ctx, row) {
     const bag = index.children(owner).find((r) => index.id[r] === BAG);
     if (bag !== undefined && index.end[bag] >= 0) return index.end[bag];
   }
-  return owner;
+  // After the whole Begin field: a segmented one continues in the fields after it (test report 4
+  // finding 1).
+  return lastSegment(index, owner);
 }
 
 /**
@@ -310,8 +313,13 @@ async function buildChange(ctx, sets, adds) {
   if (new Set(ids).size !== ids.length) throw new NotAllowedError('the same TLE is given more than once', 'duplicateTle');
   for (const s of sets) {
     if (/^t\d+$/.test(s.id)) {
+      // Only the id as neoAFP gives it ("t0", not "t00"): two spellings of one TLE would pass the
+      // check above (test report 4 finding 11).
+      if (!/^t(0|[1-9]\d*)$/.test(s.id)) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
       const i = Number(s.id.slice(1));
       if (i >= ctx.store.count) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
+      // A deleted TLE of the file is gone; undo brings it back, its id does not (finding 11).
+      if (s.value !== null && edits.values.get(i) === null) throw new NotAllowedError(`TLE ${s.id} was deleted`, 'unknownTle');
       const fieldRow = ctx.store.row[i];
       rows.add(ctx.table.rowOfTle[i]);
       tles.push({ i, value: s.value });
@@ -363,7 +371,8 @@ async function newTle(ctx, row, name, value, after) {
   checkNotSegmented(ctx, template);
   const fromTemplate = writeCodePages(ctx, template);
   const { index } = ctx.file;
-  const owner = index.id[after] === BDT || index.id[after] === BNG || index.id[after] === BPG ? after : index.parent[after];
+  const begin = firstSegment(index, after);
+  const owner = index.id[begin] === BDT || index.id[begin] === BNG || index.id[begin] === BPG ? begin : index.parent[after];
   const scope = owner >= 0 ? await codePageWithin(ctx.file, owner) : null;
   // A part the template gives no code page for is written in the one its new place has (test
   // report 2 finding 6), else in the chosen or default one.

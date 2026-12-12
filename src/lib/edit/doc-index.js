@@ -28,7 +28,8 @@
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
-import { documentOfIndex, findIndexed } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, fqnText } from '../modca/index-target.js';
+import { parseTriplets } from '../modca/registry/triplets.js';
 
 const BDI = 0xd3a8a7;
 const IEL = 0xd3b2a7;
@@ -75,39 +76,6 @@ function tripletsAt(d) {
     at += length;
   }
   return out;
-}
-
-/**
- * The Fully Qualified Name of one type in triplet data (character names only, FQNFmt X'00').
- * @param {Uint8Array} d Field data.
- * @param {{id: number, at: number, length: number}[]} list Its triplets.
- * @param {number} type FQN type.
- * @returns {Uint8Array|null} The name bytes.
- */
-function fqn(d, list, type) {
-  const t = list.find((x) => x.id === 0x02 && x.length > 4 && d[x.at + 2] === type && d[x.at + 3] === 0x00);
-  return t ? d.subarray(t.at + 4, t.at + t.length) : null;
-}
-
-/**
- * Decodes an EBCDIC name for the report (code page 500 letters, digits and common signs).
- * @param {Uint8Array} d Name bytes.
- * @returns {string} The name, trimmed.
- */
-function displayName(d) {
-  const table = { 0x40: ' ', 0x4b: '.', 0x60: '-', 0x6d: '_', 0x61: '/' };
-  let s = '';
-  for (const b of d) {
-    if (b >= 0xc1 && b <= 0xc9) s += String.fromCharCode(65 + b - 0xc1);
-    else if (b >= 0xd1 && b <= 0xd9) s += String.fromCharCode(74 + b - 0xd1);
-    else if (b >= 0xe2 && b <= 0xe9) s += String.fromCharCode(83 + b - 0xe2);
-    else if (b >= 0x81 && b <= 0x89) s += String.fromCharCode(97 + b - 0x81);
-    else if (b >= 0x91 && b <= 0x99) s += String.fromCharCode(106 + b - 0x91);
-    else if (b >= 0xa2 && b <= 0xa9) s += String.fromCharCode(115 + b - 0xa2);
-    else if (b >= 0xf0 && b <= 0xf9) s += String.fromCharCode(48 + b - 0xf0);
-    else s += table[b] ?? '?';
-  }
-  return s.trim();
 }
 
 /**
@@ -173,10 +141,9 @@ export async function planIndexUpdates(file, state) {
     for (const row of iels) {
       const d = await fieldData(file, row);
       const list = tripletsAt(d);
-      const pageName = fqn(d, list, FQN_PAGE);
-      const groupName = pageName ? null : fqn(d, list, FQN_GROUP);
-      const objectName = pageName ?? groupName;
-      const name = objectName ? displayName(objectName) : '';
+      // The object's name as text in the IEL's encoding (test report 4 findings 3, 5).
+      const named = await fqnText(file, row, parseTriplets(d), [FQN_PAGE, FQN_GROUP]);
+      const name = named?.text ?? '';
       const positions = list.filter((t) => POSITION_TRIPLETS.includes(t.id) && (t.length === 6 || t.length === 10));
       if (!positions.length) continue;
       if (positions.some((t) => t.length === 6 && OUTSIDE_MARK.has(t.id) && readValue(d, t.at, 6) === 0xffffffff)) continue;
@@ -185,8 +152,8 @@ export async function planIndexUpdates(file, state) {
       // name, else the next one of that kind and name (the name is optional on an IEL).
       const offsetTriplet = positions.find((t) => t.id === 0x2d);
       const found = await findIndexed(file, bdt, {
-        kind: pageName ? BPG : groupName ? BNG : 0,
-        name: objectName,
+        kind: named?.type === FQN_PAGE ? BPG : named?.type === FQN_GROUP ? BNG : 0,
+        name: named?.text ?? null,
         byteOffset: offsetTriplet ? readValue(d, offsetTriplet.at, offsetTriplet.length) : null,
       }, next);
       const begin = found ? found.row : -1;

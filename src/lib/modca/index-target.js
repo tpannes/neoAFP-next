@@ -8,13 +8,14 @@
  * the document that follows the index (MO:DCA Figure 23). Documents are those at the top level or
  * directly in a print file (BPF … EPF).
  *
- * Names are compared as bytes (trailing blanks and zeros removed): the 8-byte token name of a
- * Begin field and its Fully Qualified Name type X'01' (which replaces the token name), read with
- * the field's own layout (a BDT has two reserved bytes before its triplets).
+ * Names are compared as text, each decoded in the code page in force where it stands: the name a
+ * Begin field goes by (its Fully Qualified Name type X'01', which replaces the token, else the
+ * token) and the names of IELs and TLEs.
  */
 
-import { fieldData } from './access.js';
-import { fieldTriplets } from '../meta/owner.js';
+import { fieldTriplets, inheritedCodePage, codePageOf, logicalData } from '../meta/owner.js';
+import { loadCodePage, decode } from '../codepages/index.js';
+import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
 
 export const BDT = 0xd3a8a8;
 export const BPF = 0xd3a8a5;
@@ -22,40 +23,61 @@ export const BPG = 0xd3a8af;
 export const BNG = 0xd3a8ad;
 
 /**
- * A name as a comparable key: hex of its bytes without trailing blanks (X'40') and zeros.
- * @param {Uint8Array} d Name bytes.
- * @returns {string} Key.
+ * A name as comparable text: trailing blanks (U+0020) and NULs removed from the decoded text, so
+ * an X'40' that is "@" in UTF-8 stays (test report 4 finding 3).
+ * @param {string} text Decoded name.
+ * @returns {string} Name.
  */
-export function nameKey(d) {
-  let n = d.length;
-  while (n > 0 && (d[n - 1] === 0x40 || d[n - 1] === 0x00)) n--;
-  return Array.from(d.subarray(0, n), (b) => b.toString(16).padStart(2, '0')).join('');
+export function nameText(text) {
+  return text.replace(/[ \u0000]+$/u, '');
 }
 
 /**
- * The character name of a Fully Qualified Name of one type among parsed triplets.
- * @param {{id: number, raw: Uint8Array}[]} triplets Parsed triplets.
- * @param {number} type FQN type.
- * @returns {Uint8Array|null} Name bytes (FQNFmt X'00' only).
+ * Decodes name bytes in a code page.
+ * @param {{id: string|null}|null} cp Code page in force (null: the default).
+ * @param {Uint8Array} bytes Name bytes.
+ * @returns {Promise<string>} Comparable name text.
  */
-export function fqnName(triplets, type) {
-  const t = triplets.find((x) => x.id === 0x02 && x.raw.length > 4 && x.raw[2] === type && x.raw[3] === 0x00);
-  return t ? t.raw.subarray(4) : null;
+async function decodeName(cp, bytes) {
+  const id = cp?.id ?? DEFAULT_CODE_PAGE;
+  await loadCodePage(id);
+  return nameText(decode(id, bytes));
 }
 
 /**
- * The names a Begin field goes by: its token name and its FQN type X'01'.
+ * The text of a Fully Qualified Name of one type in a field, decoded in the code page in force
+ * at that triplet: an X'01' before it in the field, else the one the field inherits (MO:DCA X'01'
+ * and FQN semantics; test report 4 findings 3 and 5).
+ * @param {object} file File record.
+ * @param {number} row The field's row.
+ * @param {object[]} triplets Its parsed triplets.
+ * @param {number[]} types FQN types to look for (the first found counts).
+ * @returns {Promise<{type: number, text: string}|null>} Type and name, or null.
+ */
+export async function fqnText(file, row, triplets, types) {
+  let cp = await inheritedCodePage(file, row);
+  for (const t of triplets) {
+    if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
+    if (t.id === 0x02 && t.raw.length > 4 && types.includes(t.raw[2]) && t.raw[3] === 0x00) return { type: t.raw[2], text: await decodeName(cp, t.raw.subarray(4)) };
+  }
+  return null;
+}
+
+/**
+ * The name a Begin field goes by: its Fully Qualified Name type X'01' when it has one (it
+ * replaces the token, MO:DCA BDT/BPG/BNG semantics), else its 8-byte token name; decoded in the
+ * code page its parameters use (its first X'01', else the inherited one).
  * @param {object} file File record.
  * @param {number} row Begin row.
- * @returns {Promise<Set<string>>} Name keys.
+ * @returns {Promise<string>} The name.
  */
-export async function beginNameKeys(file, row) {
-  const d = await fieldData(file, row);
-  const names = new Set();
-  if (d.length >= 8) names.add(nameKey(d.subarray(0, 8)));
-  const full = fqnName(fieldTriplets(file.index.id[row], d), 0x01);
-  if (full) names.add(nameKey(full));
-  return names;
+export async function beginNameText(file, row) {
+  const d = await logicalData(file, row);
+  const triplets = fieldTriplets(file.index.id[row], d);
+  const own = triplets.find((t) => t.id === 0x01 && t.decoded);
+  const cp = own ? codePageOf(own.decoded) : await inheritedCodePage(file, row);
+  const full = triplets.find((t) => t.id === 0x02 && t.raw.length > 4 && t.raw[2] === 0x01 && t.raw[3] === 0x00);
+  return decodeName(cp, full ? full.raw.subarray(4) : d.subarray(0, Math.min(8, d.length)));
 }
 
 /**
@@ -115,8 +137,9 @@ export function indexedObjects(file, bdt) {
  * Finds the page or page group a reference names in a document.
  * @param {object} file File record.
  * @param {number} bdt BDT row of the document.
- * @param {{kind: number, name?: Uint8Array|null, byteOffset?: number|null}} ref Begin field id
- *   (BPG or BNG, or 0 for either), name, and byte offset from the BDT (X'2D' of an IEL).
+ * @param {{kind: number, name?: string|null, byteOffset?: number|null}} ref Begin field id
+ *   (BPG or BNG, or 0 for either), name as text (fqnText), and byte offset from the BDT (X'2D'
+ *   of an IEL).
  * @param {number} [from] Position in indexedObjects to search from (IELs are in document order).
  * @returns {Promise<{row: number, position: number, ambiguous: boolean}|null>} The object, its
  *   position, and whether the name alone fits several objects; null if none fits.
@@ -143,9 +166,9 @@ export async function findIndexed(file, bdt, ref, from = 0) {
       if (at < target) lo = mid + 1; else hi = mid - 1;
     }
   }
-  if (!ref.name) return null;
+  if (ref.name === null || ref.name === undefined) return null;
   const names = await namesOfDocument(file, bdt);
-  const key = nameKey(ref.name);
+  const key = nameText(ref.name);
   const rows = ref.kind ? names.get(`${ref.kind}:${key}`) ?? [] : [...(names.get(`${BPG}:${key}`) ?? []), ...(names.get(`${BNG}:${key}`) ?? [])].sort((a, b) => a - b);
   const startRow = objects[from] ?? Infinity;
   const row = rows.find((r) => r >= startRow);
@@ -157,18 +180,16 @@ export async function findIndexed(file, bdt, ref, from = 0) {
  * The indexed objects of a document by kind and name (built once per document).
  * @param {object} file File record.
  * @param {number} bdt BDT row.
- * @returns {Promise<Map<string, number[]>>} "kind:nameKey" → rows in file order.
+ * @returns {Promise<Map<string, number[]>>} "kind:name" → rows in file order.
  */
 async function namesOfDocument(file, bdt) {
   if (!file.documentNames) file.documentNames = new Map();
   if (!file.documentNames.has(bdt)) {
     const map = new Map();
     for (const r of indexedObjects(file, bdt)) {
-      for (const key of await beginNameKeys(file, r)) {
-        const k = `${file.index.id[r]}:${key}`;
-        if (!map.has(k)) map.set(k, []);
-        map.get(k).push(r);
-      }
+      const k = `${file.index.id[r]}:${await beginNameText(file, r)}`;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(r);
     }
     file.documentNames.set(bdt, map);
   }

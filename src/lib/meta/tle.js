@@ -16,7 +16,7 @@ import { parseTriplets } from '../modca/registry/triplets.js';
 import { tripletRegistry } from '../modca/registry/index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, beginName, BPG, BNG, BDI } from './owner.js';
-import { documentOfIndex, findIndexed, nameKey, byteOffsetOf, isOutside } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, fqnText, byteOffsetOf, isOutside } from '../modca/index-target.js';
 import { printable, DEFAULT_CODE_PAGE } from './hex.js';
 
 const TLE = 0xd3a090;
@@ -118,7 +118,9 @@ export class TleStore {
     this.level[i] = t.level ?? NaN;
     this.inIndex[i] = t.inIndex ? 1 : 0;
     this.nameCp[i] = this.#codePage(t.nameCp);
-    this.valueCp[i] = this.#codePage(t.valueCp ?? t.nameCp);
+    // The code page in force at the value itself (report 4 finding 7: an X'01' after the value,
+    // before the name, does not apply to it).
+    this.valueCp[i] = this.#codePage(t.valueCp);
     this.nameAt[i] = this.#keep(t.nameBytes);
     this.nameLen[i] = t.nameBytes.length;
     this.valueAt[i] = this.#keep(t.valueBytes);
@@ -215,25 +217,28 @@ export async function collectTles(file, report) {
         // else by a name only that object has; otherwise the owner stays unresolved.
         // The TLE's own reference names the IEL's object when both names are the same text, each
         // read in the encoding in force at it (report 3 finding 4).
-        const sameAsIel = !own || (indexRef?.type === own.type && (nameKey(indexRef.bytes) === nameKey(own.bytes)
-          || (await referenceText(file, indexRef.row, indexRef.triplets, read)) === (await referenceText(file, row, triplets, read))));
+        // Text only: equal bytes are not equal names in different encodings (report 4 finding 3).
+        const ownText = (await fqnText(file, row, triplets, [0x87, 0x0d]))?.text ?? null;
+        const ielText = indexRef?.triplets ? (await fqnText(file, indexRef.row, indexRef.triplets, [0x87, 0x0d]))?.text ?? null : null;
+        const sameAsIel = !own || (indexRef?.type === own.type && ownText !== null && ownText === ielText);
         const byteOffset = sameAsIel ? indexRef?.byteOffset ?? null : null;
         // An object outside the document (X'FFFFFFFF') is never a local page of the same name
         // (report 3 finding 3): the owner stays unresolved.
         const outside = sameAsIel && Boolean(indexRef?.outside);
         const doc = indexDocument;
+        const refText = own ? ownText : ielText;
         const found = doc >= 0 && !outside ? await findIndexed(file, doc, {
-          kind: ref.type === 'page' ? BPG : ref.type === 'pageGroup' ? BNG : 0, name: ref.bytes, byteOffset,
+          kind: ref.type === 'page' ? BPG : ref.type === 'pageGroup' ? BNG : 0, name: refText, byteOffset,
         }) : null;
         const target = found && !found.ambiguous ? found.row : null;
         const type = ref.type ?? (target !== null ? (index.id[target] === BPG ? 'page' : 'pageGroup') : 'document');
-        const name = ref.name ?? (target !== null ? await beginName(file, target) : null);
+        const name = (own ? ownText : ielText) ?? (target !== null ? await beginName(file, target) : null);
         owner = { ownerType: type, ownerRef: target, ownerName: name, pageNumber: type === 'page' && target !== null ? pageNumberOfBegin(file, target) : null };
       } else {
         owner = { ...owner, ownerType: 'document' };
       }
     }
-    store.add({ row, inIndex, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp ?? t.nameCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });
+    store.add({ row, inIndex, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });
   }
   store.trim();
   return store;
@@ -299,7 +304,7 @@ export async function tlePreview(file, row, data, override, limit = PREVIEW_LENG
   // sequential reader, which would jump back in the file.
   const t = tleOfTriplets(file, row, parseTriplets(data), await inheritedCodePage(file, row), () => {});
   const name = override ?? t.nameCp?.id ?? DEFAULT_CODE_PAGE;
-  const value = override ?? (t.valueCp ?? t.nameCp)?.id ?? DEFAULT_CODE_PAGE;
+  const value = override ?? t.valueCp?.id ?? DEFAULT_CODE_PAGE;
   await loadCodePage(name);
   await loadCodePage(value);
   const text = printable(decode(value, t.valueBytes));
@@ -329,7 +334,7 @@ export async function tlesOfPage(file, pageRow, override) {
       if (index.id[r] === TLE && index.parent[r] === owner) {
         const t = await readTle(file, r, read, () => {});
         const name = override ?? t.nameCp?.id ?? DEFAULT_CODE_PAGE;
-        const value = override ?? (t.valueCp ?? t.nameCp)?.id ?? DEFAULT_CODE_PAGE;
+        const value = override ?? t.valueCp?.id ?? DEFAULT_CODE_PAGE;
         await loadCodePage(name);
         await loadCodePage(value);
         out.push(`${printable(decode(name, t.nameBytes))} = ${printable(decode(value, t.valueBytes))}`);
@@ -408,29 +413,6 @@ function ielReference(triplets) {
   const outside = isOutside(raw);
   if (!named && byteOffset === null && !outside) return null;
   return { ...(named ?? { type: null, name: null, bytes: null }), byteOffset, outside };
-}
-
-/**
- * The page or page group name a TLE or IEL refers to, as text in the encoding in force at it
- * (an X'01' before it in the field, else the inherited one, else the default).
- * @param {object} file File record.
- * @param {number} row The field's row.
- * @param {object[]} triplets Its parsed triplets.
- * @param {(row: number) => Promise<Uint8Array>} read Field reader.
- * @returns {Promise<string|null>} The name without trailing blanks, or null.
- */
-async function referenceText(file, row, triplets, read) {
-  let cp = await inheritedCodePage(file, row, read);
-  for (const t of triplets) {
-    if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
-    const body = t.raw.subarray(2);
-    if (t.id === 0x02 && (body[0] === 0x87 || body[0] === 0x0d) && body[1] === 0x00) {
-      const id = cp?.id ?? DEFAULT_CODE_PAGE;
-      await loadCodePage(id);
-      return decode(id, body.subarray(2)).replace(/[\s\u0000]+$/u, '');
-    }
-  }
-  return null;
 }
 
 /**
