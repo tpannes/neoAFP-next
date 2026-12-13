@@ -14,6 +14,7 @@
  */
 
 import { fieldTriplets, inheritedCodePage, codePageOf, logicalData } from '../meta/owner.js';
+import { firstSegment } from './field-index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
 
@@ -142,6 +143,9 @@ export function indexedObjects(file, bdt) {
     const out = [];
     for (let r = bdt + 1; r < end; r++) {
       const id = index.id[r];
+      // A later segment of a segmented Begin field is part of the first one, no object of its
+      // own (test report 6 finding 7).
+      if (firstSegment(index, r) !== r) continue;
       // Pages, page groups, and Include Page fields directly in the document or in a page group
       // (MO:DCA IPG note 6; test report 5 finding 2): those an IEL can point to.
       if (id === BPG || id === BNG || (id === IPG && (index.id[index.parent[r]] === BDT || index.id[index.parent[r]] === BNG))) out.push(r);
@@ -242,4 +246,19 @@ export function byteOffsetOf(raw) {
   const low = word(2);
   if (raw[0] === 6) return low === 0xffffffff ? null : low;
   return low + word(6) * 2 ** 32;
+}
+
+/**
+ * All objects of a document with a name (a page name may fit several pages in different page
+ * groups; the caller narrows them down).
+ * @param {object} file File record.
+ * @param {number} bdt BDT row.
+ * @param {number} kind BPG or BNG.
+ * @param {string} name Name as text (an FQN, exact).
+ * @returns {Promise<number[]>} Rows in file order.
+ */
+export async function objectsNamed(file, bdt, kind, name) {
+  const names = await namesOfDocument(file, bdt);
+  const keys = [`F:${name}`, `T:${nameText(name)}`];
+  return [...new Set(keys.flatMap((n) => names.get(`${kind}:${n}`) ?? []))].sort((a, b) => a - b);
 }

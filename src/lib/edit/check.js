@@ -84,13 +84,20 @@ async function checkField(bytes, place) {
   let cp = place.scope;
   for (let at = 0; at < d.length; ) {
     const tl = d[at];
-    if (tl < 2 || at + tl > d.length) return 'structure';
+    // Every triplet is 3 to 254 bytes long, whatever its id (MO:DCA "Triplets"; report 6 finding
+    // 10); an empty Attribute Value (X'36', 4 bytes) is the shortest the TLE has.
+    if (tl < 3 || tl > 254 || at + tl > d.length) return 'structure';
     const tid = d[at + 1];
     const body = d.subarray(at + 2, at + tl);
     // Every triplet the TLE knows, with its MO:DCA length (test report 2 finding 9); others are
     // kept as the file has them.
     if (tid === 0x01) {
       if (tl !== 6) return 'structure';
+      // GCSGID/CPGID form: GCSGID X'0001'–X'FFFF', CPGID X'0001'–X'FFFE'; the CCSID form starts
+      // with X'0000' (MO:DCA X'01'; report 6 finding 9).
+      const gcsgid = (body[0] << 8) | body[1];
+      const cpgid = (body[2] << 8) | body[3];
+      if (gcsgid !== 0 && (cpgid === 0 || cpgid === 0xffff)) return 'structure';
       cp = codePageOf(body[0] === 0 && body[1] === 0 ? { ccsid: (body[2] << 8) | body[3] } : { gcsgid: (body[0] << 8) | body[1], cpgid: (body[2] << 8) | body[3] });
     } else if (tid === 0x80) {
       // At most one qualifier; sequence and level numbers at most X'7FFFFFFF' (MO:DCA X'80';
@@ -116,7 +123,7 @@ async function checkField(bytes, place) {
     }
     // Process names (FQN X'0C') and page or page group references (X'87', X'0D') read back in
     // Unicode encodings too (report 3 finding 6, report 4 finding 8).
-    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && cp?.id && /^utf-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
+    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && cp?.id && /^(utf|ucs)-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
     const text = tid === 0x02 && body[0] === 0x0b ? 'name' : tid === 0x36 ? 'value' : null;
     if (text) {
       const t = body.subarray(2);
@@ -130,7 +137,7 @@ async function checkField(bytes, place) {
       if (cp && cp.number !== null && !cp.id) return 'unknownCodePage';
       // New text always; a name the file had only in Unicode encodings, where broken byte
       // sequences are certain (an odd UTF-16 length, invalid UTF-8).
-      const check = text === 'value' || place.newName || /^utf-/.test(cp?.id ?? '');
+      const check = text === 'value' || place.newName || /^(utf|ucs)-/.test(cp?.id ?? '');
       if (cp?.id && check && !(await readsBack(cp.id, t))) return 'encoding';
     }
     at += tl;

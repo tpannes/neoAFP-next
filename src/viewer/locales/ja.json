@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP タグ付け、ページ {page}: ポインターが変更された TLE の内部を指している",
     "edit.ref.link": "削除された TLE {name} へのリンク (LLE)",
     "edit.ref.documentTle": "ページやページ グループの外、文書の直下に置いた新しい TLE: {count}。このファイルには既にこのような TLE がありますが、MO:DCA では想定されておらず、読み取れないシステムもあります。",
+    "edit.ref.damagedInput": "元のファイルは破損しています (途中で切れている、または Begin と End のフィールドが対応していない)。コピーにもこの破損が残ります。",
     "edit.ref.separateIndex": "このファイルの文書索引が別ファイル (ACIF などでアーカイブ システムが書き出すもの) にある場合、その索引はコピーと一致しなくなります。",
     "edit.indexReason.mismatch": "元のファイルですでに誤り",
     "edit.indexReason.notFound": "ページまたはページ グループが見つからない",

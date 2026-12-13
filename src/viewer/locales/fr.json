@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP Tagging, page {page} : le pointeur désigne l’intérieur d’un TLE modifié",
     "edit.ref.link": "Lien (LLE) vers le TLE supprimé {name}",
     "edit.ref.documentTle": "Nouveaux TLE directement dans un document, hors des pages et groupes de pages : {count}. Le fichier contient déjà de tels TLE, mais MO:DCA ne les prévoit pas ; certains systèmes risquent de ne pas les lire.",
+    "edit.ref.damagedInput": "Le fichier d’origine est endommagé (tronqué, ou champs Begin et End qui ne correspondent pas) ; la copie conserve ce défaut.",
     "edit.ref.separateIndex": "Si un index de document de ce fichier est conservé dans un fichier séparé (comme l’écrivent les systèmes d’archivage, par exemple avec ACIF), il ne correspond plus à la copie.",
     "edit.indexReason.mismatch": "déjà incorrecte dans l’original",
     "edit.indexReason.notFound": "page ou groupe de pages introuvable",

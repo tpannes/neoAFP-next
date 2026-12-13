@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP Tagging, página {page}: el puntero apunta dentro de un TLE modificado",
     "edit.ref.link": "Enlace (LLE) al TLE eliminado {name}",
     "edit.ref.documentTle": "Nuevos TLE directamente en un documento, fuera de páginas y grupos de páginas: {count}. El archivo ya contiene TLE así, pero MO:DCA no los prevé; algunos sistemas podrían no leerlos.",
+    "edit.ref.damagedInput": "El archivo original está dañado (cortado, o campos Begin y End que no coinciden); la copia conserva este daño.",
     "edit.ref.separateIndex": "Si existe un índice de documento de este archivo en un archivo aparte (como lo escriben los sistemas de archivo, por ejemplo con ACIF), ya no coincide con la copia.",
     "edit.indexReason.mismatch": "ya incorrecta en el original",
     "edit.indexReason.notFound": "página o grupo de páginas no encontrado",

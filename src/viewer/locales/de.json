@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP-Tagging, Seite {page}: der Zeiger zeigt in einen geänderten TLE",
     "edit.ref.link": "Verknüpfung (LLE) auf den gelöschten TLE {name}",
     "edit.ref.documentTle": "Neue TLEs direkt im Dokument, außerhalb von Seiten und Seitengruppen: {count}. Die Datei enthält schon solche TLEs, MO:DCA sieht sie aber nicht vor; manche Systeme lesen sie womöglich nicht.",
+    "edit.ref.damagedInput": "Die Originaldatei ist beschädigt (abgeschnitten, oder Begin- und End-Felder passen nicht zusammen); die Kopie behält diesen Schaden.",
     "edit.ref.separateIndex": "Gibt es zu dieser Datei einen Dokumentindex in einer separaten Datei (wie ihn Archivsysteme, etwa mit ACIF, schreiben), passt er nicht mehr zur Kopie.",
     "edit.indexReason.mismatch": "schon im Original falsch",
     "edit.indexReason.notFound": "Seite oder Seitengruppe nicht gefunden",

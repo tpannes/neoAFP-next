@@ -36,6 +36,9 @@ const OTHERS = [
   ['gb18030', 'GB 18030 (Simplified Chinese)', 'ascii', 'gb18030'],
   ['utf-8', 'UTF-8', 'unicode', 'utf-8'],
   ['utf-16be', 'UTF-16 big-endian', 'unicode', null],
+  // UCS-2 (CCSID 13488): read like UTF-16, but only BMP characters, no surrogate pairs (test
+  // report 6 finding 1).
+  ['ucs-2be', 'UCS-2 big-endian', 'unicode', null],
   ['utf-16le', 'UTF-16 little-endian', 'unicode', null],
 ];
 
@@ -60,7 +63,7 @@ const CATALOG = new Map([
 const CCSID_ALIASES = new Map([
   [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'windows-1252'], [5348, 'windows-1252'],
   [932, 'shift-jis'], [942, 'shift-jis'], [943, 'shift-jis'], [1386, 'gbk'], [1392, 'gb18030'],
-  [5488, 'gb18030'], [1208, 'utf-8'], [1200, 'utf-16be'], [13488, 'utf-16be'], [17584, 'utf-16be'],
+  [5488, 'gb18030'], [1208, 'utf-8'], [1200, 'utf-16be'], [13488, 'ucs-2be'], [17584, 'utf-16be'],
   [1202, 'utf-16le'],
 ]);
 
@@ -206,10 +209,12 @@ export async function loadCodePage(id) {
     fn = ebcdicDecoder(await import(`./tables/${id}.js`));
   } else if (id === 'iso-8859-1') {
     fn = latin1;
-  } else if (id === 'utf-16be' || id === 'utf-16le') {
-    fn = utf16(id === 'utf-16be');
+  } else if (id === 'utf-16be' || id === 'utf-16le' || id === 'ucs-2be') {
+    fn = utf16(id !== 'utf-16le');
   } else {
-    const decoder = new TextDecoder(info.textDecoderLabel);
+    // A UTF-8 signature (EF BB BF) at the start is text like any other: kept as U+FEFF, so an
+    // edited value writes it back (test report 6, "further limits").
+    const decoder = new TextDecoder(info.textDecoderLabel, { ignoreBOM: true });
     fn = (bytes) => decoder.decode(bytes);
   }
   loaded.set(id, fn);

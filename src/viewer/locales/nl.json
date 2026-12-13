@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP Tagging, pagina {page}: de pointer wijst in een gewijzigde TLE",
     "edit.ref.link": "Koppeling (LLE) naar de verwijderde TLE {name}",
     "edit.ref.documentTle": "Nieuwe TLE's direct in een document, buiten pagina's en paginagroepen: {count}. Het bestand bevat al zulke TLE's, maar MO:DCA voorziet er niet in; sommige systemen lezen ze mogelijk niet.",
+    "edit.ref.damagedInput": "Het oorspronkelijke bestand is beschadigd (afgebroken, of Begin- en End-velden die niet bij elkaar passen); de kopie behoudt deze schade.",
     "edit.ref.separateIndex": "Als er voor dit bestand een documentindex in een apart bestand bestaat (zoals archiefsystemen die schrijven, bijvoorbeeld met ACIF), past die niet meer bij de kopie.",
     "edit.indexReason.mismatch": "al fout in het origineel",
     "edit.indexReason.notFound": "pagina of paginagroep niet gevonden",

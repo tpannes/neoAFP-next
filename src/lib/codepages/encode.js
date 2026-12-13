@@ -123,12 +123,17 @@ export async function encodeText(id, text) {
   let bytes;
   if (id === 'utf-8') {
     bytes = new TextEncoder().encode(text);
-  } else if (id === 'utf-16be' || id === 'utf-16le') {
+  } else if (id === 'utf-16be' || id === 'utf-16le' || id === 'ucs-2be') {
+    // UCS-2 has no surrogate pairs: characters beyond U+FFFF cannot be written (report 6 f. 1).
+    if (id === 'ucs-2be') {
+      const wide = [...text].find((c) => c.codePointAt(0) > 0xffff);
+      if (wide) throw new NotEncodableError(id, wide);
+    }
     bytes = new Uint8Array(text.length * 2);
     for (let i = 0; i < text.length; i++) {
       const c = text.charCodeAt(i);
-      bytes[2 * i + (id === 'utf-16be' ? 0 : 1)] = c >> 8;
-      bytes[2 * i + (id === 'utf-16be' ? 1 : 0)] = c & 0xff;
+      bytes[2 * i + (id !== 'utf-16le' ? 0 : 1)] = c >> 8;
+      bytes[2 * i + (id !== 'utf-16le' ? 1 : 0)] = c & 0xff;
     }
   } else {
     const t = reverseTable(id);

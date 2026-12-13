@@ -274,6 +274,7 @@ function referenceText(r) {
   if (r.kind === 'afpTag') return t(`edit.ref.afpTag.${r.reason}`, { page: r.pageNumber ?? '–' });
   if (r.kind === 'link') return t('edit.ref.link', { name: r.name });
   if (r.kind === 'documentTle') return t('edit.ref.documentTle', { count: r.count });
+  if (r.kind === 'damagedInput') return t('edit.ref.damagedInput');
   return r.kind;
 }
 

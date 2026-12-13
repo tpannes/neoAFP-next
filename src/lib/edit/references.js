@@ -20,7 +20,7 @@
 
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
-import { documentOfIndex, documentRows, findIndexed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
+import { documentOfIndex, documentRows, objectsNamed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
 import { tagScope } from '../meta/afp-tagging.js';
 import { inheritedCodePage, codePageOf } from '../meta/owner.js';
@@ -35,7 +35,7 @@ const BDT = 0xd3a8a8;
 
 /**
  * @typedef {object} Reference
- * @property {'afpTag'|'link'|'documentTle'|'separateIndex'} kind What it is.
+ * @property {'afpTag'|'link'|'documentTle'|'damagedInput'|'separateIndex'} kind What it is.
  * @property {number} [row] Row of the referring field (the Metadata Object, the LLE).
  * @property {number|null} [pageNumber] Page an AFPTag points to, if known.
  * @property {string} [name] Name of the deleted TLE a link names.
@@ -201,18 +201,26 @@ async function joinedData(file, row) {
  * process name; only a deleted TLE that matches all of them counts.
  * @param {object} file File record.
  * @param {{rows: Map<number, object>}} state Folded changes.
+ * @param {((row: number) => Promise<number>)|null} tleOwner The table's owner row of a TLE.
  * @returns {Promise<Reference[]>} One entry per LLE and name.
  */
-async function linkRefs(file, state) {
+async function linkRefs(file, state, tleOwner) {
   const { index } = file;
   const deleted = [];
+  const ancestors = (row, set) => {
+    for (let p = row; p >= 0; p = index.parent[p]) if (index.id[p] === BPG || index.id[p] === BNG) set.add(p);
+  };
   for (const [row, c] of state.rows) {
     if (c.op !== 'remove' || index.id[row] !== TLE) continue;
     const d = await fieldData(file, row);
     const names = await processNames(d, 0, d.length, await inheritedCodePage(file, row));
     if (!names.length) continue;
+    // The pages and page groups the TLE belongs to: where it stands, and for a TLE in a document
+    // index the page or group the index assigns it (test report 6 finding 3).
     const owners = new Set();
-    for (let p = index.parent[row]; p >= 0; p = index.parent[p]) if (index.id[p] === BPG || index.id[p] === BNG) owners.add(p);
+    ancestors(index.parent[row], owners);
+    const logical = tleOwner ? await tleOwner(row) : -1;
+    if (logical >= 0) ancestors(logical, owners);
     deleted.push({ doc: await documentOfField(file, row), owners, names });
   }
   if (!deleted.length) return [];
@@ -239,10 +247,26 @@ async function linkRefs(file, state) {
       if (g.fn !== 0x02 && g.fn !== 0x03) continue;
       const q = await groupNames(d, g.from, g.to, start);
       if (!q.names.length) continue;
-      // null: the group names something this file does not resolve; then any matches.
+      // null: the group names something this file does not resolve, or more than one object;
+      // then any matches (the warning errs on the safe side).
       const doc = q.doc === null ? own : await documentNamed(file, q.doc);
-      const page = q.page !== null && doc >= 0 ? (await findIndexed(file, doc, { kind: BPG, name: q.page }))?.row ?? null : null;
-      const group = q.group !== null && doc >= 0 ? (await findIndexed(file, doc, { kind: BNG, name: q.group }))?.row ?? null : null;
+      // Document, page group, page, in this order (MO:DCA LLE): a named group narrows the pages
+      // of that name down to the ones inside it (report 6 finding 4).
+      const only = (rows) => (rows.length === 1 ? rows[0] : null);
+      let group = q.group !== null && doc !== null && doc >= 0 ? only(await objectsNamed(file, doc, BNG, q.group)) : null;
+      let page = null;
+      if (q.page !== null && doc !== null && doc >= 0) {
+        const pages = await objectsNamed(file, doc, BPG, q.page);
+        page = only(group === null ? pages : pages.filter((r) => r > group && r < (index.end[group] >= 0 ? index.end[group] : index.count)));
+      }
+      // A group that names no document, page group or page refers to the page (or page group)
+      // the LLE is in (MO:DCA LLE; report 6 finding 8).
+      if (q.doc === null && q.page === null && q.group === null) {
+        for (let p = index.parent[row]; p >= 0 && page === null && group === null; p = index.parent[p]) {
+          if (index.id[p] === BPG) page = p;
+          else if (index.id[p] === BNG) group = p;
+        }
+      }
       for (const x of deleted) {
         if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;
         if (page !== null && !x.owners.has(page)) continue;
@@ -304,13 +328,15 @@ async function documentOfField(file, row) {
  * @param {object} file File record (`index`, `byteSource`).
  * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
  * @param {() => Promise<object[]>} packets Reads the file's XMP packets (for AFP Tagging).
+ * @param {((row: number) => Promise<number>)|null} [tleOwner] The page or page group row a TLE
+ *   belongs to in the TLE table (for TLEs in a document index), or −1.
  * @returns {Promise<Reference[]>} References, AFP Tagging first, then links, new document
  *   TLEs, and the note on a separate document index.
  */
-export async function findUnsatisfiedRefs(file, state, packets) {
+export async function findUnsatisfiedRefs(file, state, packets, tleOwner = null) {
   if (!state.rows.size && !state.inserts.size) return [];
   const { index } = file;
-  const out = [...(await taggingRefs(file, state, packets)), ...(await linkRefs(file, state))];
+  const out = [...(await taggingRefs(file, state, packets)), ...(await linkRefs(file, state, tleOwner))];
   // New TLEs directly in a document (after Begin Document, outside pages and page groups): some
   // producers write them and the editor adds to them (maintainer decision 2026-12-03), but MO:DCA
   // has no place for them (Figure 24; test report finding 17c, maintainer decision 2026-12-11).
@@ -321,6 +347,10 @@ export async function findUnsatisfiedRefs(file, state, packets) {
     if (owner >= 0 && index.id[owner] === BDT) documentTles += list.filter((a) => idOf(a.bytes) === TLE).length;
   }
   if (documentTles) out.push({ kind: 'documentTle', count: documentTles });
+  // The file itself is damaged (cut off, or Begin and End fields that do not pair): the copy
+  // keeps that damage (test report 6, "further limits"; a warning, maintainer decision
+  // 2026-12-13).
+  if (index.truncatedAt !== null || index.pairingProblems.length) out.push({ kind: 'damagedInput' });
   let hasIndex = false;
   for (let r = 0; r < index.count && !hasIndex; r++) hasIndex = index.id[r] === BDI;
   if (!hasIndex && (await copyLayout(file, state)).moves) out.push({ kind: 'separateIndex' });

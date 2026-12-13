@@ -1309,8 +1309,13 @@ export class Workspace {
   async stopEdit(fileId, options = {}) {
     const session = this.editSessions.get(fileId);
     if (session?.count && !options.discard) throw Object.assign(new Error('there are pending changes'), { code: 'pendingChanges' });
-    if (session?.count) await this.discardChanges(fileId);
+    // The session ends now: edits still waiting for it are not applied (#serial; test report 6
+    // finding 5), and a new session starts from the original.
     this.editSessions.delete(fileId);
+    if (session?.count) {
+      session.discard();
+      await this.#refreshEdits(fileId);
+    }
     return { active: false };
   }
 
@@ -1404,21 +1409,23 @@ export class Workspace {
    *   Reference; problems: check.js, they block saving, FR-009b).
    */
   async prepareCopy(fileId) {
-    const file = this.getFileRecord(fileId);
-    const state = this.#session(fileId).fold();
-    const { updates, kept } = await planIndexUpdates(file, state);
-    const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId));
-    const final = withIndexUpdates(state, updates);
-    const problems = await checkCopy(file, final);
-    // The end check reads the built copy (a Blob of slices of the original and the new fields).
-    if (!problems.length) problems.push(...(await verifyIndex(file, final, await assembleCopy(file, final))));
-    return {
-      name: copyName(file.name),
-      indexUpdates: updates.map(({ row, values }) => ({ row, values })),
-      unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
-      problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
-      orphanResources: [],
-    };
+    return this.#serial(fileId, async () => {
+      const file = this.getFileRecord(fileId);
+      const state = this.#session(fileId).fold();
+      const { updates, kept } = await planIndexUpdates(file, state);
+      const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId), (row) => this.#tleOwnerOf(file, row));
+      const final = withIndexUpdates(state, updates);
+      const problems = await checkCopy(file, final);
+      // The end check reads the built copy (a Blob of slices of the original and the new fields).
+      if (!problems.length) problems.push(...(await verifyIndex(file, final, await assembleCopy(file, final))));
+      return {
+        name: copyName(file.name),
+        indexUpdates: updates.map(({ row, values }) => ({ row, values })),
+        unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
+        problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
+        orphanResources: [],
+      };
+    });
   }
 
   /**
@@ -1428,25 +1435,27 @@ export class Workspace {
    * @returns {Promise<{blob: Blob, name: string}>} The copy and its suggested name.
    */
   async buildCopy(fileId) {
-    const file = this.getFileRecord(fileId);
-    const state = this.#session(fileId).fold();
-    const { updates } = await planIndexUpdates(file, state);
-    const final = withIndexUpdates(state, updates);
-    // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
-    const problems = await checkCopy(file, final);
-    let blob = null;
-    if (!problems.length) {
-      blob = await assembleCopy(file, final, {
-        onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
-      });
-      problems.push(...(await verifyIndex(file, final, blob)));
-    }
-    if (problems.length) {
-      const e = new NotAllowedError(`the copy would contain invalid fields (${problems.map((p) => p.reason).join(', ')})`, 'copyInvalid');
-      e.problems = problems;
-      throw e;
-    }
-    return { blob, name: copyName(file.name) };
+    return this.#serial(fileId, async () => {
+      const file = this.getFileRecord(fileId);
+      const state = this.#session(fileId).fold();
+      const { updates } = await planIndexUpdates(file, state);
+      const final = withIndexUpdates(state, updates);
+      // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
+      const problems = await checkCopy(file, final);
+      let blob = null;
+      if (!problems.length) {
+        blob = await assembleCopy(file, final, {
+          onProgress: (done, total) => this.onProgress({ phase: 'copy', fileId, done, total }),
+        });
+        problems.push(...(await verifyIndex(file, final, blob)));
+      }
+      if (problems.length) {
+        const e = new NotAllowedError(`the copy would contain invalid fields (${problems.map((p) => p.reason).join(', ')})`, 'copyInvalid');
+        e.problems = problems;
+        throw e;
+      }
+      return { blob, name: copyName(file.name) };
+    });
   }
 
   /**
@@ -1468,16 +1477,41 @@ export class Workspace {
    * @returns {number[]} Row numbers.
    */
   /**
-   * Runs the edits of one file one after another (each sees the state the one before left).
+   * Runs the edits of one file one after another (each sees the state the one before left), and
+   * the copy after the edits asked for before it (report 6 finding 6).
    * @param {string} fileId File id.
    * @param {() => Promise<*>} task The edit.
    * @returns {Promise<*>} Its result.
    */
   #serial(fileId, task) {
     this.editQueues ??= new Map();
-    const run = (this.editQueues.get(fileId) ?? Promise.resolve()).then(task, task);
+    // Bound to the session it was asked for: if edit mode ends (or ends and starts again) before
+    // its turn, it does nothing (test report 6 finding 5).
+    const session = this.editSessions.get(fileId);
+    const guarded = () => {
+      if (this.editSessions.get(fileId) !== session) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
+      return task();
+    };
+    const run = (this.editQueues.get(fileId) ?? Promise.resolve()).then(guarded, guarded);
     this.editQueues.set(fileId, run.catch(() => {}));
     return run;
+  }
+
+  /**
+   * The page or page group row a TLE belongs to in the TLE table (for TLEs in a document index,
+   * the one the index assigns them), or −1.
+   * @param {object} file File record.
+   * @param {number} row Row of the TLE.
+   * @returns {Promise<number>} Owner row.
+   */
+  async #tleOwnerOf(file, row) {
+    if (!file.tleOwnerByRow) {
+      const store = await this.#tleStore(file);
+      const map = new Map();
+      for (let i = 0; i < store.count; i++) map.set(store.row[i], store.ownerRef[i]);
+      file.tleOwnerByRow = map;
+    }
+    return file.tleOwnerByRow.get(row) ?? -1;
   }
 
   #tleRows(table, which) {

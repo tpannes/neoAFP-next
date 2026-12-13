@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP 标记，第 {page} 页：指针指向已更改的 TLE 内部",
     "edit.ref.link": "指向已删除 TLE {name} 的链接 (LLE)",
     "edit.ref.documentTle": "直接位于文档中、页面和页面组之外的新 TLE：{count}。文件中已有此类 TLE，但 MO:DCA 并未规定此位置；部分系统可能无法读取。",
+    "edit.ref.damagedInput": "原始文件已损坏（被截断，或 Begin 与 End 字段不匹配）；副本会保留此损坏。",
     "edit.ref.separateIndex": "如果此文件的文档索引保存在单独的文件中（如归档系统通过 ACIF 等写入的索引），它将不再与副本一致。",
     "edit.indexReason.mismatch": "原始文件中已有误",
     "edit.indexReason.notFound": "未找到页面或页面组",

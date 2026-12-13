@@ -699,6 +699,7 @@
     "edit.ref.afpTag.bytes": "AFP Tagging, page {page}: the pointer points into a changed TLE",
     "edit.ref.link": "Link (LLE) to the deleted TLE {name}",
     "edit.ref.documentTle": "New TLEs directly in a document, outside pages and page groups: {count}. The file already has such TLEs, but MO:DCA has no place for them; some systems may not read them.",
+    "edit.ref.damagedInput": "The original file is damaged (cut off, or Begin and End fields that do not match); the copy keeps this damage.",
     "edit.ref.separateIndex": "If a document index for this file is kept in a separate file (as archive systems such as ACIF write it), it no longer matches the copy.",
     "edit.indexReason.mismatch": "already wrong in the original",
     "edit.indexReason.notFound": "page or page group not found",
