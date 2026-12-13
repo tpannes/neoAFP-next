@@ -17,8 +17,9 @@ import { MAX_SF_LENGTH } from '../modca/reader.js';
 export const MAX_FIELD_LENGTH = MAX_SF_LENGTH;
 /** Introducer size without X'5A' (length, identifier, flags, reserved). */
 const INTRODUCER = 8;
-/** Largest triplet (one-byte length). */
-const MAX_TRIPLET = 255;
+/** Largest and smallest triplet (MO:DCA "Triplets": 3 to 254 bytes; report 8 finding 11). */
+const MAX_TRIPLET = 254;
+const MIN_TRIPLET = 3;
 
 /** Error for a field, triplet or value that is too long (code `tooLong`). */
 export class TooLongError extends Error {
@@ -62,11 +63,13 @@ export function structuredField(id, data) {
  * @param {number} id Triplet identifier.
  * @param {Uint8Array} content Content after the identifier.
  * @returns {Uint8Array} The triplet.
- * @throws {TooLongError} If it would be longer than 255 bytes.
+ * @throws {TooLongError} If it would be longer than 254 bytes.
+ * @throws {RangeError} If it would be shorter than 3 bytes.
  */
 export function triplet(id, content) {
   const length = 2 + content.length;
   if (length > MAX_TRIPLET) throw new TooLongError('triplet', length, MAX_TRIPLET);
+  if (length < MIN_TRIPLET) throw new RangeError(`a triplet has at least ${MIN_TRIPLET} bytes`);
   const out = new Uint8Array(length);
   out[0] = length;
   out[1] = id;

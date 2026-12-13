@@ -21,6 +21,7 @@ import { detectNopCodePage } from '../meta/nop.js';
 import { decodePrintable, DEFAULT_CODE_PAGE } from '../meta/hex.js';
 import { loadCodePage } from '../codepages/index.js';
 import { tripletPreviews } from './triplet-preview.js';
+import { segmentedData, isContinuation } from '../meta/owner.js';
 
 const TLE = 0xd3a090;
 const NOP = 0xd3eeee;
@@ -177,7 +178,9 @@ async function fieldNode(file, row, read, overrides = {}) {
     // thousands in mass output, T230).
     hasChildren: triplets.length > 0 || (isBegin(index, row) && (index.end[row] >= 0 || (row + 1 < index.count && index.parent[row + 1] === row))),
     pageNumber: pageOf(file, row),
-    tle: id === TLE ? await tlePreview(file, row, data, overrides.tle ?? null).catch(() => null) : null,
+    // A segmented TLE is one TLE: its first segment shows the whole of it, later segments show
+    // none (test report 8 finding 09).
+    tle: id === TLE && !isContinuation(index, row) ? await tlePreview(file, row, await segmentedData(file, row), overrides.tle ?? null).catch(() => null) : null,
     nop: id === NOP ? await nopPreview(data, overrides.nop ?? null) : null,
   };
 }
@@ -212,7 +215,8 @@ export async function shownText(file, row, read, overrides = {}) {
   const id = file.index.id[row];
   const data = await read(row);
   if (id === TLE) {
-    const t = await tlePreview(file, row, data, overrides.tle ?? null, Infinity).catch(() => null);
+    if (isContinuation(file.index, row)) return '';
+    const t = await tlePreview(file, row, await segmentedData(file, row, read), overrides.tle ?? null, Infinity).catch(() => null);
     return t ? `${t.name} = ${t.value}` : '';
   }
   if (id === NOP) {

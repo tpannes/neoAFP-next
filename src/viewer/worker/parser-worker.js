@@ -85,8 +85,10 @@ function prepareTransfer(value, list, depth = 0) {
   }
   if (depth > 3 || value === null || typeof value !== 'object' || value instanceof Blob) return value;
   if (Array.isArray(value)) return value.map((v) => prepareTransfer(v, list, depth + 1));
-  const out = {};
-  for (const [k, v] of Object.entries(value)) out[k] = prepareTransfer(v, list, depth + 1);
+  // Own properties as they are: a key "__proto__" (a TLE name) stays a value and never becomes
+  // the object's prototype (code review F-15).
+  const out = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+  for (const [k, v] of Object.entries(value)) Object.defineProperty(out, k, { value: prepareTransfer(v, list, depth + 1), enumerable: true, writable: true, configurable: true });
   return out;
 }
 

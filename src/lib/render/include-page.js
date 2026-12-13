@@ -11,6 +11,7 @@
 import { childRows, fieldData } from '../modca/access.js';
 import { u, ebcdicName } from '../modca/bytes.js';
 import { readCommonTriplets } from '../modca/structures.js';
+import { beginDisplayName } from '../modca/index-target.js';
 
 const BRG = 0xd3a8c6;
 const BDT = 0xd3a8a8;
@@ -67,10 +68,13 @@ export async function findIncludedPage(file, ipg) {
     let inGroup = false;
     for (let p = index.parent[row]; p >= 0; p = index.parent[p]) if (index.id[p] === BRG) inGroup = true;
     if (!inGroup) continue;
-    if (ipg.document && ebcdicName(await fieldData(file, row), 0, 8) !== ipg.document) continue;
+    // A document or page goes by its token or by the name that replaces it (FQN type X'01';
+    // code review F-22.4, test report 8 finding 22).
+    const named = async (r, name) => ebcdicName(await fieldData(file, r), 0, 8) === name || (await beginDisplayName(file, r)) === name;
+    if (ipg.document && !(await named(row, ipg.document))) continue;
     const pages = pagesOf(index, row);
     if (ipg.offset !== null) return pages[ipg.offset] ?? null;
-    for (const p of pages) if (ebcdicName(await fieldData(file, p), 0, 8) === ipg.name) return p;
+    for (const p of pages) if (await named(p, ipg.name)) return p;
   }
   return null;
 }

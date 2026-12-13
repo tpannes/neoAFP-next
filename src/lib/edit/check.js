@@ -13,14 +13,14 @@
  * Where the file declares no encoding at all, the bytes cannot be checked against one.
  */
 
-import { inheritedCodePage, codePageOf, codePageWithin } from '../meta/owner.js';
+import { inheritedCodePage, codePageOf, codePageWithin, outsideCharacterSet } from '../meta/owner.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { encodeText } from '../codepages/encode.js';
 import { fieldData } from '../modca/access.js';
 import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
-import { documentOfIndex, findIndexed, byteOffsetOf, IPG } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, byteOffsetOf, objectEnd } from '../modca/index-target.js';
 
 const TLE = 0xd3a090;
 const IEL = 0xd3b2a7;
@@ -109,6 +109,12 @@ async function checkField(bytes, place) {
       // FQN format: a character string; a process name may also be an object identifier (X'10',
       // MO:DCA X'02'; test report 7 finding 13).
       if (body[1] !== 0x00 && !(body[0] === 0x0c && body[1] === 0x10)) return 'structure';
+      // An object identifier: ASN.1 tag X'06', a short-form length matching the bytes, and a
+      // last subidentifier byte without its continuation bit (MO:DCA X'02'; report 8 f. 07).
+      if (body[1] === 0x10) {
+        const oid = body.subarray(2);
+        if (oid.length < 3 || oid[0] !== 0x06 || oid[1] >= 0x80 || oid[1] !== oid.length - 2 || (oid[oid.length - 1] & 0x80)) return 'structure';
+      }
       if (tl > 254) return 'structure'; // FQN: at most 254 bytes (MO:DCA X'02'; report 4 finding 8)
       if (body[0] === 0x0c && ++processNames > 1) return 'structure';
       if (body[0] === 0x87 || body[0] === 0x0d) {
@@ -140,6 +146,8 @@ async function checkField(bytes, place) {
       // sequences are certain (an odd UTF-16 length, invalid UTF-8).
       const check = text === 'value' || place.newName || /^(utf|ucs)-/.test(cp?.id ?? '');
       if (cp?.id && check && !(await readsBack(cp.id, t))) return 'encoding';
+      // New text within the declared character set (GCSGID 640; report 8 finding 02).
+      if (cp?.id && (text === 'value' || place.newName) && outsideCharacterSet(cp, decode(cp.id, t)) !== null) return 'characterSet';
     }
     at += tl;
   }
@@ -186,9 +194,12 @@ export async function checkCopy(file, state) {
     // in blocks; report 3 finding 7).
     let cut = index.truncatedAt !== null;
     const size = file.byteSource.size;
+    // An end-of-file mark X'1A' may only end the file: a field added after the last one would
+    // come behind it (test report 8 finding 14, code review F-04).
+    const adding = state.inserts.has(last);
     for (let from = index.offset[last] + index.length[last]; !cut && from < size; from += 1 << 20) {
       const block = await file.byteSource.read(from, Math.min(size - from, 1 << 20));
-      cut = block.some((b) => b !== 0x0d && b !== 0x0a && b !== 0x40 && b !== 0x00 && b !== 0x1a);
+      cut = block.some((b) => b !== 0x0d && b !== 0x0a && b !== 0x40 && b !== 0x00 && (adding || b !== 0x1a));
     }
     if (cut) out.push({ row: last, reason: 'truncatedFile' });
   }
@@ -234,7 +245,7 @@ export async function verifyIndex(file, state, copy) {
     const found = bdt >= 0 ? await findIndexed(file, bdt, { kind: 0, name: null, byteOffset: offset }) : null;
     if (!found) continue; // wrong in the original already: a warning (doc-index.js)
     const begin = found.row;
-    const end = index.id[begin] === IPG ? begin : index.end[begin];
+    const end = objectEnd(file, begin);
     if (layout.removed(bdt) || layout.removed(begin) || (end >= 0 && layout.removed(end))) {
       out.push({ row, reason: 'indexOffset' });
       continue;

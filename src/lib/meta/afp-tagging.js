@@ -20,6 +20,8 @@
 import { parseXml } from './xmp.js';
 import { fieldRegistry } from '../modca/registry/index.js';
 import { fieldData, mergeSegments } from '../modca/access.js';
+import { firstSegment } from '../modca/field-index.js';
+import { isContinuation } from './owner.js';
 
 const BPG = 0xd3a8af;
 const EPG = 0xd3a9af;
@@ -139,7 +141,9 @@ function scope(file, moRow, page, pageNumberOf) {
   const last = group >= 0 ? endOf(index, group) : index.count - 1;
   let n = 0;
   for (let r = moRow + 1; r <= last; r++) {
-    if (index.id[r] === BPG && ++n === page) return { from: r, to: endOf(index, r), pageNumber: pageNumberOf(r) };
+    // Pages only: a later segment of a segmented Begin Page is part of its page (code review
+    // F-20, test report 8 finding 20).
+    if (index.id[r] === BPG && firstSegment(index, r) === r && ++n === page) return { from: r, to: endOf(index, r), pageNumber: pageNumberOf(r) };
   }
   return null;
 }
@@ -205,7 +209,7 @@ async function find(file, range, what) {
   if (!controls && id === null) return `unknown AFPId ${what.id}`;
   let n = 0;
   if (!controls) {
-    for (let r = range.from; r <= range.to; r++) if (index.id[r] === id && ++n === what.count) return { row: r, at: 0 };
+    for (let r = range.from; r <= range.to; r++) if (index.id[r] === id && !isContinuation(index, r) && firstSegment(index, r) === r && ++n === what.count) return { row: r, at: 0 };
     return `${what.id} ${what.count} not found`;
   }
   // PTOCA controls are counted in the text as PTOCA reads it: a segmented PTX joined (T433).

@@ -275,6 +275,7 @@ function referenceText(r) {
   if (r.kind === 'link') return t('edit.ref.link', { name: r.name });
   if (r.kind === 'documentTle') return t('edit.ref.documentTle', { count: r.count });
   if (r.kind === 'damagedInput') return t('edit.ref.damagedInput');
+  if (r.kind === 'characterSetUnchecked') return t('edit.ref.characterSetUnchecked', { count: r.count });
   return r.kind;
 }
 

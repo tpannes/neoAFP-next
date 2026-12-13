@@ -173,7 +173,7 @@ test('finding 5: a new TLE declares the encoding of its template where its place
 });
 
 test('finding 6: a declared code page neoAFP does not know cannot be written', async () => {
-  const { ws, id } = await open(document('DOC00001', page('PAGE0001', tle(ebcdic('KEY'), ebcdic('OLD'), { before: [ccsid(367)] }))));
+  const { ws, id } = await open(document('DOC00001', page('PAGE0001', tle(ebcdic('KEY'), ebcdic('OLD'), { before: [ccsid(1025)] }))));
   await assert.rejects(setFirst(ws, id, 'ABC'), (e) => e.reason === 'unknownCodePage');
 });
 

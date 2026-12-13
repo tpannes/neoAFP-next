@@ -28,7 +28,7 @@
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
-import { documentOfIndex, findIndexed, fqnText, IPG } from '../modca/index-target.js';
+import { documentOfIndex, findIndexed, fqnText, objectEnd } from '../modca/index-target.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 
 const BDI = 0xd3a8a7;
@@ -159,7 +159,7 @@ export async function planIndexUpdates(file, state) {
       const begin = found ? found.row : -1;
       if (found) next = found.position + 1;
       // An Include Page has no End field: it is its own extent (one field).
-      const end = begin < 0 ? -1 : index.id[begin] === IPG ? begin : index.end[begin];
+      const end = begin < 0 ? -1 : objectEnd(file, begin);
       if (end < 0) {
         kept.push({ row, name, reason: 'notFound' });
         continue;

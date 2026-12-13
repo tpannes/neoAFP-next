@@ -190,6 +190,10 @@ export function errorText(e) {
   if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
   if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');
   if (e?.reason === 'unknownTle') return t('edit.error.unknownTle');
+  if (e?.reason === 'characterSet') return t('edit.error.characterSet', { char: e.char ?? '', characterSet: e.characterSet ?? '' });
+  if (e?.reason === 'damagedTle') return t('edit.error.damagedTle', { offset: `X'${(e.offset ?? 0).toString(16).toUpperCase()}'` });
+  if (e?.reason === 'readBack') return t('edit.error.readBack');
+  if (e?.reason === 'duplicateTle') return t('edit.error.unknownTle');
   if (e?.reason === 'damagedValue') return t('edit.error.damagedValue', { offset: `X'${(e.offset ?? 0).toString(16).toUpperCase()}'` });
   return t('edit.error.other', { message: e?.message ?? String(e) });
 }

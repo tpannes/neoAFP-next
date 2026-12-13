@@ -255,3 +255,24 @@ export async function ownerOf(file, row, read = (r) => fieldData(file, r)) {
     pageNumber: page?.pageNumber ?? null,
   };
 }
+
+/**
+ * The characters of IBM's invariant character set GCSGID 640 (A–Z, a–z, 0–9, blank and
+ * + < = > % & * " ' ( ) , _ - . / : ; ?): the only ones a GCSGID 640 declaration allows.
+ */
+export const INVARIANT_640 = new Set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 +<=>%&*"\'(),_-./:;?');
+
+/** Character sets neoAFP can check (640) or that allow every character of the code page. */
+export const CHECKED_CHARACTER_SETS = new Set([640, 697, 0xffff]);
+
+/**
+ * The first character of a text that the declared character set does not allow (only GCSGID
+ * 640 is known; test report 8 finding 02).
+ * @param {{gcsgid?: number}|null} cp Code page in force.
+ * @param {string} text Text.
+ * @returns {string|null} The character, or null.
+ */
+export function outsideCharacterSet(cp, text) {
+  if (cp?.gcsgid !== 640) return null;
+  return [...text].find((c) => !INVARIANT_640.has(c)) ?? null;
+}

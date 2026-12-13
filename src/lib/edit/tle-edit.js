@@ -31,11 +31,11 @@
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { fieldData } from '../modca/access.js';
 import { encodeText } from '../codepages/encode.js';
-import { loadCodePage, decode } from '../codepages/index.js';
+import { loadCodePage, decode, ccsidOfId } from '../codepages/index.js';
 import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
-import { codePageWithin } from '../meta/owner.js';
+import { codePageWithin, codePageOf, inheritedCodePage, outsideCharacterSet } from '../meta/owner.js';
 import { lastSegment, firstSegment } from '../modca/field-index.js';
 
 const TLE = 0xd3a090;
@@ -126,17 +126,38 @@ export function cellTles(ctx, row, name) {
  */
 async function checkReadable(bytes, codePage, offset) {
   await loadCodePage(codePage);
-  let again = null;
-  try {
-    again = await encodeText(codePage, decode(codePage, bytes));
-  } catch {
-    again = null;
+  // Damaged: bytes the code page has no character for (shown as U+FFFD). Another valid form of
+  // the same characters is fine (test report 8 finding 06: X'EEEF' and X'FA40' are both "ⅰ" in
+  // IBM-943; split shift-out runs in CCSID 930). A U+FFFD the file really encodes (UTF-8
+  // X'EFBFBD') is no damage: such bytes read back the same.
+  const text = decode(codePage, bytes);
+  let damaged = false;
+  if (text.includes('\ufffd')) {
+    let again = null;
+    try {
+      again = await encodeText(codePage, text);
+    } catch {
+      again = null;
+    }
+    damaged = !again || again.length !== bytes.length || again.some((x, k) => x !== bytes[k]);
   }
-  if (!again || again.length !== bytes.length || again.some((x, k) => x !== bytes[k])) {
+  if (damaged) {
     const e = new NotAllowedError(`the TLE at ${offset} has bytes ${codePage} cannot read; it can only be deleted`, 'damagedValue');
     e.offset = offset;
     throw e;
   }
+}
+
+/**
+ * Refuses text with a character the declared character set does not allow.
+ * @param {object|null} cp Code page the text is written in.
+ * @param {string} text Text.
+ * @returns {void}
+ * @throws {NotAllowedError} Reason `characterSet` (field `char`).
+ */
+function checkCharacterSet(cp, text) {
+  const c = outsideCharacterSet(cp, text);
+  if (c !== null) throw Object.assign(new NotAllowedError(`"${c}" is not in character set ${cp.gcsgid}`, 'characterSet'), { char: c, characterSet: cp.gcsgid });
 }
 
 /**
@@ -153,8 +174,9 @@ async function encodeTleText(text, codePage, what) {
 }
 
 /**
- * A changed TLE: the introducer of the original (with its extension, test report 2 finding 11;
- * padding is not kept, the length changes) and every triplet of the original with a new value.
+ * A changed TLE: the introducer of the original (with its extension and sequence number, test
+ * report 2 finding 11; padding is not kept, the length changes) and every triplet of the
+ * original with a new value.
  * @param {Uint8Array} head The original's bytes from X'5A' to its data (introducer, extension).
  * @param {Uint8Array} data Field data of the original TLE.
  * @param {Uint8Array} value New value bytes.
@@ -163,7 +185,8 @@ async function encodeTleText(text, codePage, what) {
 function changedTle(head, data, value) {
   const plain = changedTleData(data, value);
   const length = head.length - 1 + plain.length;
-  if (!(head[6] & 0x80)) return structuredField(TLE, plain);
+  // The original introducer always: its extension and its sequence number stay (code review
+  // F-17.3); padding is not kept.
   if (length > MAX_FIELD_LENGTH) throw new TooLongError('structured field', length, MAX_FIELD_LENGTH);
   const out = new Uint8Array(1 + length);
   out.set(head);
@@ -225,19 +248,96 @@ function sameCodePage(a, b) {
  * @param {{name: {id: string}, value: {id: string}}} enc Code pages name and value are written in.
  * @param {object|null} scope Code page that applies where the TLE goes (null: none declared).
  * @param {{name: Uint8Array, value: Uint8Array}} parts Name and value bytes.
+ * @param {string} fallback Code page id a reader uses where none is declared.
  * @returns {Uint8Array} The TLE field with X'5A'.
+ * @throws {NotAllowedError} Reason `unknownCodePage` when a part needs a declaration and no
+ *   CCSID is known for its code page.
  */
-function newTleField(enc, scope, parts) {
+function newTleField(enc, scope, parts, fallback) {
   const out = [];
   let current = scope;
   for (const [cp, t] of [[enc.name, triplet(0x02, join([Uint8Array.of(0x0b, 0x00), parts.name]))], [enc.value, triplet(0x36, join([Uint8Array.of(0, 0), parts.value]))]]) {
-    if (cp.number !== null && cp.number !== undefined && !sameCodePage(cp, current)) {
-      out.push(codePageTriplet(cp));
-      current = cp;
+    const declared = cp.number !== null && cp.number !== undefined;
+    // In force here without a new X'01': the last one written, else the place's, else the
+    // fallback a reader uses. A part written in another code page declares it, also one that
+    // has no declaration of its own (code review F-01).
+    const inForce = current?.id ?? fallback;
+    if (declared ? !sameCodePage(cp, current) : cp.id !== inForce) {
+      const number = declared ? null : ccsidOfId(cp.id);
+      if (!declared && number === null) throw new NotAllowedError(`no CCSID is known for ${cp.id}`, 'unknownCodePage');
+      const decl = declared ? cp : { id: cp.id, number, ccsid: number };
+      out.push(codePageTriplet(decl));
+      current = decl;
     }
     out.push(t);
   }
   return structuredField(TLE, join(out));
+}
+
+/**
+ * Reads name and value back from a written TLE, each in the code page in force at it (the
+ * place's, then the X'01' triplets in the field, else the fallback), so what was written is
+ * checked against what the user entered (code review F-01–F-03, test report 8 finding 13).
+ * @param {Uint8Array} field The TLE field with X'5A'.
+ * @param {object|null} scope Code page in force at the place.
+ * @param {string} fallback Code page id a reader uses where none is declared.
+ * @returns {Promise<{name: string|null, value: string|null}>} Texts.
+ */
+async function readBack(field, scope, fallback) {
+  const ext = field[6] & 0x80 ? field[9] : 0;
+  const d = field.subarray(9 + ext);
+  let cp = scope;
+  const out = { name: null, value: null };
+  for (let at = 0; at + 2 <= d.length && d[at] >= 2 && at + d[at] <= d.length; at += d[at]) {
+    const id = d[at + 1];
+    const body = d.subarray(at + 2, at + d[at]);
+    if (id === 0x01 && body.length >= 4) cp = codePageOf(body[0] === 0 && body[1] === 0 ? { ccsid: (body[2] << 8) | body[3] } : { gcsgid: (body[0] << 8) | body[1], cpgid: (body[2] << 8) | body[3] });
+    const part = id === 0x02 && body[0] === 0x0b ? 'name' : id === 0x36 ? 'value' : null;
+    if (!part) continue;
+    const cpId = cp?.id ?? fallback;
+    await loadCodePage(cpId);
+    out[part] = decode(cpId, body.subarray(2));
+  }
+  return out;
+}
+
+/**
+ * Refuses a written TLE whose name or value does not read back as entered.
+ * @param {Uint8Array} field Written TLE.
+ * @param {object|null} scope Code page in force at its place.
+ * @param {string} fallback Reader's fallback code page.
+ * @param {{name?: string, value: string}} expected What the user entered.
+ * @returns {Promise<void>} Resolves when it matches.
+ * @throws {NotAllowedError} Reason `readBack`.
+ */
+async function checkWritten(field, scope, fallback, expected) {
+  const got = await readBack(field, scope, fallback);
+  if (got.value !== expected.value || (expected.name !== undefined && got.name !== expected.name)) {
+    throw new NotAllowedError(`the TLE would read back as "${got.name}" = "${got.value}"`, 'readBack');
+  }
+}
+
+/**
+ * Refuses a change of a TLE whose triplets do not end exactly at its end, or that has more than
+ * one value (test report 8 finding 10, code review F-03): which value and which code page the
+ * change would apply to is not clear. Deleting it stays possible.
+ * @param {Uint8Array} data Field data.
+ * @param {number} offset Offset of the TLE (for the message).
+ * @returns {void}
+ * @throws {NotAllowedError} Reason `damagedTle`.
+ */
+function checkTleShape(data, offset) {
+  let values = 0;
+  let at = 0;
+  while (at + 2 <= data.length && data[at] >= 2 && at + data[at] <= data.length) {
+    if (data[at + 1] === 0x36) values++;
+    at += data[at];
+  }
+  if (at !== data.length || values > 1) {
+    const e = new NotAllowedError(`the TLE at ${offset} has ${values > 1 ? 'more than one value' : 'an incomplete triplet'}`, 'damagedTle');
+    e.offset = offset;
+    throw e;
+  }
 }
 
 /**
@@ -366,10 +466,15 @@ async function buildChange(ctx, sets, adds) {
         // sequences) is not changed: a change would rewrite the parts the user did not touch
         // (test report 7 finding 5). Deleting it stays possible.
         await checkReadable(ctx.store.valueBytes(i), enc.value.id, ctx.file.index.offset[fieldRow]);
-        const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
         const { index, byteSource } = ctx.file;
+        const data = await fieldData(ctx.file, fieldRow);
+        checkTleShape(data, index.offset[fieldRow]);
+        checkCharacterSet(enc.value, s.value);
+        const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
         const head = await byteSource.read(index.offset[fieldRow], index.header[fieldRow]);
-        ops.push({ op: 'replace', row: fieldRow, bytes: changedTle(head, await fieldData(ctx.file, fieldRow), bytes) });
+        const field = changedTle(head, data, bytes);
+        await checkWritten(field, await inheritedCodePage(ctx.file, fieldRow), ctx.override ?? DEFAULT_CODE_PAGE, { value: s.value });
+        ops.push({ op: 'replace', row: fieldRow, bytes: field });
       }
     } else {
       const a = edits.added.get(s.id);
@@ -413,6 +518,15 @@ async function newTle(ctx, row, name, value, after) {
   const begin = firstSegment(index, after);
   const owner = index.id[begin] === BDT || index.id[begin] === BNG || index.id[begin] === BPG ? begin : index.parent[after];
   const scope = owner >= 0 ? await codePageWithin(ctx.file, owner) : null;
+  // Refused now rather than when saving (code review F-13): a place whose declared code page
+  // neoAFP cannot read, and a place right after a field that says it continues.
+  const ownDeclarations = [fromTemplate.name, fromTemplate.value].every((cp) => cp.number !== null && cp.number !== undefined);
+  if (!ownDeclarations && scope && scope.number !== null && scope.number !== undefined && !scope.id) {
+    const e = new NotAllowedError(`the place declares code page ${scope.number}, which neoAFP cannot write`, 'unknownCodePage');
+    e.codePage = scope.number;
+    throw e;
+  }
+  if (index.flags[after] & 0x20) throw new NotAllowedError('a new TLE cannot go after a field that continues in the next one', 'segmented');
   // A part the template gives no code page for is written in the one its new place has (test
   // report 2 finding 6), else in the chosen or default one.
   const declared = (cp) => cp.number !== null && cp.number !== undefined;
@@ -420,9 +534,14 @@ async function newTle(ctx, row, name, value, after) {
     name: declared(fromTemplate.name) ? fromTemplate.name : scope?.id ? scope : fromTemplate.name,
     value: declared(fromTemplate.value) ? fromTemplate.value : scope?.id ? scope : fromTemplate.value,
   };
+  checkCharacterSet(enc.name, name);
+  checkCharacterSet(enc.value, value);
   const nameBytes = await encodeTleText(name, enc.name.id, 'TLE name');
   const valueBytes = await encodeTleText(value, enc.value.id, 'TLE value');
-  return newTleField(enc, scope, { name: nameBytes, value: valueBytes });
+  const fallback = ctx.override ?? DEFAULT_CODE_PAGE;
+  const field = newTleField(enc, scope, { name: nameBytes, value: valueBytes }, fallback);
+  await checkWritten(field, scope, fallback, { name, value });
+  return field;
 }
 
 /**

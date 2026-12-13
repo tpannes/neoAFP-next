@@ -28,6 +28,7 @@ const EBCDIC = [
 
 /** ASCII-based and Unicode code pages: id, label, kind and TextDecoder label (null = own decoder). */
 const OTHERS = [
+  ['us-ascii', 'US-ASCII (7-bit)', 'ascii', null],
   ['iso-8859-1', 'ISO 8859-1 (Latin-1)', 'ascii', null],
   ['iso-8859-15', 'ISO 8859-15 (Latin-9)', 'ascii', 'iso-8859-15'],
   ['windows-1252', 'Windows-1252 (Western)', 'ascii', 'windows-1252'],
@@ -35,6 +36,10 @@ const OTHERS = [
   // not defined; CCSID 5348 is the version with them (test report 7 finding 1).
   ['ibm-1252', 'IBM-1252 (Windows Latin-1 without euro)', 'ascii', 'windows-1252'],
   ['shift-jis', 'Shift-JIS (Japanese)', 'ascii', 'shift_jis'],
+  // IBM's Japanese PC code pages differ from Microsoft's Shift-JIS in characters and in which
+  // two-byte sequences are valid (test report 8 finding 01); tables from the IBM converters.
+  ['ibm-942', 'IBM-942 (Japanese, Shift-JIS based)', 'ascii', null],
+  ['ibm-943', 'IBM-943 (Japanese, Shift-JIS based)', 'ascii', null],
   ['gbk', 'GBK (Simplified Chinese)', 'ascii', 'gbk'],
   ['gb18030', 'GB 18030 (Simplified Chinese)', 'ascii', 'gb18030'],
   ['utf-8', 'UTF-8', 'unicode', 'utf-8'],
@@ -64,8 +69,8 @@ const CATALOG = new Map([
 
 /** CCSIDs / code page numbers that name a non-EBCDIC code page. */
 const CCSID_ALIASES = new Map([
-  [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'ibm-1252'], [5348, 'windows-1252'],
-  [932, 'shift-jis'], [942, 'shift-jis'], [943, 'shift-jis'], [1386, 'gbk'], [1392, 'gb18030'],
+  [367, 'us-ascii'], [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'ibm-1252'], [5348, 'windows-1252'],
+  [932, 'shift-jis'], [942, 'ibm-942'], [943, 'ibm-943'], [1386, 'gbk'], [1392, 'gb18030'],
   [5488, 'gb18030'], [1208, 'utf-8'], [1200, 'utf-16be'], [13488, 'ucs-2be'], [17584, 'utf-16be'],
   [1202, 'utf-16le'],
 ]);
@@ -104,7 +109,7 @@ export function isSingleByte(id) {
   const info = CATALOG.get(id);
   if (!info) return false;
   if (info.kind === 'ebcdic') return !MULTI_BYTE_EBCDIC.has(info.ccsid);
-  return ['iso-8859-1', 'iso-8859-15', 'windows-1252', 'ibm-1252'].includes(id);
+  return ['us-ascii', 'iso-8859-1', 'iso-8859-15', 'windows-1252', 'ibm-1252'].includes(id);
 }
 
 /**
@@ -123,6 +128,54 @@ function unpackDouble(table) {
   }
   for (const [key, text] of Object.entries(table.dbcsMulti ?? {})) map.set(Number(key), text);
   return map;
+}
+
+/** Loaded tables of the ASCII-based multi-byte code pages (for the encoder). */
+const mbcsTables = new Map();
+
+/**
+ * The generated table of a loaded ASCII-based multi-byte code page (IBM-942, IBM-943).
+ * @param {string} id Code page id.
+ * @returns {object|null} Table module (sbcs, dbcsPacked, encodePacked), or null.
+ */
+export function mbcsTable(id) {
+  return mbcsTables.get(id) ?? null;
+}
+
+/**
+ * Unpacks Base64 big-endian pairs of 16-bit numbers.
+ * @param {string} packed Base64.
+ * @returns {[number, number][]} Pairs.
+ */
+export function unpackPairs(packed) {
+  const bin = atob(packed);
+  const out = [];
+  for (let i = 0; i + 4 <= bin.length; i += 4) out.push([(bin.charCodeAt(i) << 8) | bin.charCodeAt(i + 1), (bin.charCodeAt(i + 2) << 8) | bin.charCodeAt(i + 3)]);
+  return out;
+}
+
+/**
+ * Creates the decode function for an ASCII-based multi-byte table: a lead byte starts a
+ * two-byte character, other bytes are single-byte characters; unmapped bytes give U+FFFD.
+ * @param {object} table Generated table module (tools/generate-ibm-sjis.mjs).
+ * @returns {(bytes: Uint8Array) => string} Decoder.
+ */
+function mbcsDecoder(table) {
+  const pairs = new Map(unpackPairs(table.dbcsPacked).map(([k, v]) => [k, String.fromCharCode(v)]));
+  const leads = new Set([...pairs.keys()].map((k) => k >> 8));
+  return (bytes) => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      if (leads.has(b)) {
+        s += i + 1 < bytes.length ? pairs.get((b << 8) | bytes[i + 1]) ?? '\ufffd' : '\ufffd';
+        i++;
+      } else {
+        s += table.sbcs[b] !== 0xffff ? String.fromCharCode(table.sbcs[b]) : '\ufffd';
+      }
+    }
+    return s;
+  };
 }
 
 /**
@@ -194,7 +247,9 @@ function utf16(bigEndian) {
     }
     let s = '';
     for (let i = 0; i < units.length; i += 4096) s += String.fromCharCode(...units.slice(i, i + 4096));
-    return s;
+    // A byte left over is no character: shown as U+FFFD like other undecodable bytes (code review
+    // F-22.2), so the value is recognisable as damaged.
+    return bytes.length % 2 ? `${s}\ufffd` : s;
   };
 }
 
@@ -210,6 +265,13 @@ export async function loadCodePage(id) {
   let fn;
   if (info.kind === 'ebcdic') {
     fn = ebcdicDecoder(await import(`./tables/${id}.js`));
+  } else if (id === 'ibm-942' || id === 'ibm-943') {
+    const table = await import(`./tables/${id}.js`);
+    mbcsTables.set(id, table);
+    fn = mbcsDecoder(table);
+  } else if (id === 'us-ascii') {
+    // CCSID 367: 7-bit ASCII; bytes from X'80' have no character (test report 8 finding 04).
+    fn = (bytes) => Array.from(bytes, (x) => (x < 0x80 ? String.fromCharCode(x) : '\ufffd')).join('');
   } else if (id === 'iso-8859-1') {
     fn = latin1;
   } else if (id === 'ibm-1252') {
@@ -230,6 +292,18 @@ export async function loadCodePage(id) {
     fn = (bytes) => decoder.decode(bytes);
   }
   loaded.set(id, fn);
+}
+
+/**
+ * The CCSID that declares a code page (for an X'01' triplet).
+ * @param {string} id Code page id.
+ * @returns {number|null} CCSID, or null if neoAFP knows none.
+ */
+export function ccsidOfId(id) {
+  const info = CATALOG.get(id);
+  if (info?.kind === 'ebcdic') return info.ccsid;
+  for (const [ccsid, alias] of CCSID_ALIASES) if (alias === id) return ccsid;
+  return null;
 }
 
 /**

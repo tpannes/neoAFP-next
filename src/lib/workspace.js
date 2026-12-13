@@ -83,7 +83,9 @@ const OVERRIDE_CATEGORIES = ['nop', 'tle', 'text'];
  */
 function touchedTleRows(session, table) {
   const rows = new Set();
-  for (const change of session.changes) {
+  // Undone changes too: a redo after the table was rebuilt shows them again (test report 8
+  // finding 12, code review F-12).
+  for (const change of [...session.changes, ...session.undone]) {
     for (const t of change.data?.tles ?? []) {
       if (t.add) rows.add(t.add.row);
       else if (t.i !== undefined) rows.add(table.rowOfTle[t.i]);
@@ -1277,7 +1279,7 @@ export class Workspace {
           };
           // Pending edits stay visible after the table is rebuilt for another code page.
           const session = this.editSessions.get(fileId);
-          if (session?.count) table.applyEdits(tleEdits(session), touchedTleRows(session, table));
+          if (session) table.applyEdits(tleEdits(session), touchedTleRows(session, table));
           return table;
         })(),
       };
@@ -1355,7 +1357,7 @@ export class Workspace {
     if (!file.tleTable) return;
     const table = await file.tleTable.table;
     const session = this.editSessions.get(fileId);
-    table.applyEdits(session ? tleEdits(session) : { values: new Map(), added: new Map() }, []);
+    table.applyEdits(session ? tleEdits(session) : { values: new Map(), added: new Map() }, session ? touchedTleRows(session, table) : []);
   }
 
   /**
@@ -1473,6 +1475,18 @@ export class Workspace {
   }
 
   /**
+   * Gives an edit to the TLE table shown now when it is not the one the edit was made on (the
+   * table is rebuilt when the TLE code page changes; test report 8 finding 05).
+   * @param {string} fileId File id.
+   * @param {{table: object}} ctx The edit's context.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #syncTable(fileId, ctx) {
+    const file = this.getFileRecord(fileId);
+    if (file.tleTable && (await file.tleTable.table) !== ctx.table) await this.#refreshEdits(fileId);
+  }
+
+  /**
    * Runs the edits of one file one after another (each sees the state the one before left), and
    * the copy after the edits asked for before it (report 6 finding 6).
    * @param {string} fileId File id.
@@ -1542,7 +1556,9 @@ export class Workspace {
    */
   async setTleValues(fileId, sets, label = 'TLE') {
     return this.#serial(fileId, async () => {
-      await applyTleChange(await this.#tleContext(fileId), sets.some((t) => t.value !== null) ? 'tle.set' : 'tle.delete', label, sets);
+      const ctx = await this.#tleContext(fileId);
+      await applyTleChange(ctx, sets.some((t) => t.value !== null) ? 'tle.set' : 'tle.delete', label, sets);
+      await this.#syncTable(fileId, ctx);
       return this.getEditState(fileId);
     });
   }
@@ -1559,6 +1575,7 @@ export class Workspace {
     return this.#serial(fileId, async () => {
       const ctx = await this.#tleContext(fileId);
       const touched = await setTleColumn(ctx, this.#tleRows(ctx.table, which), name, value);
+      await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched };
     });
   }
@@ -1575,6 +1592,7 @@ export class Workspace {
       const ctx = await this.#tleContext(fileId);
       const sets = this.#tleRows(ctx.table, which).flatMap((row) => cellTles(ctx, row, name).map((t) => ({ id: t.id, value: null })));
       const touched = await applyTleChange(ctx, 'tle.delete', `${name} ✕`, sets);
+      await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched };
     });
   }
@@ -1597,12 +1615,16 @@ export class Workspace {
     return this.#serial(fileId, async () => {
       const ctx = await this.#tleContext(fileId);
       const key = name.trim().toLowerCase();
-      const existing = ctx.table.columns.find((c) => c.trim().toLowerCase() === key);
+      // The table's columns and the names added in this session (the table may have been rebuilt
+      // meanwhile; test report 8 finding 05).
+      const added = [...tleEdits(ctx.session).added.values()].filter((a) => a.value !== null).map((a) => a.name);
+      const existing = [...ctx.table.columns, ...added].find((c) => c.trim().toLowerCase() === key);
       if (existing !== undefined) {
         throw Object.assign(new NotAllowedError(`a TLE named "${existing}" exists`, 'nameExists'), { existing });
       }
       const adds = this.#tleRows(ctx.table, which).map((row) => ({ row, name, value }));
       const touched = await applyTleChange(ctx, 'tle.add', `+ ${name} = ${value}`, [], adds);
+      await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched };
     });
   }
@@ -1629,6 +1651,7 @@ export class Workspace {
     return this.#serial(fileId, async () => {
       const ctx = await this.#tleContext(fileId);
       const touched = await applyTleReplace(ctx, { ...spec, rows: this.#tleRows(ctx.table, spec.which) });
+      await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched };
     });
   }

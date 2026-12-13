@@ -145,11 +145,14 @@ export async function scanFields(source, visit, options = {}) {
       header += Math.max(extLen, 1);
     }
     let pad = 0;
+    header = Math.min(header, total);
     if (flags & FLAG_PADDING) {
       const last = buf[j + total - 1];
-      pad = last !== 0 ? last : (buf[j + total - 3] << 8) | buf[j + total - 2];
+      // The two-byte count only when the data has room for it: never read into the introducer
+      // of a damaged short field (code review F-22.1).
+      pad = last !== 0 ? last : total - header >= 3 ? (buf[j + total - 3] << 8) | buf[j + total - 2] : total - header;
+      pad = Math.min(pad, total - header);
     }
-    header = Math.min(header, total);
     const dataLength = Math.max(0, total - header - pad);
     fieldCount++;
     const keepGoing = visit({ offset: pos, length: total, id, flags, dataOffset: pos + header, dataLength });

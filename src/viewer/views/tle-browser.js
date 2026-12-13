@@ -177,6 +177,8 @@ export class TleBrowser extends HTMLElement {
    * @returns {Promise<void>} Resolves when the file's edit state is shown.
    */
   async setDocument(documentId, name = '') {
+    // A cell editor of the document shown before is closed without saving (code review F-16).
+    this.table.finishEdit('cancel', { refocus: false });
     this.documentId = documentId;
     this.documentName = name;
     this.data = null;
@@ -420,8 +422,23 @@ export class TleBrowser extends HTMLElement {
     } catch (e) {
       throw new Error(errorText(e));
     }
-    this.table.reloadRows();
+    await this.#afterEdit();
     this.dispatchEvent(new CustomEvent('editchange', { bubbles: true, detail: { message: t('tleEdit.done', { count: 1 }) } }));
+  }
+
+  /**
+   * Shows a cell edit: the rows again, or the whole view when the columns or the number of rows
+   * of the view changed (a column added or gone, a row that left the filter; code review F-16).
+   * @returns {Promise<void>} Resolves when shown.
+   */
+  async #afterEdit() {
+    const id = this.documentId;
+    const info = await this.client.call('queryTleTable', id, { ...this.#view(), count: 0 });
+    if (id !== this.documentId) return;
+    const columns = this.data?.columns ?? [];
+    const sameColumns = info.columns.length === columns.length && info.columns.every((c, k) => c === columns[k]);
+    if (sameColumns && info.shown === (this.table.remote?.total ?? info.shown)) this.table.reloadRows();
+    else await this.load();
   }
 
   /**
@@ -431,11 +448,20 @@ export class TleBrowser extends HTMLElement {
    * @returns {Promise<void>} Resolves when deleted.
    */
   async #deleteCell(row, name) {
-    const tles = await this.client.call('getTleCell', this.documentId, row.row, name);
-    if (!tles.length) return;
-    await this.client.call('setTleValues', this.documentId, tles.map((x) => ({ id: x.id, value: null })), `${row.ownerName ?? ''}: ${name} ✕`);
-    this.table.reloadRows();
-    this.dispatchEvent(new CustomEvent('editchange', { bubbles: true, detail: { message: t('tleEdit.done', { count: tles.length }) } }));
+    const documentId = this.documentId;
+    let count = 0;
+    try {
+      const tles = await this.client.call('getTleCell', documentId, row.row, name);
+      if (!tles.length) return;
+      await this.client.call('setTleValues', documentId, tles.map((x) => ({ id: x.id, value: null })), `${row.ownerName ?? ''}: ${name} ✕`);
+      count = tles.length;
+    } catch (e) {
+      // A refused delete is shown, not lost as an unhandled rejection (code review F-16).
+      this.dispatchEvent(new CustomEvent('editchange', { bubbles: true, detail: { message: errorText(e) } }));
+      return;
+    }
+    if (this.documentId === documentId) await this.#afterEdit();
+    this.dispatchEvent(new CustomEvent('editchange', { bubbles: true, detail: { message: t('tleEdit.done', { count }) } }));
   }
 
   /**

@@ -91,7 +91,14 @@ function* controlSequences(d) {
       if (len < 2) return;
       yield { type: type & 0xfe, data: d.subarray(pos + 2, pos + len) };
       chained = (type & 1) === 1;
+      const body = pos + 2;
       pos += len;
+      // UCT: its code points follow it (parameter bytes 2–3) and are text, never a control
+      // sequence (code review F-22.3; as ptoca.js and afp-tagging.js read it).
+      if ((type & 0xfe) === 0x6a) {
+        if (len >= 6) pos += (d[body + 2] << 8) | d[body + 3];
+        chained = false;
+      }
     }
   }
 }
@@ -282,7 +289,12 @@ export async function fileStatistics(file, { sheets, lookup, getFile }) {
     found.pageSizes.set(key, (found.pageSizes.get(key) ?? 0) + missingSize);
   }
   // Medium overlays of the medium maps in use.
-  for (const m of sheets.maps) for (const name of m.mediumOverlays ?? []) found.includes.set(`overlay:${name}`, { type: 'overlay', name });
+  // Front and back sides and the medium preprinted form overlays (code review F-22.3).
+  for (const m of sheets.maps) {
+    for (const name of [...(m.mediumOverlays ?? []), ...(m.backMediumOverlays ?? []), m.mediumPfo, m.backMediumPfo]) {
+      if (name) found.includes.set(`overlay:${name}`, { type: 'overlay', name });
+    }
+  }
 
   // Where each resource comes from; external overlays and page segments are scanned too.
   const resources = { fonts: count(), overlays: count(), pageSegments: count(), objects: count() };

@@ -13,7 +13,7 @@
  * token) and the names of IELs and TLEs.
  */
 
-import { fieldTriplets, inheritedCodePage, codePageOf, logicalData } from '../meta/owner.js';
+import { fieldTriplets, inheritedCodePage, codePageOf, logicalData, segmentedData, isContinuation } from '../meta/owner.js';
 import { firstSegment } from './field-index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
@@ -78,7 +78,8 @@ export async function fqnText(file, row, triplets, types) {
  * @returns {Promise<string>} The name key.
  */
 export async function beginNameText(file, row) {
-  const d = await logicalData(file, row);
+  // A Begin field's segments are its children, an Include Page's follow it (both one field).
+  const d = file.index.id[row] === IPG ? await segmentedData(file, row) : await logicalData(file, row);
   const triplets = fieldTriplets(file.index.id[row], d);
   const inherited = await inheritedCodePage(file, row);
   // A replacing name is read in the code page in force at it (the last X'01' before it, test
@@ -124,8 +125,14 @@ export function documentRows(file) {
 export async function documentOfIndex(file, bdi) {
   const { index } = file;
   for (let p = index.parent[bdi]; p >= 0; p = index.parent[p]) if (index.id[p] === BDT) return p;
+  // The next document in the same container (a print file, a resource of a resource group, or
+  // the file itself): an index never reaches across a container boundary (test report 8 finding
+  // 15, code review F-05).
   const after = index.end[bdi] >= 0 ? index.end[bdi] : bdi;
-  return documentRows(file).find((r) => r > after) ?? -1;
+  const container = index.parent[bdi];
+  const end = container >= 0 && index.end[container] >= 0 ? index.end[container] : index.count;
+  for (let r = after + 1; r < end; r++) if (index.id[r] === BDT && index.parent[r] === container) return r;
+  return -1;
 }
 
 /**
@@ -145,7 +152,7 @@ export function indexedObjects(file, bdt) {
       const id = index.id[r];
       // A later segment of a segmented Begin field is part of the first one, no object of its
       // own (test report 6 finding 7).
-      if (firstSegment(index, r) !== r) continue;
+      if (firstSegment(index, r) !== r || isContinuation(index, r)) continue;
       // Pages, page groups, and Include Page fields directly in the document or in a page group
       // (MO:DCA IPG note 6; test report 5 finding 2): those an IEL can point to.
       if (id === BPG || id === BNG || (id === IPG && (index.id[index.parent[r]] === BDT || index.id[index.parent[r]] === BNG))) out.push(r);
@@ -272,4 +279,19 @@ export async function objectsNamed(file, bdt, kind, name) {
  */
 export async function beginDisplayName(file, row) {
   return (await beginNameText(file, row)).slice(2);
+}
+
+/**
+ * The last field of an indexed object: the End field of a page or page group, the last segment
+ * of an Include Page (one field, maybe segmented; test report 8 finding 16, code review F-10).
+ * @param {object} file File record.
+ * @param {number} begin Row of the object.
+ * @returns {number} Row, or −1 when a Begin field has no End.
+ */
+export function objectEnd(file, begin) {
+  const { index } = file;
+  if (index.id[begin] !== IPG) return index.end[begin];
+  let r = begin;
+  while ((index.flags[r] & 0x20) && r + 1 < index.count && index.id[r + 1] === IPG) r++;
+  return r;
 }

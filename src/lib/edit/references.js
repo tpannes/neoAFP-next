@@ -23,7 +23,7 @@ import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, documentRows, objectsNamed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
 import { tagScope } from '../meta/afp-tagging.js';
-import { inheritedCodePage, codePageOf } from '../meta/owner.js';
+import { inheritedCodePage, codePageOf, CHECKED_CHARACTER_SETS } from '../meta/owner.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
 
@@ -35,7 +35,7 @@ const BDT = 0xd3a8a8;
 
 /**
  * @typedef {object} Reference
- * @property {'afpTag'|'link'|'documentTle'|'damagedInput'|'separateIndex'} kind What it is.
+ * @property {'afpTag'|'link'|'documentTle'|'damagedInput'|'characterSetUnchecked'|'separateIndex'} kind What it is.
  * @property {number} [row] Row of the referring field (the Metadata Object, the LLE).
  * @property {number|null} [pageNumber] Page an AFPTag points to, if known.
  * @property {string} [name] Name of the deleted TLE a link names.
@@ -151,11 +151,17 @@ async function processNames(d, from, to, start) {
  * @returns {Promise<string>} Key.
  */
 async function processKey(cp, format, bytes) {
+  // Format first, so a text name never equals the spelling of a binary one (report 8 f. 08).
   if (format !== 0x00) return `${format.toString(16)}:${Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+  // A declared code page neoAFP cannot read: the name cannot be compared (report 8 f. 04).
+  if (cp && cp.number !== null && cp.number !== undefined && !cp.id) return UNREADABLE;
   const id = cp?.id ?? DEFAULT_CODE_PAGE;
   await loadCodePage(id);
-  return decode(id, bytes);
+  return `0:${decode(id, bytes)}`;
 }
+
+/** Key of a process name in a code page neoAFP cannot read: it may name any deleted TLE. */
+const UNREADABLE = '?';
 
 /**
  * What a link group names, each name decoded in the code page in force at it: process names
@@ -280,7 +286,11 @@ async function linkRefs(file, state, tleOwner) {
       let page = null;
       if (q.page !== null && doc !== null && doc >= 0) {
         const pages = await objectsNamed(file, doc, BPG, q.page);
-        page = only(group === null ? pages : pages.filter((r) => r > group && r < (index.end[group] >= 0 ? index.end[group] : index.count)));
+        const inside = (g) => pages.filter((r) => r > g && r < (index.end[g] >= 0 ? index.end[g] : index.count));
+        // The group of the LLE's place narrows the pages only when one of them lies in it; a page
+        // outside it is named as well (code review F-11).
+        if (group !== null && q.group === null && !inside(group).length) group = null;
+        page = only(group === null ? pages : inside(group));
       }
       // A group that names no document, page group or page refers to the page (or page group)
       // the LLE is in (MO:DCA LLE; report 6 finding 8).
@@ -291,7 +301,10 @@ async function linkRefs(file, state, tleOwner) {
         if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;
         if (page !== null && !x.owners.has(page)) continue;
         if (group !== null && !x.owners.has(group)) continue;
-        for (const n of q.names) if (x.names.includes(n)) found.add(n);
+        for (const n of q.names) {
+          if (x.names.includes(n)) found.add(n.startsWith('0:') ? n.slice(2) : n);
+          else if (n === UNREADABLE) found.add('?');
+        }
       }
     }
     for (const n of found) out.push({ kind: 'link', row, name: n });
@@ -367,6 +380,24 @@ export async function findUnsatisfiedRefs(file, state, packets, tleOwner = null)
     if (owner >= 0 && index.id[owner] === BDT) documentTles += list.filter((a) => idOf(a.bytes) === TLE).length;
   }
   if (documentTles) out.push({ kind: 'documentTle', count: documentTles });
+  // Written TLEs under a declared character set neoAFP has no list of (other than 640, 697 and
+  // X'FFFF'): their characters are not checked against it (test report 8 finding 02).
+  let unchecked = 0;
+  const written = [...[...state.rows.values()].filter((c) => c.op === 'replace').map((c) => c.bytes), ...[...state.inserts.values()].flat().map((a) => a.bytes)];
+  for (const f of written) {
+    if (idOf(f) !== TLE) continue;
+    const ext = f[6] & 0x80 ? f[9] : 0;
+    const d = f.subarray(9 + ext);
+    for (let at = 0; at + 2 <= d.length && d[at] >= 2 && at + d[at] <= d.length; at += d[at]) {
+      if (d[at + 1] !== 0x01 || d[at] !== 6) continue;
+      const gcsgid = (d[at + 2] << 8) | d[at + 3];
+      if (gcsgid !== 0 && !CHECKED_CHARACTER_SETS.has(gcsgid)) {
+        unchecked++;
+        break;
+      }
+    }
+  }
+  if (unchecked) out.push({ kind: 'characterSetUnchecked', count: unchecked });
   // The file itself is damaged (cut off, or Begin and End fields that do not pair): the copy
   // keeps that damage (test report 6, "further limits"; a warning, maintainer decision
   // 2026-12-13).

@@ -11,7 +11,10 @@
  * and back with shift-in X'0F' (as the decoder reads them).
  */
 
-import { loadCodePage, decode, isSingleByte } from './index.js';
+import { loadCodePage, decode, isSingleByte, mbcsTable, unpackPairs } from './index.js';
+
+/** Canonical encodings of the multi-byte IBM code pages, built on first use. */
+const encodeMaps = new Map();
 
 /** Mixed single/double-byte EBCDIC code pages (shift-out/shift-in). */
 const MIXED_EBCDIC = new Set(['ebcdic-930', 'ebcdic-939', 'ebcdic-1390', 'ebcdic-1399', 'ebcdic-935', 'ebcdic-1388']);
@@ -77,7 +80,7 @@ function gb18030FourBytes(c) {
 function reverseTable(id) {
   let t = tables.get(id);
   if (t) return t;
-  t = { one: new Map(), two: new Map() };
+  t = { one: new Map(), two: new Map(), multi: new Map() };
   if (!DOUBLE_EBCDIC.has(id)) {
     for (let b = 0; b < 256; b++) {
       if (MIXED_EBCDIC.has(id) && (b === 0x0e || b === 0x0f)) continue;
@@ -100,6 +103,9 @@ function reverseTable(id) {
           c = decode(id, Uint8Array.of(hi, lo));
         }
         if ([...c].length === 1 && c !== '�' && !t.one.has(c) && !t.two.has(c)) t.two.set(c, (hi << 8) | lo);
+        // A two-byte character that stands for two code points (CCSID 1390/1399: kana with a
+        // combining mark; test report 8 finding 17, code review F-14).
+        else if ([...c].length === 2 && !c.includes('�') && !t.multi.has(c)) t.multi.set(c, (hi << 8) | lo);
       }
     }
   }
@@ -135,12 +141,33 @@ export async function encodeText(id, text) {
       bytes[2 * i + (id !== 'utf-16le' ? 0 : 1)] = c >> 8;
       bytes[2 * i + (id !== 'utf-16le' ? 1 : 0)] = c & 0xff;
     }
+  } else if (mbcsTable(id)) {
+    // IBM-942/943: the canonical bytes of the IBM converter (another sequence may decode to the
+    // same character, test report 8 findings 01 and 06).
+    if (!encodeMaps.has(id)) encodeMaps.set(id, new Map(unpackPairs(mbcsTable(id).encodePacked).map(([c, v]) => [String.fromCharCode(c), v])));
+    const map = encodeMaps.get(id);
+    const out = [];
+    for (const c of text) {
+      const v = map.get(c);
+      if (v === undefined) throw new NotEncodableError(id, c);
+      if (v > 0xff) out.push(v >> 8, v & 0xff); else out.push(v);
+    }
+    bytes = Uint8Array.from(out);
   } else {
     const t = reverseTable(id);
     const out = [];
     let double = false;
-    for (const c of text) {
-      if (t.one.has(c)) {
+    const chars = [...text];
+    for (let k = 0; k < chars.length; k++) {
+      const c = chars[k];
+      // Two code points that one two-byte character stands for come first (longest match).
+      const pairText = k + 1 < chars.length ? c + chars[k + 1] : null;
+      if (pairText && t.multi.has(pairText)) {
+        if (MIXED_EBCDIC.has(id) && !double) { out.push(0x0e); double = true; }
+        const v = t.multi.get(pairText);
+        out.push(v >> 8, v & 0xff);
+        k++;
+      } else if (t.one.has(c)) {
         if (double) { out.push(0x0f); double = false; }
         out.push(t.one.get(c));
       } else if (t.two.has(c)) {

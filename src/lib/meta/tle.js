@@ -93,7 +93,9 @@ export class TleStore {
    */
   #codePage(cp) {
     if (!cp) return 0;
-    const key = `${cp.id}:${cp.number}`;
+    // Each declaration apart: CCSID 500 and GCSGID 640 / CPGID 500 are not the same (test report
+    // 8 finding 03, code review F-08).
+    const key = cp.ccsid !== undefined ? `${cp.id}:c${cp.ccsid}` : cp.cpgid !== undefined ? `${cp.id}:g${cp.gcsgid}/${cp.cpgid}` : `${cp.id}:n${cp.number}`;
     if (!this.codePageIndex.has(key)) {
       this.codePageIndex.set(key, this.codePages.length);
       this.codePages.push(cp);
@@ -279,8 +281,10 @@ async function readTle(file, row, read, report) {
  */
 function tleOfTriplets(file, row, triplets, inherited, report) {
   let current = inherited;
+  let hasValue = false;
   const t = { triplets, nameBytes: new Uint8Array(0), valueBytes: new Uint8Array(0), nameCp: inherited, valueCp: inherited, sequence: null, level: null };
   for (const tr of triplets) {
+    if (tr.id === 0x36) hasValue = true;
     const body = tr.raw.subarray(2);
     if (tr.id === 0x01 && tr.decoded) current = codePageOf(tr.decoded);
     else if (tr.id === 0x02 && body[0] === 0x0b) Object.assign(t, { nameBytes: body.subarray(2), nameCp: current });
@@ -293,6 +297,9 @@ function tleOfTriplets(file, row, triplets, inherited, report) {
       });
     }
   }
+  // Without a value, a new one is added at the end of the TLE: the code page in force there
+  // (code review F-02).
+  if (!hasValue) t.valueCp = current;
   return t;
 }
 

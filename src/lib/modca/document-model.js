@@ -19,6 +19,7 @@
 import { childRows, fieldData } from './access.js';
 import { ebcdicName, u, s, orientation, toPageUnits } from './bytes.js';
 import { decodePGD, decodeMCF1, decodeMCF2, decodeInclude, decodeIOB } from './structures.js';
+import { documentRows } from './index-target.js';
 
 const ID = {
   BDT: 0xd3a8a8, BNG: 0xd3a8ad, BPG: 0xd3a8af, BAG: 0xd3a8c9, PGD: 0xd3a6af, MCF1: 0xd3b18a, MCF2: 0xd3ab8a,
@@ -86,7 +87,9 @@ async function pageGroups(file, parent, pageNumber) {
 export async function readDocument(file) {
   const { index } = file;
   const pageNumber = new Map(index.pages.map((row, i) => [row, i + 1]));
-  const bdt = [...Array(index.count).keys()].find((r) => index.id[r] === ID.BDT);
+  // The first document of the file itself, not one kept in a resource group, found without a
+  // list of every row (code review F-19, test report 8 finding 19).
+  const bdt = documentRows(file)[0];
   let name = '';
   if (bdt !== undefined) name = ebcdicName(await fieldData(file, bdt));
   const groups = [];
@@ -95,7 +98,8 @@ export async function readDocument(file) {
   let pagesSeen = 0;
   for (let row = 0; row < index.count; row++) {
     const id = index.id[row];
-    if (id === ID.BPG) pagesSeen++;
+    // Pages of the file's page sequence only (not in resource groups, not later segments).
+    if (id === ID.BPG && pageNumber.has(row)) pagesSeen++;
     else if (id === ID.IMM) invocations.push({ name: ebcdicName(await fieldData(file, row)), fieldIndex: row, beforePage: pagesSeen + 1 });
     else if (id === ID.BRG && !inlineResourceGroup) {
       const resources = [];

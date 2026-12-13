@@ -36,3 +36,14 @@ Only mappings valid for decoding are included (round-trip `|0` and decode-only `
 | 1399 | `ebcdic-1399.js` | `ibm-1399_P110-2003.ucm` | 227 | 22102 |
 | 935 | `ebcdic-935.js` | `ibm-935_P110-1999.ucm` | 163 | 9356 |
 | 1388 | `ebcdic-1388.js` | `ibm-1388_P103-2001.ucm` | 163 | 32405 |
+
+## IBM Japanese PC code pages (Shift-JIS based)
+
+`ibm-942.js` and `ibm-943.js` are made by `tools/generate-ibm-sjis.mjs` from ICU mapping files of the
+same revision (Unicode License V3), the IBM variants with X'5C' yen and X'7E' overline. Decoding uses
+`|0` and `|3`; the canonical encoding uses `|0`, else the encode-only fallback `|1`.
+
+| CCSID | Table | ICU file | 1-byte mappings | 2-byte mappings |
+|---|---|---|---|---|
+| 942 | `ibm-942.js` | `ibm-942_P120-1999.ucm` | 196 | 9145 |
+| 943 | `ibm-943.js` | `ibm-943_P130-1999.ucm` | 191 | 9604 |

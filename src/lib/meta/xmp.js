@@ -77,8 +77,10 @@ export function parseXml(text) {
       pos += m[0].length;
       const el = { name: m[1], attrs: [], children: [] };
       for (;;) {
-        const ws = /^\s*/.exec(text.slice(pos, pos + 64))[0];
-        pos += ws.length;
+        // All the white space, however long (code review F-21, test report 8 finding 21).
+        const start = pos;
+        while (pos < text.length && /\s/.test(text[pos])) pos++;
+        const ws = text.slice(start, pos);
         if (text.startsWith('/>', pos)) { pos += 2; top().children.push(el); break; }
         if (text[pos] === '>') { pos += 1; top().children.push(el); stack.push(el); break; }
         const a = /^([^\s=/>]+)\s*=\s*(["'])/.exec(text.slice(pos, pos + 256));

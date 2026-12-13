@@ -165,7 +165,17 @@ export class SheetModel {
       const first = this.firstPage[n - 1];
       const map = this.maps[this.mapOfPage[first]];
       const sides = map.duplex === 'simplex' && !this.forced[n - 1] ? 1 : 2;
-      hasBack[n - 1] = sides === 2 && this.firstPage[n] - first > Math.max(1, map.nUp) ? 1 : 0;
+      const pages = this.firstPage[n] - first;
+      if (sides === 2 && map.nUp > 1 && isExplicit(map)) {
+        // Explicit N-up: a page is on the back when its repeating group says so (test report 8
+        // finding 18, code review F-18); the groups are used in order, as in sheet().
+        const groups = map.pagePositions;
+        let back = false;
+        for (let k = 0; k < pages && !back; k++) back = groups[k % groups.length].side === 'back';
+        hasBack[n - 1] = back ? 1 : 0;
+      } else {
+        hasBack[n - 1] = sides === 2 && pages > Math.max(1, map.nUp) ? 1 : 0;
+      }
     }
     return { count: this.count, firstPage: this.firstPage.slice(0, this.count + 1), hasBack };
   }
