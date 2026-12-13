@@ -31,6 +31,9 @@ const OTHERS = [
   ['iso-8859-1', 'ISO 8859-1 (Latin-1)', 'ascii', null],
   ['iso-8859-15', 'ISO 8859-15 (Latin-9)', 'ascii', 'iso-8859-15'],
   ['windows-1252', 'Windows-1252 (Western)', 'ascii', 'windows-1252'],
+  // IBM CCSID 1252: Windows Latin-1 before the euro, so X'80' (€), X'8E' (Ž) and X'9E' (ž) are
+  // not defined; CCSID 5348 is the version with them (test report 7 finding 1).
+  ['ibm-1252', 'IBM-1252 (Windows Latin-1 without euro)', 'ascii', 'windows-1252'],
   ['shift-jis', 'Shift-JIS (Japanese)', 'ascii', 'shift_jis'],
   ['gbk', 'GBK (Simplified Chinese)', 'ascii', 'gbk'],
   ['gb18030', 'GB 18030 (Simplified Chinese)', 'ascii', 'gb18030'],
@@ -61,7 +64,7 @@ const CATALOG = new Map([
 
 /** CCSIDs / code page numbers that name a non-EBCDIC code page. */
 const CCSID_ALIASES = new Map([
-  [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'windows-1252'], [5348, 'windows-1252'],
+  [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'ibm-1252'], [5348, 'windows-1252'],
   [932, 'shift-jis'], [942, 'shift-jis'], [943, 'shift-jis'], [1386, 'gbk'], [1392, 'gb18030'],
   [5488, 'gb18030'], [1208, 'utf-8'], [1200, 'utf-16be'], [13488, 'ucs-2be'], [17584, 'utf-16be'],
   [1202, 'utf-16le'],
@@ -101,7 +104,7 @@ export function isSingleByte(id) {
   const info = CATALOG.get(id);
   if (!info) return false;
   if (info.kind === 'ebcdic') return !MULTI_BYTE_EBCDIC.has(info.ccsid);
-  return ['iso-8859-1', 'iso-8859-15', 'windows-1252'].includes(id);
+  return ['iso-8859-1', 'iso-8859-15', 'windows-1252', 'ibm-1252'].includes(id);
 }
 
 /**
@@ -209,6 +212,15 @@ export async function loadCodePage(id) {
     fn = ebcdicDecoder(await import(`./tables/${id}.js`));
   } else if (id === 'iso-8859-1') {
     fn = latin1;
+  } else if (id === 'ibm-1252') {
+    const windows = new TextDecoder('windows-1252');
+    const undefinedBytes = new Set([0x80, 0x8e, 0x9e]);
+    // One character per byte; the three bytes IBM-1252 does not define become U+FFFD.
+    fn = (bytes) => {
+      const text = windows.decode(bytes);
+      if (!bytes.some((x) => undefinedBytes.has(x))) return text;
+      return Array.from(text, (c, k) => (undefinedBytes.has(bytes[k]) ? '\ufffd' : c)).join('');
+    };
   } else if (id === 'utf-16be' || id === 'utf-16le' || id === 'ucs-2be') {
     fn = utf16(id !== 'utf-16le');
   } else {

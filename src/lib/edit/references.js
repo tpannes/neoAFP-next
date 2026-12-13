@@ -135,14 +135,26 @@ async function processNames(d, from, to, start) {
     const length = d[at];
     if (length < 2 || at + length > to) break;
     if (d[at + 1] === 0x01 && length >= 6) cp = codePageOf(d[at + 2] === 0 && d[at + 3] === 0 ? { ccsid: (d[at + 4] << 8) | d[at + 5] } : { gcsgid: (d[at + 2] << 8) | d[at + 3], cpgid: (d[at + 4] << 8) | d[at + 5] });
-    if (d[at + 1] === 0x02 && length > 4 && d[at + 2] === 0x0c && d[at + 3] === 0x00) {
-      const id = cp?.id ?? DEFAULT_CODE_PAGE;
-      await loadCodePage(id);
-      out.push(decode(id, d.subarray(at + 4, at + length)).replace(/[\s\u0000]+$/u, ''));
-    }
+    if (d[at + 1] === 0x02 && length > 4 && d[at + 2] === 0x0c) out.push(await processKey(cp, d[at + 3], d.subarray(at + 4, at + length)));
     at += length;
   }
   return out;
+}
+
+/**
+ * A process name as a key: a character name (FQN format X'00') as its exact text in the code
+ * page in force (report 7 finding 11: no blanks removed); any other format (e.g. X'10', an
+ * object identifier) as its bytes (report 7 finding 13).
+ * @param {object|null} cp Code page in force.
+ * @param {number} format FQN format byte.
+ * @param {Uint8Array} bytes Name bytes.
+ * @returns {Promise<string>} Key.
+ */
+async function processKey(cp, format, bytes) {
+  if (format !== 0x00) return `${format.toString(16)}:${Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+  const id = cp?.id ?? DEFAULT_CODE_PAGE;
+  await loadCodePage(id);
+  return decode(id, bytes);
 }
 
 /**
@@ -160,13 +172,17 @@ async function groupNames(d, from, to, start) {
   for (let at = from; at + 2 <= to && d[at] >= 2 && at + d[at] <= to; at += d[at]) {
     const length = d[at];
     if (d[at + 1] === 0x01 && length >= 6) cp = codePageOf(d[at + 2] === 0 && d[at + 3] === 0 ? { ccsid: (d[at + 4] << 8) | d[at + 5] } : { gcsgid: (d[at + 2] << 8) | d[at + 3], cpgid: (d[at + 4] << 8) | d[at + 5] });
-    if (d[at + 1] !== 0x02 || length <= 4 || d[at + 3] !== 0x00) continue;
+    if (d[at + 1] !== 0x02 || length <= 4) continue;
+    const type = d[at + 2];
+    if (type === 0x0c) {
+      out.names.push(await processKey(cp, d[at + 3], d.subarray(at + 4, at + length)));
+      continue;
+    }
+    if (d[at + 3] !== 0x00) continue;
     const id = cp?.id ?? DEFAULT_CODE_PAGE;
     await loadCodePage(id);
     const text = decode(id, d.subarray(at + 4, at + length));
-    const type = d[at + 2];
-    if (type === 0x0c) out.names.push(text.replace(/[\s\u0000]+$/u, ''));
-    else if (type === 0x83) out.doc = text;
+    if (type === 0x83) out.doc = text;
     else if (type === 0x87) out.page = text;
     else if (type === 0x0d) out.group = text;
   }
@@ -220,7 +236,11 @@ async function linkRefs(file, state, tleOwner) {
     const owners = new Set();
     ancestors(index.parent[row], owners);
     const logical = tleOwner ? await tleOwner(row) : -1;
-    if (logical >= 0) ancestors(logical, owners);
+    if (logical >= 0) {
+      // Also an Include Page the index assigns the TLE to (report 7 finding 2).
+      owners.add(logical);
+      ancestors(logical, owners);
+    }
     deleted.push({ doc: await documentOfField(file, row), owners, names });
   }
   if (!deleted.length) return [];
@@ -251,9 +271,12 @@ async function linkRefs(file, state, tleOwner) {
       // then any matches (the warning errs on the safe side).
       const doc = q.doc === null ? own : await documentNamed(file, q.doc);
       // Document, page group, page, in this order (MO:DCA LLE): a named group narrows the pages
-      // of that name down to the ones inside it (report 6 finding 4).
+      // of that name down to the ones inside it (report 6 finding 4); a level the group does not
+      // name comes from where the LLE is, one level at a time (report 7 finding 10).
       const only = (rows) => (rows.length === 1 ? rows[0] : null);
-      let group = q.group !== null && doc !== null && doc >= 0 ? only(await objectsNamed(file, doc, BNG, q.group)) : null;
+      let enclosingGroup = null;
+      for (let p = index.parent[row]; p >= 0 && enclosingGroup === null; p = index.parent[p]) if (index.id[p] === BNG) enclosingGroup = p;
+      let group = q.group !== null && doc !== null && doc >= 0 ? only(await objectsNamed(file, doc, BNG, q.group)) : q.doc === null ? enclosingGroup : null;
       let page = null;
       if (q.page !== null && doc !== null && doc >= 0) {
         const pages = await objectsNamed(file, doc, BPG, q.page);
@@ -262,10 +285,7 @@ async function linkRefs(file, state, tleOwner) {
       // A group that names no document, page group or page refers to the page (or page group)
       // the LLE is in (MO:DCA LLE; report 6 finding 8).
       if (q.doc === null && q.page === null && q.group === null) {
-        for (let p = index.parent[row]; p >= 0 && page === null && group === null; p = index.parent[p]) {
-          if (index.id[p] === BPG) page = p;
-          else if (index.id[p] === BNG) group = p;
-        }
+        for (let p = index.parent[row]; p >= 0 && page === null; p = index.parent[p]) if (index.id[p] === BPG) page = p;
       }
       for (const x of deleted) {
         if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;

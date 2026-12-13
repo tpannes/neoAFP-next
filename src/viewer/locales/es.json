@@ -687,6 +687,7 @@
     "edit.problem.indexOffset": "Entrada de índice en {offset}: en la copia ya no apuntaría a su página o grupo de páginas",
     "edit.problem.segmentedIndex": "Entrada de índice en {offset}: abarca varios campos (segmentada) y no se puede ajustar a la copia",
     "edit.error.unknownTle": "Este TLE ya no existe (se eliminó).",
+    "edit.error.damagedValue": "El TLE en {offset} contiene bytes que su página de códigos no puede leer; cambiarlo alteraría caracteres que no ha tocado. Solo se puede eliminar.",
     "edit.error.segmented": "Este TLE abarca varios campos (segmentado) y no se puede editar.",
     "edit.error.unknownCodePage": "El TLE declara la página de códigos {codePage}, que neoAFP no puede escribir.",
     "edit.error.codePageChoice": "Este TLE está escrito en otra página de códigos distinta de la elegida para mostrar los TLE. Elija «Según el archivo» como página de códigos de los TLE para editarlo.",

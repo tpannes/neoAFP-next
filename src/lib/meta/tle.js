@@ -15,8 +15,8 @@ import { ebcdicName } from '../modca/bytes.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { tripletRegistry } from '../modca/registry/index.js';
 import { loadCodePage, decode } from '../codepages/index.js';
-import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, beginName, BPG, BNG, BDI } from './owner.js';
-import { documentOfIndex, findIndexed, fqnText, byteOffsetOf, isOutside } from '../modca/index-target.js';
+import { ownerOf, inheritedCodePage, codePageOf, pageNumberOfBegin, beginName, segmentedData, isContinuation, BPG, BNG, BDI } from './owner.js';
+import { documentOfIndex, findIndexed, fqnText, byteOffsetOf, isOutside, beginDisplayName } from '../modca/index-target.js';
 import { printable, DEFAULT_CODE_PAGE } from './hex.js';
 
 const TLE = 0xd3a090;
@@ -190,6 +190,7 @@ export async function collectTles(file, report) {
   const { index } = file;
   const store = new TleStore();
   const read = sequentialReader(file);
+  const ownerNames = new Map(); // owner row → name
   let indexRef = null; // page or page group named by the last Index Element in a document index
   let indexDocument = -1; // document of the current document index
   for (let row = 0; row < index.count; row++) {
@@ -198,8 +199,10 @@ export async function collectTles(file, report) {
       indexDocument = await documentOfIndex(file, row);
       indexRef = null;
     }
+    // A later segment belongs to the field before it, which was read with all its segments.
+    if ((id === IEL || id === TLE) && isContinuation(index, row)) continue;
     if (id === IEL) {
-      const triplets = parseTriplets(await read(row));
+      const triplets = parseTriplets(await segmentedData(file, row, read));
       indexRef = ielReference(triplets);
       if (indexRef) Object.assign(indexRef, { row, triplets });
     }
@@ -231,12 +234,19 @@ export async function collectTles(file, report) {
           kind: ref.type === 'page' ? BPG : ref.type === 'pageGroup' ? BNG : 0, name: refText, byteOffset,
         }) : null;
         const target = found && !found.ambiguous ? found.row : null;
-        const type = ref.type ?? (target !== null ? (index.id[target] === BPG ? 'page' : 'pageGroup') : 'document');
+        // A page group, else a page or an Include Page of one (report 7 finding 3).
+        const type = ref.type ?? (target !== null ? (index.id[target] === BNG ? 'pageGroup' : 'page') : 'document');
         const name = (own ? ownText : ielText) ?? (target !== null ? await beginName(file, target) : null);
         owner = { ownerType: type, ownerRef: target, ownerName: name, pageNumber: type === 'page' && target !== null ? pageNumberOfBegin(file, target) : null };
       } else {
         owner = { ...owner, ownerType: 'document' };
       }
+    }
+    // The owner's name as the index sees it: its replacing name, from all its segments, in its
+    // code page (test report 7 finding 8).
+    if (owner.ownerRef !== null && owner.ownerRef !== undefined && owner.ownerRef >= 0 && (owner.ownerType === 'page' || owner.ownerType === 'pageGroup')) {
+      if (!ownerNames.has(owner.ownerRef)) ownerNames.set(owner.ownerRef, await beginDisplayName(file, owner.ownerRef));
+      owner = { ...owner, ownerName: ownerNames.get(owner.ownerRef) };
     }
     store.add({ row, inIndex, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });
   }
@@ -255,7 +265,7 @@ export async function collectTles(file, report) {
  *   valueCp: object|null, sequence: number|null, level: number|null}>} TLE (bytes are views on the read data).
  */
 async function readTle(file, row, read, report) {
-  return tleOfTriplets(file, row, parseTriplets(await read(row)), await inheritedCodePage(file, row, read), report);
+  return tleOfTriplets(file, row, parseTriplets(await segmentedData(file, row, read)), await inheritedCodePage(file, row, read), report);
 }
 
 /**
@@ -331,7 +341,7 @@ export async function tlesOfPage(file, pageRow, override) {
   for (const owner of owners) {
     const end = index.end[owner] >= 0 ? index.end[owner] : index.count;
     for (let r = owner + 1; r < end;) {
-      if (index.id[r] === TLE && index.parent[r] === owner) {
+      if (index.id[r] === TLE && index.parent[r] === owner && !isContinuation(index, r)) {
         const t = await readTle(file, r, read, () => {});
         const name = override ?? t.nameCp?.id ?? DEFAULT_CODE_PAGE;
         const value = override ?? t.valueCp?.id ?? DEFAULT_CODE_PAGE;

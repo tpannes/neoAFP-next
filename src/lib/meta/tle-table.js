@@ -252,12 +252,15 @@ export class TleTable {
       for (const i of this.tlesOfRow(r)) {
         const { name, value } = this.decodeAt(this.store, i);
         before[name] = before[name] === undefined ? value : `${before[name]}; ${value}`;
-        const edited = edit.values.has(i) ? edit.values.get(i) : value;
+        // Compared as they are, not as shown: a tab replaced by a real "·" is a change too (test
+        // report 7 finding 9).
+        const raw = this.rawAt ? this.rawAt(this.store, i).value : value;
+        const edited = edit.values.has(i) ? edit.values.get(i) : raw;
         if (edited === null) {
           marks[name] ??= 'deleted';
           continue;
         }
-        if (edited !== value) marks[name] = 'changed';
+        if (edited !== raw) marks[name] = 'changed';
         else if (marks[name] === 'deleted') marks[name] = 'changed';
         // Shown like values read from the file (report 4 finding 10: table and export the same
         // before and after saving).

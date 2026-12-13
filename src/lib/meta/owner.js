@@ -91,6 +91,42 @@ export async function logicalData(file, row, read = (r) => fieldData(file, r)) {
 }
 
 /**
+ * The data of a field and of the fields that continue it (segmentation flag X'20' and the same
+ * identifier in the next fields, MO:DCA "Structured Field Segmentation"): one logical field
+ * (test report 7 findings 6 and 7). For a field that is not segmented its own data.
+ * @param {object} file File record.
+ * @param {number} row First segment.
+ * @param {(row: number) => Promise<Uint8Array>} [read] Field reader.
+ * @returns {Promise<Uint8Array>} Data.
+ */
+export async function segmentedData(file, row, read = (r) => fieldData(file, r)) {
+  const { index } = file;
+  let last = row;
+  while ((index.flags[last] & 0x20) && last + 1 < index.count && index.id[last + 1] === index.id[row]) last++;
+  if (last === row) return read(row);
+  const parts = [];
+  for (let r = row; r <= last; r++) parts.push(await read(r));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/**
+ * Tells whether a field continues the one before it (that one has the segmentation flag and
+ * the same identifier).
+ * @param {object} index Field index.
+ * @param {number} row Row.
+ * @returns {boolean} True for a later segment.
+ */
+export function isContinuation(index, row) {
+  return row > 0 && index.id[row - 1] === index.id[row] && Boolean(index.flags[row - 1] & 0x20);
+}
+
+/**
  * Parses the triplets of a field using the registry's layout of the field (where the triplets
  * start); fields without a decoder are assumed to have an 8-byte name followed by triplets.
  * @param {number} id Field identifier.

@@ -31,6 +31,7 @@
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { fieldData } from '../modca/access.js';
 import { encodeText } from '../codepages/encode.js';
+import { loadCodePage, decode } from '../codepages/index.js';
 import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
@@ -116,6 +117,29 @@ export function cellTles(ctx, row, name) {
 }
 
 /**
+ * Refuses to change a value whose bytes do not read back as they are in its code page.
+ * @param {Uint8Array} bytes The value's bytes in the file.
+ * @param {string} codePage Code page id.
+ * @param {number} offset Offset of the TLE (for the message).
+ * @returns {Promise<void>} Resolves when the value can be changed.
+ * @throws {NotAllowedError} Reason `damagedValue`.
+ */
+async function checkReadable(bytes, codePage, offset) {
+  await loadCodePage(codePage);
+  let again = null;
+  try {
+    again = await encodeText(codePage, decode(codePage, bytes));
+  } catch {
+    again = null;
+  }
+  if (!again || again.length !== bytes.length || again.some((x, k) => x !== bytes[k])) {
+    const e = new NotAllowedError(`the TLE at ${offset} has bytes ${codePage} cannot read; it can only be deleted`, 'damagedValue');
+    e.offset = offset;
+    throw e;
+  }
+}
+
+/**
  * Encodes a TLE name or value and checks its length.
  * @param {string} text Text.
  * @param {string} codePage Code page id.
@@ -181,12 +205,20 @@ function codePageTriplet(cp) {
 }
 
 /**
- * Tells whether two code pages are the same encoding.
+ * Tells whether two code pages are the same declaration.
  * @param {object|null} a Code page.
  * @param {object|null} b Code page.
- * @returns {boolean} True if both are given and have the same id.
+ * @returns {boolean} True if both are given and declare the same CCSID or GCSGID/CPGID pair
+ *   (code pages without a number: the same id).
  */
-const sameCodePage = (a, b) => Boolean(a?.id && b?.id && a.id === b.id);
+function sameCodePage(a, b) {
+  if (!a?.id || !b?.id) return false;
+  if (a.number === null || a.number === undefined || b.number === null || b.number === undefined) return a.id === b.id;
+  // The declarations themselves (report 7 finding 1: CCSID 1252 and 5348 differ even where a
+  // decoder may treat them alike); two forms of one code page only cost an extra X'01'.
+  const key = (cp) => (cp.ccsid !== undefined ? `c${cp.ccsid}` : cp.cpgid !== undefined ? `g${cp.gcsgid}/${cp.cpgid}` : `n${cp.number}`);
+  return key(a) === key(b);
+}
 
 /**
  * A new TLE: the X'01' triplets it needs, its name and its value (findings 1, 5, 10, 17).
@@ -330,6 +362,10 @@ async function buildChange(ctx, sets, adds) {
       if (s.value === null) {
         ops.push({ op: 'remove', row: fieldRow });
       } else {
+        // A value whose bytes its code page cannot read as they are (cut-off or invalid
+        // sequences) is not changed: a change would rewrite the parts the user did not touch
+        // (test report 7 finding 5). Deleting it stays possible.
+        await checkReadable(ctx.store.valueBytes(i), enc.value.id, ctx.file.index.offset[fieldRow]);
         const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
         const { index, byteSource } = ctx.file;
         const head = await byteSource.read(index.offset[fieldRow], index.header[fieldRow]);
@@ -401,6 +437,7 @@ async function newTle(ctx, row, name, value, after) {
 export async function applyTleChange(ctx, kind, label, sets, adds = []) {
   if (!sets.length && !adds.length) return 0;
   const { tles, ops, rows } = await buildChange(ctx, sets, adds);
+  if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
   ctx.session.apply({ kind, label, ops, data: { tles } });
   ctx.table.applyEdits(tleEdits(ctx.session), rows);
   return tles.length;

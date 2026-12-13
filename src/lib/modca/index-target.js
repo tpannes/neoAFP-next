@@ -262,3 +262,14 @@ export async function objectsNamed(file, bdt, kind, name) {
   const keys = [`F:${name}`, `T:${nameText(name)}`];
   return [...new Set(keys.flatMap((n) => names.get(`${kind}:${n}`) ?? []))].sort((a, b) => a - b);
 }
+
+/**
+ * The name of a Begin field for showing: its replacing name, else its token (beginNameText
+ * without the key prefix).
+ * @param {object} file File record.
+ * @param {number} row Begin row.
+ * @returns {Promise<string>} Name.
+ */
+export async function beginDisplayName(file, row) {
+  return (await beginNameText(file, row)).slice(2);
+}

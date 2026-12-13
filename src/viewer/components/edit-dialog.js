@@ -190,5 +190,6 @@ export function errorText(e) {
   if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
   if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');
   if (e?.reason === 'unknownTle') return t('edit.error.unknownTle');
+  if (e?.reason === 'damagedValue') return t('edit.error.damagedValue', { offset: `X'${(e.offset ?? 0).toString(16).toUpperCase()}'` });
   return t('edit.error.other', { message: e?.message ?? String(e) });
 }

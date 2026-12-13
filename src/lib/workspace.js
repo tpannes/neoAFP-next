@@ -1467,15 +1467,11 @@ export class Workspace {
     const session = this.#session(fileId);
     const file = this.getFileRecord(fileId);
     const table = await this.#tleTable(fileId);
-    return { file, store: await this.#tleStore(file), table, session, override: this.codePageOverrides.tle };
+    // isCurrent: the session is still the file's (a change that ran while edit mode ended is not
+    // applied; test report 7 finding 4).
+    return { file, store: await this.#tleStore(file), table, session, override: this.codePageOverrides.tle, isCurrent: () => this.editSessions.get(fileId) === session };
   }
 
-  /**
-   * Table rows given as a list or as a view (filter and sort of the TLE browser: all shown rows).
-   * @param {TleTable} table Table.
-   * @param {{rows?: number[], view?: {filter?: string, sort?: object|null}}} which Rows.
-   * @returns {number[]} Row numbers.
-   */
   /**
    * Runs the edits of one file one after another (each sees the state the one before left), and
    * the copy after the edits asked for before it (report 6 finding 6).
@@ -1514,6 +1510,12 @@ export class Workspace {
     return file.tleOwnerByRow.get(row) ?? -1;
   }
 
+  /**
+   * Table rows given as a list or as a view (filter and sort of the TLE browser: all shown rows).
+   * @param {TleTable} table Table.
+   * @param {{rows?: number[], view?: {filter?: string, sort?: object|null}}} which Rows.
+   * @returns {number[]} Row numbers.
+   */
   #tleRows(table, which) {
     // Each row once, and only rows the table has (test report 2 finding 13).
     const rows = which?.view ? [...table.rowsOf(which.view)] : [...(which?.rows ?? [])];

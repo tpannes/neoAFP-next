@@ -16,7 +16,6 @@
 import { inheritedCodePage, codePageOf, codePageWithin } from '../meta/owner.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { encodeText } from '../codepages/encode.js';
-import { tripletRegistry } from '../modca/registry/index.js';
 import { fieldData } from '../modca/access.js';
 import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
@@ -107,7 +106,9 @@ async function checkField(bytes, place) {
       if (tl < 4) return 'tleValue';
     } else if (tid === 0x02) {
       if (tl < 5) return body[0] === 0x0b ? 'tleName' : 'structure';
-      if (body[1] !== 0x00) return 'structure'; // FQN format: character string
+      // FQN format: a character string; a process name may also be an object identifier (X'10',
+      // MO:DCA X'02'; test report 7 finding 13).
+      if (body[1] !== 0x00 && !(body[0] === 0x0c && body[1] === 0x10)) return 'structure';
       if (tl > 254) return 'structure'; // FQN: at most 254 bytes (MO:DCA X'02'; report 4 finding 8)
       if (body[0] === 0x0c && ++processNames > 1) return 'structure';
       if (body[0] === 0x87 || body[0] === 0x0d) {
@@ -116,14 +117,14 @@ async function checkField(bytes, place) {
       } else if (body[0] !== 0x0b && body[0] !== 0x0c) {
         return 'structure';
       }
-    } else if (tripletRegistry.lookup(tid)) {
-      // A triplet MO:DCA knows but the TLE does not allow (only X'01', X'02', X'36', X'80');
-      // private ones the registry does not know are kept as the file has them.
+    } else {
+      // Only X'01', X'02', X'36' and X'80' belong in a TLE (MO:DCA TLE; test report 7 finding
+      // 12), also when the file had another one.
       return 'structure';
     }
-    // Process names (FQN X'0C') and page or page group references (X'87', X'0D') read back in
+    // Character process names (FQN X'0C') and page or page group references (X'87', X'0D') read back in
     // Unicode encodings too (report 3 finding 6, report 4 finding 8).
-    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && cp?.id && /^(utf|ucs)-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
+    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && body[1] === 0x00 && cp?.id && /^(utf|ucs)-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
     const text = tid === 0x02 && body[0] === 0x0b ? 'name' : tid === 0x36 ? 'value' : null;
     if (text) {
       const t = body.subarray(2);

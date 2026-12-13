@@ -687,6 +687,7 @@
     "edit.problem.indexOffset": "Indexeintrag bei {offset}: Er würde in der Kopie nicht mehr auf seine Seite oder Seitengruppe zeigen",
     "edit.problem.segmentedIndex": "Indexeintrag bei {offset}: Er erstreckt sich über mehrere Felder (segmentiert) und kann nicht an die Kopie angepasst werden",
     "edit.error.unknownTle": "Diesen TLE gibt es nicht mehr (er wurde gelöscht).",
+    "edit.error.damagedValue": "Der TLE bei {offset} enthält Bytes, die seine Codepage nicht lesen kann; eine Änderung würde Zeichen verändern, die du nicht angefasst hast. Er kann nur gelöscht werden.",
     "edit.error.segmented": "Dieser TLE erstreckt sich über mehrere Felder (segmentiert) und kann nicht bearbeitet werden.",
     "edit.error.unknownCodePage": "Der TLE deklariert die Codepage {codePage}, die neoAFP nicht schreiben kann.",
     "edit.error.codePageChoice": "Dieser TLE ist in einer anderen Codepage geschrieben als der für die Anzeige gewählten. Wähle als Codepage für TLEs „Aus der Datei“, um ihn zu bearbeiten.",
