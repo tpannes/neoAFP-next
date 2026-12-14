@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "「{char}」はコードページ {codePage} では書き込めません。",
     "edit.error.tooLong": "テキストは {length} バイトです。最大 {max} バイトまで使用できます。",
     "edit.error.noOwner": "TLE は、ページグループ、ページ、および既に独自の TLE を持つ文書にのみ追加できます。",
+    "edit.error.openEnvironment": "ページの環境グループに終わりがないため、新しい TLE を置く確実な位置がありません。",
+    "edit.error.unresolvedOwner": "このインデックス項目が指すページまたはページグループが見つかりません（名前が neoAFP の読めないコードページで書かれている可能性があります）。TLE を追加できません。",
     "edit.error.other": "変更できませんでした: {message}",
     "tleEdit.menu": "編集",
     "tleEdit.setValue": "値を設定…",

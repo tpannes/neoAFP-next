@@ -182,6 +182,8 @@ export function errorText(e) {
   if (e?.code === 'notEncodable') return t('edit.error.notEncodable', { char: e.char ?? '', codePage: e.codePage ?? '' });
   if (e?.code === 'tooLong') return t('edit.error.tooLong', { length: e.length ?? '', max: e.max ?? '' });
   if (e?.reason === 'noOwner') return t('edit.error.noOwner');
+  if (e?.reason === 'unresolvedOwner') return t('edit.error.unresolvedOwner');
+  if (e?.reason === 'openEnvironment') return t('edit.error.openEnvironment');
   if (e?.reason === 'noSearch') return t('tleEdit.searchMissing');
   if (e?.reason === 'nameExists') return t('tleEdit.nameExists', { name: e.existing ?? '' });
   if (e?.reason === 'noName') return t('tleEdit.nameMissing');

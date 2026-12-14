@@ -160,12 +160,15 @@ export function tagScope(file, moRow, page) {
 }
 
 /**
- * Last row of a Begin field's subtree (its End field, or the row itself).
+ * Last row of a Begin field's subtree (its End field, or the row itself). The End field is not a
+ * child of its Begin in the field index (it has the Begin's parent), so it comes from index.end;
+ * the walk is for a Begin without End (code review on 2.0.6 finding 02).
  * @param {object} index Field index.
  * @param {number} row Row.
  * @returns {number} Last row.
  */
 function endOf(index, row) {
+  if (index.end[row] >= 0) return index.end[row];
   let r = row;
   while (r + 1 < index.count && isInside(index, r + 1, row)) r++;
   return r;

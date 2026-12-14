@@ -45,5 +45,6 @@ same revision (Unicode License V3), the IBM variants with X'5C' yen and X'7E' ov
 
 | CCSID | Table | ICU file | 1-byte mappings | 2-byte mappings |
 |---|---|---|---|---|
+| 932 | `ibm-932.js` | `ibm-942_P120-1999.ucm` without X'80', X'A0', X'FD'–X'FF' (single-byte code page 897) | 191 | 9145 |
 | 942 | `ibm-942.js` | `ibm-942_P120-1999.ucm` | 196 | 9145 |
 | 943 | `ibm-943.js` | `ibm-943_P130-1999.ucm` | 191 | 9604 |

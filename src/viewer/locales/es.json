@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "«{char}» no se puede escribir en la página de códigos {codePage}.",
     "edit.error.tooLong": "El texto tiene {length} bytes; se permiten como máximo {max} bytes.",
     "edit.error.noOwner": "Los TLE solo se pueden añadir a grupos de páginas, a páginas y a documentos que ya tienen TLE propios.",
+    "edit.error.openEnvironment": "El grupo de entorno de la página no tiene final, por lo que no hay un lugar seguro para un TLE nuevo.",
+    "edit.error.unresolvedOwner": "No se encuentra la página o el grupo de páginas que nombra esta entrada de índice (puede que su nombre esté en una página de códigos que neoAFP no sabe leer). No se le puede añadir ningún TLE.",
     "edit.error.other": "No se pudo realizar el cambio: {message}",
     "tleEdit.menu": "Editar",
     "tleEdit.setValue": "Establecer valor …",

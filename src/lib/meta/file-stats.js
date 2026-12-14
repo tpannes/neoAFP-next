@@ -29,6 +29,7 @@ import { iocaColorModel, imageColorModel } from '../resources/color-model.js';
 import { containerFormat } from '../objcontainer/object-container.js';
 import { readCodedFont } from '../foca/coded-font.js';
 import { readCodePage } from '../foca/code-page.js';
+import { logicalData, segmentedData, isContinuation } from './owner.js';
 
 const ID = {
   BPG: 0xd3a8af, BAG: 0xd3a8c9, PGD: 0xd3a6af, MCF1: 0xd3b18a, MCF2: 0xd3ab8a, MDR: 0xd3abc3, IPS: 0xd3af5f,
@@ -201,20 +202,28 @@ async function scan(file, from, to, found, isDocument) {
         break;
       case ID.IPS:
       case ID.IPO: {
-        const { name } = decodeInclude(await read(row));
+        if (isContinuation(index, row)) break;
+        const { name } = decodeInclude(await read(row), id === ID.IPS ? 14 : 16);
         const type = id === ID.IPO ? 'overlay' : 'pageSegment';
         if (name) found.includes.set(`${type}:${name}`, { type, name });
         break;
       }
       case ID.IOB: {
-        const iob = decodeIOB(await read(row));
+        // All segments: the triplets may continue in later ones (code review on 2.0.7 F-09).
+        if (isContinuation(index, row)) break;
+        const iob = decodeIOB(await segmentedData(file, row, read));
         const type = iob.objectType === 0x5f ? 'pageSegment' : 'object';
         if (iob.name) found.includes.set(`${type}:${iob.name}`, { type, name: iob.name, objectType: iob.objectType });
         break;
       }
-      case ID.IMM:
-        if (isDocument) found.imms++;
+      case ID.IMM: {
+        // Not later segments, not medium maps of documents kept in a resource group (code review
+        // on 2.0.7 F-09).
+        let inResources = false;
+        for (let p = index.parent[row]; p >= 0 && !inResources; p = index.parent[p]) inResources = index.id[p] === 0xd3a8c6;
+        if (isDocument && !inResources && !isContinuation(index, row)) found.imms++;
         break;
+      }
       case ID.PTX:
         for (const cs of controlSequences(await read(row))) {
           if (cs.type === 0x74 && cs.data.length >= 2) found.colors.add('text', NAMED_COLORS[u(cs.data, 0, 2)] ?? null, 'oca');
@@ -246,7 +255,8 @@ async function scan(file, from, to, found, isDocument) {
         break;
       }
       case ID.BOC:
-        containerOid.set(row, decodeBeginName(await read(row), 8).oid);
+        // With all segments of a segmented Begin (code review on 2.0.6 finding 01).
+        if (!isContinuation(index, row)) containerOid.set(row, decodeBeginName(await logicalData(file, row, read), 8).oid);
         break;
       case ID.OCD: {
         const parent = index.parent[row];

@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "\"{char}\" cannot be written in the code page {codePage}.",
     "edit.error.tooLong": "The text is {length} bytes long; at most {max} bytes are allowed.",
     "edit.error.noOwner": "TLEs can only be added to page groups, pages and documents that already have TLEs of their own.",
+    "edit.error.openEnvironment": "The page's environment group has no end, so there is no certain place for a new TLE.",
+    "edit.error.unresolvedOwner": "The page or page group this index entry names cannot be found (its name may be in a code page neoAFP cannot read). No TLE can be added to it.",
     "edit.error.other": "The change could not be made: {message}",
     "tleEdit.menu": "Edit",
     "tleEdit.setValue": "Set value …",

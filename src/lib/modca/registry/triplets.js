@@ -119,16 +119,26 @@ export function decodeOid(d) {
   const len = d[1];
   const body = d.subarray(2, 2 + len);
   if (body.length !== len || len === 0) return null;
-  const parts = [Math.floor(body[0] / 40), body[0] % 40];
+  // Every subidentifier in base 128, the first one too, in the fewest bytes (no leading X'80'),
+  // and the last one complete; the first gives two arcs, 2 for every value from 80 on (MO:DCA
+  // X'02' "Constructing Object Identifiers", Example 3: X'8134' is 2.100; code review on 2.0.5
+  // F-13).
+  const values = [];
   let value = 0;
-  for (let i = 1; i < body.length; i++) {
+  let start = true;
+  for (let i = 0; i < body.length; i++) {
+    if (start && body[i] === 0x80) return null;
     value = value * 128 + (body[i] & 0x7f);
-    if ((body[i] & 0x80) === 0) {
-      parts.push(value);
+    start = (body[i] & 0x80) === 0;
+    if (start) {
+      values.push(value);
       value = 0;
     }
   }
-  return parts.join('.');
+  if (!start) return null;
+  const first = values[0];
+  const parts = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80];
+  return [...parts, ...values.slice(1)].join('.');
 }
 
 /**
@@ -165,7 +175,9 @@ const DECODERS = {
   0x4b: (d) => ({ xUnitBase: d[0], yUnitBase: d[1], xUnitsPerBase: num(d, 2, 2), yUnitsPerBase: num(d, 4, 2) }),
   0x4c: (d) => ({ sizeType: d[0], xSize: num(d, 1, 3), ySize: num(d, 4, 3) }),
   0x50: (d) => ({ codePageScheme: num(d, 0, 2), userDataScheme: num(d, 2, 2) }),
-  0x5a: (d) => ({ objectType: d[0], objectCount: num(d, 2, 4) }),
+  // ObjOff, and its high-order four bytes in a 12-byte triplet (ObjOffHi; code review on 2.0.5
+  // F-14).
+  0x5a: (d) => ({ objectType: d[0], objectCount: num(d, 2, 4) + (d.length >= 10 ? num(d, 6, 4) * 2 ** 32 : 0) }),
   // THunYear: X'40' = 19xx, X'F0' = 20xx, X'F1' = 21xx, … (MO:DCA, Local Date and Time Stamp)
   0x62: (d) => ({
     stampType: d[0],

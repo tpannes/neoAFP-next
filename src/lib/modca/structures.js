@@ -36,19 +36,28 @@ export function decodePTD(d, format) {
 }
 
 /**
+ * Text decoders for the CCSIDs (or CPGIDs) of names that are not EBCDIC (code review on 2.0.6
+ * finding 04):
+ * Unicode (UTF-16BE 1200, 13488, 17584; UTF-16LE 1202; UTF-8 1208) and ASCII-based ones
+ * (367 US-ASCII, 819 ISO 8859-1, 1252 and 5348 Windows Latin-1).
+ */
+const NAME_DECODERS = new Map([
+  [1200, 'utf-16be'], [13488, 'utf-16be'], [17584, 'utf-16be'], [1202, 'utf-16le'], [1208, 'utf-8'],
+  [367, 'windows-1252'], [819, 'iso-8859-1'], [1252, 'windows-1252'], [5348, 'windows-1252'],
+]);
+
+/**
  * Reads the name carried by a Fully Qualified Name triplet.
  * @param {Uint8Array} body Triplet data (type, format, name).
- * @param {number} ccsid Encoding of character names (1200 = UTF-16BE, otherwise EBCDIC 500).
+ * @param {number} ccsid Encoding of character names (see NAME_DECODERS; otherwise EBCDIC 500).
  * @returns {string} The name.
  */
 function fqnName(body, ccsid) {
   const name = body.subarray(2);
   if (body[1] === 0x10) return decodeOid(name) ?? '';
-  if (ccsid === 1200 || ccsid === 13488) {
-    let out = '';
-    for (let i = 0; i + 1 < name.length; i += 2) out += String.fromCharCode((name[i] << 8) | name[i + 1]);
-    return out.replace(/\u0000+$/, '');
-  }
+  const label = NAME_DECODERS.get(ccsid);
+  // Unicode names lose trailing NULs (as before); ASCII ones trailing blanks too, like EBCDIC.
+  if (label) return new TextDecoder(label, { ignoreBOM: true }).decode(name).replace(label.startsWith('utf') ? /\u0000+$/ : /[\u0000 ]+$/, '');
   return ebcdicName(name, 0, name.length);
 }
 
@@ -65,8 +74,10 @@ export function readCommonTriplets(d) {
   for (const { id, body } of triplets(d)) {
     switch (id) {
       case 0x01:
-        if (u(body, 0, 2) === 0) ccsid = u(body, 2, 2);
-        else out.cpgid = u(body, 2, 2);
+        // CCSID form, or GCSGID and CPGID: names follow the code page either way (code review on
+        // 2.0.7 F-08).
+        ccsid = u(body, 2, 2);
+        if (u(body, 0, 2) !== 0) out.cpgid = ccsid;
         break;
       case 0x02: out.names[body[0]] = body[0] === 0xbe ? u(body, 2, body.length - 2) : fqnName(body, ccsid); break;
       case 0x04: out.mappingOption = body[0]; break;
@@ -112,7 +123,7 @@ export function fontLinks(d, tripletStart = 10) {
   let ccsid = 500;
   let base = null;
   for (const { id, body } of triplets(d, tripletStart)) {
-    if (id === 0x01 && u(body, 0, 2) === 0) ccsid = u(body, 2, 2);
+    if (id === 0x01) ccsid = u(body, 2, 2);
     if (id !== 0x02) continue;
     if (body[0] === 0x01 || body[0] === 0x6e) {
       base = fqnName(body, ccsid).toUpperCase();
@@ -254,7 +265,9 @@ export function decodeInclude(d, tripletStart = 16) {
   // Full name: Fully Qualified Name type X'01' (Replace First GID Name) among the triplets
   // (IPO: after OvlyOrent, byte 16; IPS: byte 14).
   const fullName = d.length > tripletStart ? (readCommonTriplets(d.subarray(tripletStart)).names[FQN.REPLACE_FIRST_GID] ?? null) : null;
-  return { name: ebcdicName(d), x: s(d, 8, 3), y: s(d, 11, 3), rotation: d.length >= 16 ? orientation(u(d, 14, 2)) : 0, fullName };
+  // Only an IPO has an orientation (bytes 14–15); in an IPS those bytes start the triplets (code
+  // review on 2.0.6 finding 06).
+  return { name: ebcdicName(d), x: s(d, 8, 3), y: s(d, 11, 3), rotation: tripletStart >= 16 && d.length >= 16 ? orientation(u(d, 14, 2)) : 0, fullName };
 }
 
 /**

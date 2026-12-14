@@ -194,6 +194,9 @@ export async function buildFieldIndex(source, options = {}) {
   // later segments are kept as children of its first one, not as new (nested) Begins, and a
   // segmented Begin Page counts as one page (test report 4 findings 1 and 2).
   let segmentOf = -1;
+  // A segmented End field: its later segments follow it as fields of the same parent, and the
+  // group ends with its last segment (code review on 2.0.5 F-08).
+  let endOf = -1;
   const summary = await scanFields(source, (field) => {
     if (segmentOf >= 0 && field.id === index.id[segmentOf]) {
       index.add(field, segmentOf, true);
@@ -201,6 +204,12 @@ export async function buildFieldIndex(source, options = {}) {
       return;
     }
     segmentOf = -1;
+    if (endOf >= 0 && field.id === index.id[index.end[endOf]]) {
+      index.end[endOf] = index.add(field, index.parent[endOf]);
+      if (!(field.flags & 0x20)) endOf = -1;
+      return;
+    }
+    endOf = -1;
     const top = stack.length ? stack[stack.length - 1] : -1;
     if (isEnd(field.id)) {
       const category = field.id & 0xff;
@@ -218,6 +227,7 @@ export async function buildFieldIndex(source, options = {}) {
       stack.length = depth;
       const row = index.add(field, index.parent[begin]);
       index.end[begin] = row;
+      if (field.flags & 0x20) endOf = begin;
       return;
     }
     const row = index.add(field, top);

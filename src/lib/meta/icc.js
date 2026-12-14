@@ -7,6 +7,7 @@
  */
 
 import { inflate } from './xmp.js';
+import { jpegSegments } from '../objcontainer/jpeg-markers.js';
 
 /** Rendering intents by header value (ICC.1:2010 table 23). */
 const INTENTS = ['perceptual', 'relativeColorimetric', 'saturation', 'absoluteColorimetric'];
@@ -121,24 +122,7 @@ function jpegProfile(d) {
   return out;
 }
 
-/**
- * Lists the marker segments of a JPEG before the image data.
- * @param {Uint8Array} d JPEG.
- * @returns {{marker: number, data: Uint8Array}[]} Segments (data without the length).
- */
-export function jpegSegments(d) {
-  const out = [];
-  if (d[0] !== 0xff || d[1] !== 0xd8) return out;
-  let pos = 2;
-  while (pos + 4 <= d.length && d[pos] === 0xff) {
-    const marker = d[pos + 1];
-    if (marker === 0xda || marker === 0xd9) break; // start of scan, end of image
-    const len = (d[pos + 2] << 8) | d[pos + 3];
-    out.push({ marker, data: d.subarray(pos + 4, pos + 2 + len) });
-    pos += 2 + len;
-  }
-  return out;
-}
+export { jpegSegments };
 
 /**
  * Lists the chunks of a PNG.

@@ -125,11 +125,13 @@ test('finding 7: a segmented Begin Page is one object whatever its split', async
 });
 
 test('findings 9, 10: invalid X\'01\' values and triplet lengths in a rewritten TLE are refused', async () => {
-  for (const tail of [t(1, 0, 1, 0, 0), b(2, 3), b(255, 3, new Uint8Array(253))]) {
+  for (const tail of [t(1, 0, 1, 0, 0), b(255, 3, new Uint8Array(253))]) {
     const z = await open(doc(page(P, attr(tail))));
     await z.set('NEW');
     assert.deepEqual((await z.info()).problems.map((p) => p.reason), ['structure']);
   }
+  // A triplet shorter than 3 bytes is refused when changing already (report on 2.0.5 finding 07).
+  await assert.rejects((await open(doc(page(P, attr(b(2, 3)))))).set('NEW'), (err) => err.reason === 'damagedTle');
 });
 
 test('further limits: a damaged original gives a warning; a UTF-8 signature stays', async () => {

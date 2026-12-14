@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "„{char}“ lässt sich in der Codepage {codePage} nicht schreiben.",
     "edit.error.tooLong": "Der Text ist {length} Bytes lang, erlaubt sind höchstens {max} Bytes.",
     "edit.error.noOwner": "TLEs lassen sich nur Seitengruppen, Seiten und Dokumenten hinzufügen, die schon eigene TLEs haben.",
+    "edit.error.openEnvironment": "Die Umgebungsgruppe der Seite hat kein Ende, daher gibt es keine sichere Stelle für einen neuen TLE.",
+    "edit.error.unresolvedOwner": "Die Seite oder Seitengruppe, die dieser Indexeintrag nennt, wurde nicht gefunden (der Name steht vielleicht in einer Codepage, die neoAFP nicht lesen kann). Ihr kann kein TLE hinzugefügt werden.",
     "edit.error.other": "Die Änderung war nicht möglich: {message}",
     "tleEdit.menu": "Bearbeiten",
     "tleEdit.setValue": "Wert setzen …",

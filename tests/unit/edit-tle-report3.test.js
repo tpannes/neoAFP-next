@@ -125,7 +125,8 @@ test('finding 3: an IEL for an object outside the document keeps its TLEs apart 
   assert.equal(left.length, 1);
   assert.ok(Buffer.from(left[0].data).includes(Buffer.from(ebcdic('EXTERNAL'))));
   const external = r.find((x) => x.values.KEY === 'EXTERNAL');
-  await assert.rejects(ws.addTle(id, { rows: [external.row] }, 'NEW', 'X'), (e) => e.reason === 'noOwner');
+  // Its page is not in this file: refused as an index entry whose object cannot be found.
+  await assert.rejects(ws.addTle(id, { rows: [external.row] }, 'NEW', 'X'), (e) => e.reason === 'unresolvedOwner');
 });
 
 test('finding 4: a TLE naming the IEL\'s page in another encoding belongs to that page', async () => {

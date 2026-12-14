@@ -193,6 +193,9 @@ export function labToRgb(l, a, b) {
   return `#${lin.map((c) => Math.round(Math.max(0, Math.min(255, gamma(c)))).toString(16).padStart(2, '0')).join('')}`;
 }
 
+/** Control sequences that continue a GLC chain: GIR, GAR, GOR, UCT (function types, unchained). */
+const GLC_CHAIN = new Set([0x8a, 0x8c, 0x8e, 0x6a]);
+
 /**
  * Runs presentation text and returns its text segments and rules.
  * @param {Uint8Array[]} parts Data of the object's Presentation Text Data fields, in order
@@ -312,7 +315,7 @@ export function runPtoca(parts, ctx) {
    * Moves the inline position inside an overstrike field: a backward move or a bypassed kind of
    * move ends the area, other moves are overstruck too.
    * @param {number} to New inline position.
-   * @param {'ami'|'rmi'|'glc'} kind Absolute or relative move, or the advance of a glyph chain.
+   * @param {'ami'|'rmi'} kind Absolute or relative move.
    * @returns {void}
    */
   const moveInline = (to, kind) => {
@@ -480,7 +483,10 @@ export function runPtoca(parts, ctx) {
         const nameBytes = d.subarray(8 + oidLen, 8 + oidLen + (d[3] ?? 0));
         let name = '';
         for (let x = 0; x + 1 < nameBytes.length; x += 2) name += String.fromCharCode((nameBytes[x] << 8) | nameBytes[x + 1]);
-        glc = { advance: s(d, 0, 2) * ki(), start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null,
+        // OIDLGTH X'00': the font of the previous GLC in the text object that gave one (PTOCA
+        // "GLC"; code review on 2.0.7 F-06).
+        if (oidLen > 0) glcFont = name || null;
+        glc = { advance: s(d, 0, 2) * ki(), start: st.i, b: st.b + st.tbm, name: glcFont, glyphs: [], last: [], text: null,
           at: partData && d.buffer === partData.buffer ? d.byteOffset - partData.byteOffset - 2 : null };
         break;
       }
@@ -502,6 +508,32 @@ export function runPtoca(parts, ctx) {
   };
   /** Open Glyph Layout Control chain: the advance applied when the chain ends (PTOCA "GLC"). */
   let glc = null;
+  /** Full font name of the last GLC in the text object that gave a font OID. */
+  let glcFont = null;
+
+  /**
+   * Ends the open GLC chain: its glyphs are drawn from the chain's start position (unless
+   * suppressed), then the current inline position moves by IADVNCE (PTOCA "GLC").
+   * @returns {void}
+   */
+  const endGlc = () => {
+    if (st.suppressing === null && glc.glyphs.length) {
+      const f = font();
+      const unicode = glc.text ? f.split(glc.text).map(({ code }) => f.glyph(code).unicode).join('') : null;
+      segments.push({ type: 'glyphRun', i: glc.start, b: glc.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec,
+        part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id, at: glc.at })), glyphRun: { name: glc.name }, text: unicode });
+    }
+    // Overstrike and underscore have no effect on GLC presentation (PTOCA Table 11): their areas
+    // end before the chain's advance, which is neither overstruck nor underscored (code review on
+    // 2.0.7 F-05).
+    if (glc.advance) {
+      ovsClose();
+      uscClose();
+      st.i += glc.advance;
+      st.inWord = false;
+    }
+    glc = null;
+  };
   /** Data of the part being read (text byte positions are counted in it). */
   let partData = null;
   /** Alternate text for encrypted data (PTOCA "SEA"; modal, not an initial text condition). */
@@ -533,6 +565,9 @@ export function runPtoca(parts, ctx) {
       const type = data[pos + 1];
       if (len < 2 || pos + len > data.length) break;
       const body = data.subarray(pos + 2, pos + len);
+      // A control sequence other than GIR, GAR, GOR or UCT chained after the chain's glyphs ends
+      // the GLC chain before it acts (PTOCA "GAR"; code review on 2.0.7 F-07).
+      if (glc && !GLC_CHAIN.has(type & 0xfe)) endGlc();
       control(type & 0xfe, body);
       previous = type & 0xfe;
       pos += len;
@@ -549,19 +584,7 @@ export function runPtoca(parts, ctx) {
         textStart = pos;
         chained = false;
       }
-      if (glc && !chained) {
-        // End of the GLC chain: its glyphs are drawn from the chain's start position (unless
-        // suppressed), then the current inline position moves by IADVNCE (PTOCA "GLC").
-        if (st.suppressing === null && glc.glyphs.length) {
-          const f = font();
-          const unicode = glc.text ? f.split(glc.text).map(({ code }) => f.glyph(code).unicode).join('') : null;
-          segments.push({ type: 'glyphRun', i: glc.start, b: glc.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec,
-            part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id, at: glc.at })), glyphRun: { name: glc.name }, text: unicode });
-        }
-        // The chain's advance covers characters: overstruck and underscored, never bypassed.
-        if (glc.advance) moveInline(st.i + glc.advance, 'glc');
-        glc = null;
-      }
+      if (glc && !chained) endGlc();
     }
     if (!chained) text(data.subarray(textStart, data.length));
   }

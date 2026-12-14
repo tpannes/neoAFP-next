@@ -12,9 +12,10 @@
  * @param {'gray'|'rgb'|'ycbcr'|'ycrcb'|'cmyk'|'lab'} input.space Color space.
  * @param {Uint8Array[]} input.planes One array per component (planar), or one interleaved array.
  * @param {boolean} input.interleaved True if `planes[0]` holds all components per pel.
+ * @param {boolean} [input.labD50] CIELab values relative to D50 (ICCLab), else D65.
  * @returns {Uint8ClampedArray} RGBA pixels.
  */
-export function toRgba({ width, height, space, planes, interleaved }) {
+export function toRgba({ width, height, space, planes, interleaved, labD50 = false }) {
   const n = width * height;
   const out = new Uint8ClampedArray(n * 4);
   const comps = { gray: 1, rgb: 3, ycbcr: 3, ycrcb: 3, lab: 3, cmyk: 4 }[space] ?? 3;
@@ -42,7 +43,7 @@ export function toRgba({ width, height, space, planes, interleaved }) {
       g = ((255 - get(i, 1)) * k) / 255;
       b = ((255 - get(i, 2)) * k) / 255;
     } else {
-      [r, g, b] = labPixel(get(i, 0) * 100 / 255, get(i, 1) - 128, get(i, 2) - 128);
+      [r, g, b] = labPixel(get(i, 0) * 100 / 255, get(i, 1) - 128, get(i, 2) - 128, labD50);
     }
     out[i * 4] = r;
     out[i * 4 + 1] = g;
@@ -53,18 +54,32 @@ export function toRgba({ width, height, space, planes, interleaved }) {
 }
 
 /**
- * Converts one CIELab (D65) value to RGB.
+ * Converts one CIELab value to RGB, relative to D65 (TIFF CIELab, IOCA; T419), or to D50 for
+ * ICCLab, whose values are in the ICC profile connection space: those XYZ values are adapted to
+ * D65 with the Bradford transform, as for the architecture's CIELab colors (ptoca.js labToRgb;
+ * code review on 2.0.6 finding 12).
  * @param {number} l Lightness 0–100.
  * @param {number} a a* value.
  * @param {number} bb b* value.
+ * @param {boolean} [d50] Values relative to D50.
  * @returns {[number, number, number]} RGB 0–255.
  */
-export function labPixel(l, a, bb) {
+export function labPixel(l, a, bb, d50 = false) {
   const fy = (l + 16) / 116;
   const fx = fy + a / 500;
   const fz = fy - bb / 200;
   const f = (t) => (t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787);
-  const [x, y, z] = [0.95047 * f(fx), f(fy), 1.08883 * f(fz)];
+  let x;
+  let y;
+  let z;
+  if (d50) {
+    const [x50, y50, z50] = [0.96422 * f(fx), f(fy), 0.82521 * f(fz)];
+    x = 0.9555766 * x50 - 0.0230393 * y50 + 0.0631636 * z50;
+    y = -0.0282895 * x50 + 1.0099416 * y50 + 0.0210077 * z50;
+    z = 0.0122982 * x50 - 0.020483 * y50 + 1.3299098 * z50;
+  } else {
+    [x, y, z] = [0.95047 * f(fx), f(fy), 1.08883 * f(fz)];
+  }
   const lin = [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.204 * y + 1.057 * z];
   return lin.map((c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 }

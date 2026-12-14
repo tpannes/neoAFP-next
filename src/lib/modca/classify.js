@@ -227,7 +227,8 @@ export function classifyIndex(index) {
     const parent = index.parent[row];
     if (parent !== -1 && parent !== printFile) continue; // inside an object: not decisive
     const id = index.id[row];
-    if (id === BPF) { printFile = row; continue; }
+    // A later segment of a segmented BPF is its child and part of it (code review on 2.0.7 F-01).
+    if (id === BPF) { if (printFile < 0) printFile = row; continue; }
     if (id === NOP) continue;
     if (id === BRG) { sawResourceGroup = true; continue; }
     if (id === BDI) continue;

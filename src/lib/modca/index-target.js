@@ -40,9 +40,12 @@ export function nameText(text) {
  * @param {{id: string|null}|null} cp Code page in force (null: the default).
  * @param {Uint8Array} bytes Name bytes.
  * @param {boolean} [trim] Remove trailing blanks (for a padded 8-byte token only).
- * @returns {Promise<string>} Name text.
+ * @returns {Promise<string|null>} Name text, or null in a declared code page neoAFP cannot read.
  */
 async function decodeName(cp, bytes, trim = false) {
+  // A declared code page neoAFP cannot read gives no name: a guess would match another object
+  // (TLE test report on 2.0.5 finding 01).
+  if (cp && !cp.id && cp.number !== null && cp.number !== undefined) return null;
   const id = cp?.id ?? DEFAULT_CODE_PAGE;
   await loadCodePage(id);
   const text = decode(id, bytes);
@@ -75,7 +78,8 @@ export async function fqnText(file, row, triplets, types) {
  * with both forms).
  * @param {object} file File record.
  * @param {number} row Begin row.
- * @returns {Promise<string>} The name key.
+ * @returns {Promise<string|null>} The name key, or null in a declared code page neoAFP cannot
+ *   read (TLE test report on 2.0.5 finding 01).
  */
 export async function beginNameText(file, row) {
   // A Begin field's segments are its children, an Include Page's follow it (both one field).
@@ -88,10 +92,14 @@ export async function beginNameText(file, row) {
   let cp = inherited;
   for (const t of triplets) {
     if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
-    if (t.id === 0x02 && t.raw.length > 4 && t.raw[2] === 0x01 && t.raw[3] === 0x00) return `F:${await decodeName(cp, t.raw.subarray(4))}`;
+    if (t.id === 0x02 && t.raw.length > 4 && t.raw[2] === 0x01 && t.raw[3] === 0x00) {
+      const text = await decodeName(cp, t.raw.subarray(4));
+      return text === null ? null : `F:${text}`;
+    }
   }
   const own = triplets.find((t) => t.id === 0x01 && t.decoded);
-  return `T:${await decodeName(own ? codePageOf(own.decoded) : inherited, d.subarray(0, Math.min(8, d.length)), true)}`;
+  const token = await decodeName(own ? codePageOf(own.decoded) : inherited, d.subarray(0, Math.min(8, d.length)), true);
+  return token === null ? null : `T:${token}`;
 }
 
 /**
@@ -222,7 +230,9 @@ async function namesOfDocument(file, bdt) {
     for (const r of indexedObjects(file, bdt)) {
       // An Include Page goes by the name of the page it includes, among the pages.
       const kind = file.index.id[r] === IPG ? BPG : file.index.id[r];
-      const k = `${kind}:${await beginNameText(file, r)}`;
+      const text = await beginNameText(file, r);
+      if (text === null) continue; // unreadable: matches no reference
+      const k = `${kind}:${text}`;
       if (!map.has(k)) map.set(k, []);
       map.get(k).push(r);
     }
@@ -275,10 +285,10 @@ export async function objectsNamed(file, bdt, kind, name) {
  * without the key prefix).
  * @param {object} file File record.
  * @param {number} row Begin row.
- * @returns {Promise<string>} Name.
+ * @returns {Promise<string|null>} Name, or null in a declared code page neoAFP cannot read.
  */
 export async function beginDisplayName(file, row) {
-  return (await beginNameText(file, row)).slice(2);
+  return (await beginNameText(file, row))?.slice(2) ?? null;
 }
 
 /**

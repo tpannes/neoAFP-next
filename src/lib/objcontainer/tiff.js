@@ -233,7 +233,9 @@ export function readTiff(d, page = 1, { alpha = false } = {}) {
     if (!space) return fail(`TIFF PhotometricInterpretation ${photometric} not supported`);
     const keep = { gray: 1, rgb: 3, ycbcr: 3, lab: 3, cmyk: 4 }[space];
     if (step < keep) return fail(`TIFF with ${spp} samples per pel for ${space.toUpperCase()}`);
-    const rgba = toRgba({ width, height, space, planes: [step > keep ? firstSamples(data, width * height, step, keep) : data], interleaved: true });
+    // ICCLab values are relative to D50, the ICC profile connection space (code review on 2.0.6
+    // finding 12).
+    const rgba = toRgba({ width, height, space, planes: [step > keep ? firstSamples(data, width * height, step, keep) : data], interleaved: true, labD50: photometric === 9 });
     // Transparency (ExtraSamples 1 associated or 2 unassociated alpha) for the object types that
     // use it: alpha 0 is background, any other value foreground, without blending (AFPC TIFF Subset).
     const extra = tags.get(338)?.[0];

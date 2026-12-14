@@ -545,12 +545,21 @@ export function cpgidFromName(name) {
  */
 export function splitUtf8(bytes) {
   const out = [];
+  // Smallest code point of each sequence length: longer forms are invalid (overlong).
+  const least = [0, 0, 0x80, 0x800, 0x10000];
   for (let i = 0; i < bytes.length;) {
     const b = bytes[i];
-    const n = b < 0x80 ? 1 : b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 0;
-    if (!n || i + n > bytes.length) { out.push({ code: 0xfffd, length: 1 }); i++; continue; }
+    // Lead bytes X'C0'–X'F4' only; X'F5'–X'FF' would give code points beyond U+10FFFF (code
+    // review on 2.0.6 finding 11).
+    const n = b < 0x80 ? 1 : b > 0xf4 ? 0 : b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 0;
     let code = n === 1 ? b : b & (0xff >> (n + 1));
-    for (let k = 1; k < n; k++) code = (code << 6) | (bytes[i + k] & 0x3f);
+    let ok = n > 0 && i + n <= bytes.length;
+    for (let k = 1; ok && k < n; k++) {
+      ok = (bytes[i + k] & 0xc0) === 0x80;
+      code = (code << 6) | (bytes[i + k] & 0x3f);
+    }
+    if (ok && n > 1) ok = code >= least[n] && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    if (!ok) { out.push({ code: 0xfffd, length: 1 }); i++; continue; }
     out.push({ code, length: n });
     i += n;
   }

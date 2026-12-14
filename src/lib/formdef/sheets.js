@@ -118,8 +118,11 @@ export class SheetModel {
         group = back ? (groups.find((g) => g.side === 'back') ?? front) : front;
         partition = (slot % perSide) + 1;
       } else {
-        back = Math.floor(slot / perSide) === 1;
-        group = groups[slot % perSide] ?? groups[0];
+        // 1-up: one repeating group for the front side, for duplex one more for the back side, in
+        // either order (MO:DCA PGP semantics; code review on 2.0.6 finding 03).
+        back = slot === 1;
+        const front = groups.find((g) => g.side !== 'back') ?? groups[0];
+        group = back ? (groups.find((g) => g.side === 'back') ?? front) : front;
         partition = 1;
       }
       const side = back && sheet.back ? sheet.back : sheet.front;

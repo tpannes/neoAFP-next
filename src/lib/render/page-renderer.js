@@ -21,6 +21,7 @@ import { extendedColorSpec, colorSpecField } from './color-spec.js';
 import { findTestPrint } from './test-print.js';
 import { placeItems } from './transform.js';
 import { decodeIncludePage, findIncludedPage } from './include-page.js';
+import { logicalData, segmentedData, isContinuation } from '../meta/owner.js';
 
 const ID = {
   BAG: 0xd3a8c9, PGD: 0xd3a6af, PTD1: 0xd3a69b, PTD2: 0xd3b19b, MCF1: 0xd3b18a, MCF2: 0xd3ab8a,
@@ -28,6 +29,9 @@ const ID = {
   BIM: 0xd3a8fb, BGR: 0xd3a8bb, BBC: 0xd3a8eb, BOC: 0xd3a892, IOB: 0xd3afc3, BOG: 0xd3a8c7,
   OBD: 0xd3a66b, OBP: 0xd3ac6b, IPG: 0xd3afaf, BPG: 0xd3a8af, BMO: 0xd3a8df,
 };
+
+/** Map Image Object, Map Graphics Object, Map Bar Code Object, Map Container Data. */
+const MAP_FIELDS = new Set([0xd3abfb, 0xd3abbb, 0xd3abeb, 0xd3ab92]);
 
 /** Object types whose renderers are added by later tasks; registered with registerObjectRenderer. */
 const objectRenderers = new Map();
@@ -78,7 +82,7 @@ export async function encryptedItems(r, file, row, env, origin, areaOverride, en
   r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row],
     params: { file: file.path, reason: 'encrypted object (decryption is not supported)' } });
   // A Metadata Object is not presented: its alternate text is never shown (MO:DCA X'EA').
-  if (!enc.alternate || (file.index.id[row] === 0xd3a892 && decodeBeginName(await fieldData(file, row), 8).oid === OID_METADATA)) return [];
+  if (!enc.alternate || (file.index.id[row] === 0xd3a892 && decodeBeginName(await logicalData(file, row), 8).oid === OID_METADATA)) return [];
   const area = await readObjectArea(file, row, env, areaOverride);
   const rect = { x: origin.x + (area?.x ?? 0), y: origin.y + (area?.y ?? 0), width: area?.width ?? 1440, height: area?.height ?? 1440 };
   const a = enc.alternate;
@@ -239,14 +243,22 @@ export async function readObjectArea(file, objectRow, env, override = null) {
         area.unitX = fx;
         area.unitY = fy;
       }
-    } else if ((index.id[row] & 0xffff00) === 0xd3ab00) {
-      // Map Image/Graphics/Bar Code Object, Map Container Data: mapping option triplet.
+    } else if (MAP_FIELDS.has(index.id[row])) {
+      // Map Image/Graphics/Bar Code Object, Map Container Data: mapping option triplet, in each
+      // repeating group (2-byte length, then triplets). Not MCF-2 or MDR, which an environment
+      // group may also hold (code review on 2.0.6 finding 10).
       const d = await fieldData(file, row);
-      for (let p = 2; p + 2 < d.length;) {
-        const len = d[p];
-        if (len < 2) break;
-        if (d[p + 1] === 0x04) area.mappingOption = d[p + 2];
-        p += len;
+      for (let g = 0; g + 2 <= d.length;) {
+        const length = (d[g] << 8) | d[g + 1];
+        // A group length below 2 cannot be right: the rest is read as one group.
+        const end = length < 2 ? d.length : Math.min(d.length, g + length);
+        for (let p = g + 2; p + 2 < end;) {
+          const len = d[p];
+          if (len < 2) break;
+          if (d[p + 1] === 0x04) area.mappingOption = d[p + 2];
+          p += len;
+        }
+        g = end;
       }
     }
   }
@@ -507,12 +519,15 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
   }
   for (const row of childRows(index, groupRow)) {
     const id = index.id[row];
+    // A later segment of a segmented include is part of the field before it (code review on
+    // 2.0.6 finding 07).
+    if ((id === ID.IPS || id === ID.IPO || id === ID.IPG) && isContinuation(index, row)) continue;
     try {
       if (id === ID.BPT) {
         items.push(...await renderText(r, file, row, env, origin));
       } else if (id === ID.IPS || id === ID.IPO) {
         if (depth > 4) continue;
-        const inc = decodeInclude(await fieldData(file, row), id === ID.IPS ? 14 : 16);
+        const inc = decodeInclude(await segmentedData(file, row), id === ID.IPS ? 14 : 16);
         const type = id === ID.IPS ? 'pageSegment' : 'overlay';
         const entry = await r.catalog.lookup(type, inc.name, r.lookupContext, inc.fullName);
         const at = { x: origin.x + inc.x * env.kx, y: origin.y + inc.y * env.ky };
@@ -533,8 +548,8 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
       } else if (id === ID.IPG) {
         // Include Page in page state (T280): the included page becomes part of this page.
         if (depth > 4) continue;
-        const ipg = decodeIncludePage(await fieldData(file, row));
-        const pageRow = await findIncludedPage(file, ipg);
+        const ipg = decodeIncludePage(await segmentedData(file, row));
+        const pageRow = await findIncludedPage(file, ipg, row);
         if (pageRow === null) {
           r.missing('page', ipg.document ? `${ipg.document}/${ipg.name}` : ipg.name, file);
           items.push({ type: 'placeholder', rect: { x: origin.x, y: origin.y, width: 1440, height: 720 }, reason: 'missingResource', resourceName: ipg.name, resourceType: 'page', sourceField: row, fileId: file.id });

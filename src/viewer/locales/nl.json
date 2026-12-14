@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "‘{char}’ kan niet in codetabel {codePage} worden geschreven.",
     "edit.error.tooLong": "De tekst is {length} bytes lang; maximaal {max} bytes zijn toegestaan.",
     "edit.error.noOwner": "TLE's kunnen alleen worden toegevoegd aan paginagroepen, pagina's en documenten die al eigen TLE's hebben.",
+    "edit.error.openEnvironment": "De omgevingsgroep van de pagina heeft geen einde, dus er is geen veilige plek voor een nieuwe TLE.",
+    "edit.error.unresolvedOwner": "De pagina of paginagroep die deze indexregel noemt, is niet gevonden (de naam staat misschien in een codetabel die neoAFP niet kan lezen). Er kan geen TLE aan worden toegevoegd.",
     "edit.error.other": "De wijziging kon niet worden uitgevoerd: {message}",
     "tleEdit.menu": "Bewerken",
     "tleEdit.setValue": "Waarde instellen …",

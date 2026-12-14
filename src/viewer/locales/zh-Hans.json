@@ -723,6 +723,8 @@
     "edit.error.notEncodable": "“{char}”无法以代码页 {codePage} 写入。",
     "edit.error.tooLong": "文本长 {length} 字节，最多允许 {max} 字节。",
     "edit.error.noOwner": "只能向页面组、页面以及已有自身 TLE 的文档添加 TLE。",
+    "edit.error.openEnvironment": "页面的环境组没有结束，因此没有可靠的位置放置新的 TLE。",
+    "edit.error.unresolvedOwner": "找不到此索引项指定的页面或页面组（其名称可能使用了 neoAFP 无法读取的代码页）。无法向其添加 TLE。",
     "edit.error.other": "无法进行更改：{message}",
     "tleEdit.menu": "编辑",
     "tleEdit.setValue": "设置值…",

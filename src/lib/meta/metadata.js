@@ -21,7 +21,7 @@ import { parseTagging, resolveTagging } from './afp-tagging.js';
 import { parseIccProfile, embeddedProfile, jpegSegments, pngChunks, tiffTag } from './icc.js';
 import { parseCmr, PROCESSING_MODES, SCOPES } from './cmr.js';
 import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
-import { enclosingPage, beginName, inheritedCodePage, codePageOf, BRS, BDT, BMO } from './owner.js';
+import { enclosingPage, beginName, inheritedCodePage, codePageOf, logicalData, isContinuation, BRS, BDT, BMO } from './owner.js';
 
 const BOC = 0xd3a892;
 const OCD = 0xd3ee92;
@@ -74,7 +74,8 @@ const IMAGE_FORMATS = new Set(['jpeg', 'png', 'tiff']);
  */
 async function containerAt(file, row) {
   const { index } = file;
-  const data = await fieldData(file, row);
+  // All segments of a segmented Begin field (code review on 2.0.6 finding 01).
+  const data = await logicalData(file, row);
   const begin = decodeBeginName(data, 8);
   const parent = index.parent[row];
   const resourceName = parent >= 0 && index.id[parent] === BRS ? await beginName(file, parent) : begin.name;
@@ -91,7 +92,8 @@ async function containerAt(file, row) {
 async function containers(file) {
   const out = [];
   for (let row = 0; row < file.index.count; row++) {
-    if (file.index.id[row] === BOC) out.push(await containerAt(file, row));
+    // Later segments of a segmented Begin are part of the first one.
+    if (file.index.id[row] === BOC && !isContinuation(file.index, row)) out.push(await containerAt(file, row));
   }
   return out;
 }
@@ -234,7 +236,7 @@ export async function readXmpPackets(file, report) {
 export async function readFieldXmp(file, row, report) {
   const { index } = file;
   if (row < 0 || row >= index.count) return [];
-  const isMo = async (r) => index.id[r] === BOC && decodeBeginName(await fieldData(file, r), 8).oid === OID_METADATA;
+  const isMo = async (r) => index.id[r] === BOC && !isContinuation(index, r) && decodeBeginName(await logicalData(file, r), 8).oid === OID_METADATA;
   const rows = new Set();
   const addMos = async (owner) => {
     for (const r of childRows(index, owner)) {

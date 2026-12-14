@@ -47,6 +47,7 @@ import { sourceText, FONT_TYPES_ORDER } from './filter.js';
 import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
 import { lookupField } from '../modca/registry/index.js';
 import { readCodedFont } from '../foca/coded-font.js';
+import { logicalData } from '../meta/owner.js';
 
 /**
  * Content kinds of overlays and page segments by the short name of the field that holds them
@@ -110,7 +111,7 @@ function inResourceGroup(index, row) {
 async function containerInfo(file, row) {
   const { index } = file;
   const ocd = childRows(index, row).filter((r) => index.id[r] === OCD);
-  const begin = decodeBeginName(await fieldData(file, row), 8);
+  const begin = decodeBeginName(await logicalData(file, row), 8);
   return {
     head: ocd.length ? await fieldData(file, ocd[0]) : new Uint8Array(0),
     length: ocd.reduce((n, r) => n + index.dataLength[r], 0),
@@ -332,7 +333,24 @@ async function describeContent(r, file, row) {
     }
     const format = containerFormat(info.head, info.oid);
     r._format = format;
-    const icc = info.head.length >= 132 ? parseIccProfile(info.head.length >= info.length ? info.head : (await readContainer(file, row)).bytes) : null;
+    // An ICC profile may be split into small data fields: its header (132 bytes) is then joined
+    // from the first ones before the whole profile is read (code review on 2.0.7 F-10).
+    let head = info.head;
+    if (head.length < 132 && info.length >= 132 && format === 'other') {
+      const parts = [];
+      let n = 0;
+      for (const r of childRows(file.index, row)) {
+        if (file.index.id[r] !== OCD || n >= 132) continue;
+        const d = await fieldData(file, r);
+        parts.push(d);
+        n += d.length;
+      }
+      head = new Uint8Array(n);
+      let at = 0;
+      for (const d of parts) { head.set(d, at); at += d.length; }
+    }
+    const icc = head.length >= 132 && parseIccProfile(head)
+      ? parseIccProfile(info.head.length >= info.length ? info.head : (await readContainer(file, row)).bytes) : null;
     if (format === 'other' && icc) {
       r.type = 'iccProfile';
       r.encoding = icc.colorSpace;

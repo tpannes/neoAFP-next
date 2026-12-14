@@ -28,6 +28,7 @@ import { decodeRl4 } from './decoders/rl4.js';
 import { toRgba } from './color.js';
 import { registerObjectRenderer, readObjectArea } from '../render/page-renderer.js';
 import { jbig2Embedded, jbig2PageSize } from '../objcontainer/image-pdf.js';
+import { jpegSegments, isFrameMarker } from '../objcontainer/jpeg-markers.js';
 import { iocaPixelSpace } from '../resources/color-model.js';
 import { NAMED_COLORS, extendedColor } from '../ptoca/ptoca.js';
 import { ocaColorSpec, extendedColorSpec, colorSpecField } from '../render/color-spec.js';
@@ -350,12 +351,13 @@ export function tileSetColor(body) {
  */
 export function iddBilevelColor(idd) {
   let found = null;
-  for (let pos = 9; idd && pos + 2 <= idd.length; pos += 2 + idd[pos + 1]) {
-    const body = idd.subarray(pos + 2, pos + 2 + idd[pos + 1]);
-    if (idd[pos] === 0xf6 && body.length >= 4) {
+  // The fields as selfDefiningFields reads them: long X'FE' codes have a two-byte length (code
+  // review on 2.0.5 F-15).
+  for (const { code, body } of idd ? selfDefiningFields(idd.subarray(9)) : []) {
+    if (code === 0xf6 && body.length >= 4) {
       const v = u(body, 2, 2);
       if (NAMED_COLORS[v]) found = { color: NAMED_COLORS[v], spec: ocaColorSpec(v) };
-    } else if (idd[pos] === 0xf4 && body.length >= 11) {
+    } else if (code === 0xf4 && body.length >= 11) {
       const color = extendedColor(body);
       if (color) found = { color, spec: extendedColorSpec(body) };
     }
@@ -580,13 +582,8 @@ export function fillUnknownSizes(image) {
  * @returns {{width: number, height: number}|null} Size, or null without a frame header.
  */
 function jpegFrameSize(d) {
-  for (let pos = 2; pos + 8 < d.length;) {
-    if (d[pos] !== 0xff) { pos++; continue; }
-    const marker = d[pos + 1];
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: u(d, pos + 7, 2), height: u(d, pos + 5, 2) };
-    pos += 2 + u(d, pos + 2, 2);
-  }
-  return null;
+  const frame = jpegSegments(d).find((s) => isFrameMarker(s.marker) && s.data.length >= 5);
+  return frame ? { width: u(frame.data, 3, 2), height: u(frame.data, 1, 2) } : null;
 }
 
 /**

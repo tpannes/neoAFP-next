@@ -141,7 +141,9 @@ export async function scanFields(source, visit, options = {}) {
     const flags = buf[j + 6];
     let header = 9;
     if (flags & FLAG_EXTENSION) {
-      const extLen = buf[j + 9];
+      // A field too short to hold the extension length has no extension data (code review on
+      // 2.0.5 F-12).
+      const extLen = total > 9 ? buf[j + 9] : 1;
       header += Math.max(extLen, 1);
     }
     let pad = 0;

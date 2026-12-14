@@ -262,17 +262,37 @@ export async function ownerOf(file, row, read = (r) => fieldData(file, r)) {
  */
 export const INVARIANT_640 = new Set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 +<=>%&*"\'(),_-./:;?');
 
-/** Character sets neoAFP can check (640) or that allow every character of the code page. */
+/**
+ * The characters of IBM's Latin-1 character set GCSGID 697: the printable characters of ISO
+ * 8859-1 (U+0020–U+007E, U+00A0–U+00FF). It has no euro sign (that is GCSGID 695; code review on
+ * 2.0.5 F-01, TLE test report on 2.0.5 finding 03).
+ * @param {string} c One character.
+ * @returns {boolean} True if GCSGID 697 has it.
+ */
+const inLatin1 = (c) => (c >= ' ' && c <= '~') || (c >= '\u00a0' && c <= '\u00ff');
+
+/** Character sets neoAFP checks (640, 697) or that allow every character of the code page. */
 export const CHECKED_CHARACTER_SETS = new Set([640, 697, 0xffff]);
 
 /**
- * The first character of a text that the declared character set does not allow (only GCSGID
- * 640 is known; test report 8 finding 02).
+ * The first character of a text that the declared character set does not allow (GCSGID 640 and
+ * 697 are known; test report 8 finding 02).
  * @param {{gcsgid?: number}|null} cp Code page in force.
  * @param {string} text Text.
  * @returns {string|null} The character, or null.
  */
 export function outsideCharacterSet(cp, text) {
-  if (cp?.gcsgid !== 640) return null;
-  return [...text].find((c) => !INVARIANT_640.has(c)) ?? null;
+  if (cp?.gcsgid === 640) return [...text].find((c) => !INVARIANT_640.has(c)) ?? null;
+  if (cp?.gcsgid === 697) return [...text].find((c) => !inLatin1(c)) ?? null;
+  return null;
+}
+
+/**
+ * Tells whether a code page declares a character set neoAFP cannot check text against.
+ * @param {{gcsgid?: number}|null} cp Code page in force.
+ * @returns {boolean} True for a GCSGID other than 640, 697 and X'FFFF' (and not the CCSID form).
+ */
+export function uncheckedCharacterSet(cp) {
+  const g = cp?.gcsgid;
+  return g !== undefined && g !== null && g !== 0 && !CHECKED_CHARACTER_SETS.has(g);
 }

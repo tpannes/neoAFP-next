@@ -20,6 +20,8 @@ import { isDib, isPcx, readDib, readPcx, rasterHeader } from './raster-formats.j
 import { svgText, svgSize, svgFontFamilies, withSvgFonts, withoutSystemLanguage } from './svg.js';
 import { readFontNames } from '../foca/opentype.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
+import { logicalData } from '../meta/owner.js';
+import { jpegSegments, isFrameMarker } from './jpeg-markers.js';
 import { imagePixelSpace } from '../resources/color-model.js';
 import { colorSpecField } from '../render/color-spec.js';
 
@@ -62,7 +64,7 @@ export function containerFormat(d, oid = null) {
  * @returns {Promise<{format: string, oid: string|null, bytes: Uint8Array}>} Container content.
  */
 export async function readContainer(file, row) {
-  const begin = decodeBeginName(await fieldData(file, row), 8);
+  const begin = decodeBeginName(await logicalData(file, row), 8);
   // Only the container's own data: Metadata Objects inside it (MO:DCA Figures 54 and 55) are
   // object containers of their own, with their own OCD fields.
   const own = (await collectFields(file, row, new Set([OCD]))).filter((f) => file.index.parent[f.row] === row);
@@ -96,22 +98,15 @@ export function imageHeader(d, format) {
   if (format === 'jpeg') {
     let xRes = 96;
     let yRes = 96;
-    let pos = 2;
-    while (pos + 4 < d.length) {
-      if (d[pos] !== 0xff) { pos++; continue; }
-      const marker = d[pos + 1];
-      const len = u(d, pos + 2, 2);
-      if (marker === 0xe0 && String.fromCharCode(...d.subarray(pos + 4, pos + 8)) === 'JFIF') {
-        const unit = d[pos + 11];
-        const xd = u(d, pos + 12, 2);
-        const yd = u(d, pos + 14, 2);
+    for (const { marker, data } of jpegSegments(d)) {
+      if (marker === 0xe0 && data.length >= 12 && String.fromCharCode(...data.subarray(0, 4)) === 'JFIF') {
+        const unit = data[7];
+        const xd = u(data, 8, 2);
+        const yd = u(data, 10, 2);
         if (unit === 1 && xd) { xRes = xd; yRes = yd; }
         if (unit === 2 && xd) { xRes = xd * 2.54; yRes = yd * 2.54; }
       }
-      if ((marker >= 0xc0 && marker <= 0xcf) && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-        return { width: u(d, pos + 7, 2), height: u(d, pos + 5, 2), xRes, yRes };
-      }
-      pos += 2 + len;
+      if (isFrameMarker(marker) && data.length >= 5) return { width: u(data, 3, 2), height: u(data, 1, 2), xRes, yRes };
     }
   }
   return null;

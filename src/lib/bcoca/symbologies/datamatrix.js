@@ -246,7 +246,7 @@ function dataCodewords(segments, o) {
  * @returns {Int32Array} Per module: 8 × codeword index + bit (bit 0 = most significant), or
  *   -1 = light and -2 = dark for the fixed corner pattern.
  */
-function placement(nrow, ncol) {
+export function placement(nrow, ncol) {
   const a = new Int32Array(nrow * ncol).fill(-3);
   const mod = (row, col, chr, bit) => {
     if (row < 0) { row += nrow; col += 4 - ((nrow + 4) % 8); }
@@ -360,9 +360,13 @@ export function dataMatrix(segments, o = {}) {
   const B = size.blocks;
   const eccPerBlock = size.ecc / B;
   const all = data.concat(new Array(size.ecc).fill(0));
+  // In 144 × 144 the error correction codewords start with the two shorter blocks (blocks 9 and
+  // 10 of ISO/IEC 16022; code review on 2.0.7 F-02).
+  const shift = size.rows === 144 && size.cols === 144 ? 2 : 0;
   for (let blk = 0; blk < B; blk++) {
     const part = data.filter((_, i) => i % B === blk);
-    rsEncode(part, eccPerBlock, DATA_MATRIX_RS).forEach((e, k) => { all[size.data + blk + k * B] = e; });
+    const slot = (blk + shift) % B;
+    rsEncode(part, eccPerBlock, DATA_MATRIX_RS).forEach((e, k) => { all[size.data + slot + k * B] = e; });
   }
   const vr = Math.round(size.rows / (size.rh + 2));
   const hr = Math.round(size.cols / (size.rw + 2));

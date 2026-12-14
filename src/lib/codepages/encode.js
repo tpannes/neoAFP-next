@@ -17,7 +17,7 @@ import { loadCodePage, decode, isSingleByte, mbcsTable, unpackPairs } from './in
 const encodeMaps = new Map();
 
 /** Mixed single/double-byte EBCDIC code pages (shift-out/shift-in). */
-const MIXED_EBCDIC = new Set(['ebcdic-930', 'ebcdic-939', 'ebcdic-1390', 'ebcdic-1399', 'ebcdic-935', 'ebcdic-1388']);
+export const MIXED_EBCDIC = new Set(['ebcdic-930', 'ebcdic-939', 'ebcdic-1390', 'ebcdic-1399', 'ebcdic-935', 'ebcdic-1388']);
 /** Pure double-byte EBCDIC code pages. */
 const DOUBLE_EBCDIC = new Set(['ebcdic-300']);
 /** ASCII-based code pages with two-byte characters (lead byte ≥ X'81'). */
@@ -105,7 +105,9 @@ function reverseTable(id) {
         if ([...c].length === 1 && c !== '�' && !t.one.has(c) && !t.two.has(c)) t.two.set(c, (hi << 8) | lo);
         // A two-byte character that stands for two code points (CCSID 1390/1399: kana with a
         // combining mark; test report 8 finding 17, code review F-14).
-        else if ([...c].length === 2 && !c.includes('�') && !t.multi.has(c)) t.multi.set(c, (hi << 8) | lo);
+        // Only EBCDIC double-byte characters: in ASCII-based code pages two single bytes decode
+        // to two characters too (code review on 2.0.5 F-11).
+        else if ((MIXED_EBCDIC.has(id) || DOUBLE_EBCDIC.has(id)) && [...c].length === 2 && !c.includes('�') && !t.multi.has(c)) t.multi.set(c, (hi << 8) | lo);
       }
     }
   }

@@ -377,8 +377,8 @@ function buildAztec(bsd, bsa) {
     const head = ai >= 100 ? [ai - 100] : [...String(ai).padStart(2, '0')].map((c) => c.charCodeAt(0));
     tokens = [...head, AZTEC_FNC1, ...tokens];
   }
-  const sa = structuredAppend(sp[6] ?? 0, sp[7] ?? 0);
-  if (sa && sa.total > 26) throw new BarcodeDataError(`invalid number of structured append symbols ${sa.total}`, 'EC-0F04');
+  // Aztec Code: 2–26 symbols (BCOCA Table 21; code review on 2.0.6 finding 05).
+  const sa = structuredAppend(sp[6] ?? 0, sp[7] ?? 0, 26);
   const idLength = sp[8] ?? 0;
   const id = [...(ebcdic ? ebcdicToLatin1(sp.subarray(9, 9 + idLength)) : sp.subarray(9, 9 + idLength))];
   return aztec(tokens, {
@@ -420,8 +420,7 @@ function buildMaxiCode(bsd, bsa) {
   const sp = bsa.special;
   const flags = sp[0] ?? 0;
   const data = flags & 0x80 ? ebcdicToLatin1(bsa.data) : bsa.data;
-  const sa = structuredAppend(sp[2] ?? 0, sp[3] ?? 0);
-  if (sa && sa.total > 8) throw new BarcodeDataError(`invalid number of structured append symbols ${sa.total}`, 'EC-0F04');
+  const sa = structuredAppend(sp[2] ?? 0, sp[3] ?? 0, 8);
   return maxiCode(eciTokens(eciSegments(data, !(flags & 0x40))), { mode: sp[1] ?? 4, structured: sa });
 }
 
@@ -448,15 +447,17 @@ function buildPdf417(bsd, bsa) {
 const QR_CONVERSION = { 0x01: 'ebcdic-500', 0x02: 'ebcdic-1390', 0x03: 'ebcdic-1399' };
 
 /**
- * Reads the structured append values shared by Data Matrix and QR Code.
+ * Reads the structured append values of a two-dimensional symbol.
  * @param {number} index Sequence indicator.
  * @param {number} total Total symbols.
+ * @param {number} [maxTotal] Most symbols the symbology allows (Data Matrix and QR Code 16,
+ *   Aztec Code 26).
  * @returns {{index: number, total: number}|null} Values, or null if not structured append.
  */
-function structuredAppend(index, total) {
+function structuredAppend(index, total, maxTotal = 16) {
   if (!index && !total) return null;
   if (!index || !total) throw new BarcodeDataError('structured append needs both sequence indicator and total', 'EC-0F03');
-  if (total < 2 || total > 16) throw new BarcodeDataError(`invalid number of structured append symbols ${total}`, 'EC-0F04');
+  if (total < 2 || total > maxTotal) throw new BarcodeDataError(`invalid number of structured append symbols ${total}`, 'EC-0F04');
   if (index > total) throw new BarcodeDataError(`sequence indicator ${index} is larger than the total ${total}`, 'EC-0F02');
   return { index, total };
 }

@@ -247,7 +247,7 @@ export async function collectTles(file, report) {
     // The owner's name as the index sees it: its replacing name, from all its segments, in its
     // code page (test report 7 finding 8).
     if (owner.ownerRef !== null && owner.ownerRef !== undefined && owner.ownerRef >= 0 && (owner.ownerType === 'page' || owner.ownerType === 'pageGroup')) {
-      if (!ownerNames.has(owner.ownerRef)) ownerNames.set(owner.ownerRef, await beginDisplayName(file, owner.ownerRef));
+      if (!ownerNames.has(owner.ownerRef)) ownerNames.set(owner.ownerRef, (await beginDisplayName(file, owner.ownerRef)) ?? await beginName(file, owner.ownerRef));
       owner = { ...owner, ownerName: ownerNames.get(owner.ownerRef) };
     }
     store.add({ row, inIndex, ...owner, sequence: t.sequence, level: t.level, nameCp: t.nameCp, valueCp: t.valueCp, nameBytes: t.nameBytes, valueBytes: t.valueBytes });

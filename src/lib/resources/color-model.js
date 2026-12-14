@@ -7,12 +7,13 @@
  *   bands CMYK, 3 bands RGB);
  * - JPEG (number of components in the frame header: 3 RGB/YCbCr, 4 CMYK/YCCK), PNG (color
  *   types 2, 3 and 6), GIF (always a color palette), TIFF (PhotometricInterpretation 2 RGB,
- *   5 CMYK, 6 YCbCr);
+ *   3 palette, 5 CMYK, 6 YCbCr);
  * - ICC profiles by the data color space in the profile header ('RGB ', 'CMYK').
  */
 
 import { selfDefiningFields } from '../ioca/ioca.js';
 import { rasterHeader } from '../objcontainer/raster-formats.js';
+import { jpegSegments, isFrameMarker } from '../objcontainer/jpeg-markers.js';
 
 /** IDE Structure color space codes (IOCA Reference) → color model. */
 const IDE_FORMATS = { 0x01: 'rgb', 0x02: 'rgb', 0x04: 'cmyk', 0x12: 'rgb' };
@@ -68,16 +69,9 @@ function jpegColorModel(d) {
  * @returns {number|null} 1 (gray), 3 (RGB/YCbCr), 4 (CMYK/YCCK), or null when not found.
  */
 function jpegComponents(d) {
-  let pos = 2;
-  while (pos + 9 < d.length) {
-    if (d[pos] !== 0xff) { pos++; continue; }
-    const marker = d[pos + 1];
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-      return d[pos + 9];
-    }
-    pos += 2 + ((d[pos + 2] << 8) | d[pos + 3]);
-  }
-  return null;
+  // The shared marker reader: fill bytes and markers without length (code review on 2.0.7 F-10).
+  const frame = jpegSegments(d).find((s) => isFrameMarker(s.marker) && s.data.length >= 6);
+  return frame ? frame.data[5] : null;
 }
 
 /**
@@ -87,7 +81,8 @@ function jpegComponents(d) {
  */
 function tiffColorModel(d) {
   const value = tiffPhotometric(d);
-  return value === 2 || value === 6 ? 'rgb' : value === 5 ? 'cmyk' : null;
+  // Palette images (3) are RGB colors, like PNG palettes (code review on 2.0.7 F-10).
+  return value === 2 || value === 3 || value === 6 ? 'rgb' : value === 5 ? 'cmyk' : null;
 }
 
 /**
@@ -123,7 +118,7 @@ export function imagePixelSpace(d, format) {
   if (format === 'gif') return 'rgb';
   if (format === 'png') return d.length <= 25 ? null : [2, 3, 6].includes(d[25]) ? 'rgb' : [0, 4].includes(d[25]) ? 'gray' : null;
   if (format === 'jpeg') return { 1: 'gray', 3: 'rgb', 4: 'cmyk' }[jpegComponents(d)] ?? null;
-  if (format === 'tiff') return { 0: 'gray', 1: 'gray', 2: 'rgb', 3: 'rgb', 5: 'cmyk', 6: 'rgb', 8: 'lab' }[tiffPhotometric(d)] ?? null;
+  if (format === 'tiff') return { 0: 'gray', 1: 'gray', 2: 'rgb', 3: 'rgb', 5: 'cmyk', 6: 'rgb', 8: 'lab', 9: 'lab' }[tiffPhotometric(d)] ?? null;
   if (format === 'dib' || format === 'pcx') return rasterHeader(d, format) && !rasterHeader(d, format).bilevel ? 'rgb' : null;
   return null;
 }

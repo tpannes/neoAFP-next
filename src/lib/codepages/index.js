@@ -38,6 +38,7 @@ const OTHERS = [
   ['shift-jis', 'Shift-JIS (Japanese)', 'ascii', 'shift_jis'],
   // IBM's Japanese PC code pages differ from Microsoft's Shift-JIS in characters and in which
   // two-byte sequences are valid (test report 8 finding 01); tables from the IBM converters.
+  ['ibm-932', 'IBM-932 (Japanese, Shift-JIS based)', 'ascii', null],
   ['ibm-942', 'IBM-942 (Japanese, Shift-JIS based)', 'ascii', null],
   ['ibm-943', 'IBM-943 (Japanese, Shift-JIS based)', 'ascii', null],
   ['gbk', 'GBK (Simplified Chinese)', 'ascii', 'gbk'],
@@ -70,7 +71,7 @@ const CATALOG = new Map([
 /** CCSIDs / code page numbers that name a non-EBCDIC code page. */
 const CCSID_ALIASES = new Map([
   [367, 'us-ascii'], [819, 'iso-8859-1'], [923, 'iso-8859-15'], [1252, 'ibm-1252'], [5348, 'windows-1252'],
-  [932, 'shift-jis'], [942, 'ibm-942'], [943, 'ibm-943'], [1386, 'gbk'], [1392, 'gb18030'],
+  [932, 'ibm-932'], [942, 'ibm-942'], [943, 'ibm-943'], [1386, 'gbk'], [1392, 'gb18030'],
   [5488, 'gb18030'], [1208, 'utf-8'], [1200, 'utf-16be'], [13488, 'ucs-2be'], [17584, 'utf-16be'],
   [1202, 'utf-16le'],
 ]);
@@ -265,7 +266,7 @@ export async function loadCodePage(id) {
   let fn;
   if (info.kind === 'ebcdic') {
     fn = ebcdicDecoder(await import(`./tables/${id}.js`));
-  } else if (id === 'ibm-942' || id === 'ibm-943') {
+  } else if (id === 'ibm-932' || id === 'ibm-942' || id === 'ibm-943') {
     const table = await import(`./tables/${id}.js`);
     mbcsTables.set(id, table);
     fn = mbcsDecoder(table);

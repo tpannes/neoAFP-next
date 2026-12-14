@@ -141,6 +141,9 @@ function stuff(bits, size) {
     for (let j = 0; j < size; j++) if (i + j >= bits.length || bits[i + j]) w |= 1 << (size - 1 - j);
     if ((w & mask) === mask) { words.push(w & mask); i--; } else if ((w & mask) === 0) { words.push(w | 1); i--; } else words.push(w);
   }
+  // An empty message still needs one data word (the mode message counts words minus one): pad
+  // bits, stuffed like any word of ones (code review on 2.0.7 F-03).
+  if (!words.length) words.push(mask);
   return words;
 }
 

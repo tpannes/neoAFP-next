@@ -12,9 +12,11 @@
  */
 
 import { ebcdicName, u } from '../modca/bytes.js';
-import { fieldData, collectFields } from '../modca/access.js';
+import { collectFields } from '../modca/access.js';
 import { decodeBeginName, fontLinks } from '../modca/structures.js';
-import { isFontOid } from '../objcontainer/object-types.js';
+import { isFontOid, OID_TRUETYPE_COLLECTION } from '../objcontainer/object-types.js';
+import { logicalData } from '../meta/owner.js';
+import { readFontNames } from '../foca/opentype.js';
 
 /** Begin field category → resource type. */
 const BEGIN_TYPE = new Map([
@@ -29,6 +31,7 @@ const RESOURCE_KINDS = new Set(['pageSegment', 'overlay', 'fontCharacterSet', 'c
 
 const BRG = 0xd3a8c6;
 const BRS = 0xd3a8ce;
+const OCD = 0xd3ee92;
 const FNC = 0xd3a789;
 const IID = 0xd3a67b;
 const IDD = 0xd3a6fb;
@@ -125,7 +128,8 @@ export class ResourceCatalog {
         // Resource libraries are searched by member (file) name — used when it is a valid AFP name
         // (1–8 characters A–Z, 0–9, @, #, $) —; the name in the Begin field can differ (e.g. a file C0ABC123.CHS that holds Begin Font C0ABC12I) and is kept as
         // an additional lookup name.
-        const begin = await fieldData(file, row);
+        // All segments of a segmented Begin (code review on 2.0.7 F-04).
+        const begin = await logicalData(file, row);
         const internal = ebcdicName(begin);
         const member = stem(file.name);
         const name = /^[A-Z0-9@#$]{1,8}$/.test(member) ? member : internal || member;
@@ -154,15 +158,19 @@ export class ResourceCatalog {
    */
   async #addInline(file, brsRow) {
     const { index } = file;
-    const brs = await fieldData(file, brsRow);
+    // All segments of segmented Begin fields: their triplets may continue in later segments (code
+    // review on 2.0.7 F-04).
+    const brs = await logicalData(file, brsRow);
     const info = decodeBeginName(brs, 10);
     const inner = index.children(brsRow).find((r) => (index.id[r] >> 8) === 0xd3a8 && BEGIN_TYPE.has(index.id[r] & 0xff));
     if (inner === undefined) return;
     let type = BEGIN_TYPE.get(index.id[inner] & 0xff);
     let name = info.name;
     let displayName = null;
+    let collection = false;
     if (type === 'objectContainer') {
-      const oc = decodeBeginName(await fieldData(file, inner), 8);
+      const oc = decodeBeginName(await logicalData(file, inner), 8);
+      collection = oc.oid === OID_TRUETYPE_COLLECTION || info.oid === OID_TRUETYPE_COLLECTION;
       if (isFontOid(oc.oid) || isFontOid(info.oid)) {
         type = 'truetypeFont';
         displayName = info.fullName ?? oc.fullName ?? name;
@@ -171,7 +179,7 @@ export class ResourceCatalog {
         name = name || oc.name;
       }
     }
-    const innerData = await fieldData(file, inner);
+    const innerData = await logicalData(file, inner);
     if (!name) name = ebcdicName(innerData);
     // Full names (FQN type X'01' on the Begin Resource or the resource's Begin field) are lookup
     // names too, so that references with long names find the right one of several resources
@@ -184,6 +192,21 @@ export class ResourceCatalog {
     // Linked fonts of a TrueType/OpenType font (FQN X'7E' on the BRS), by base font name.
     const links = type === 'truetypeFont' ? fontLinks(brs, 10) : null;
     const extra = links?.size ? { links } : {};
+    const where = file.kind === 'document' ? { origin: 'inline', documentFileId: file.id } : { origin: file.source };
+    // A font collection holds several fonts, each found by its full name (the BRS names them by
+    // FQN X'6E'; G544-5876-02), like a collection file (code review on 2.0.7 F-04).
+    if (type === 'truetypeFont' && collection) {
+      const parts = await collectFields(file, inner, new Set([OCD]));
+      const bytes = new Uint8Array(parts.reduce((n, p) => n + p.data.length, 0));
+      let at = 0;
+      for (const p of parts) { bytes.set(p.data, at); at += p.data.length; }
+      let fonts = [];
+      try { fonts = readFontNames(bytes).filter((f) => f.fullName); } catch { fonts = []; }
+      for (const font of fonts) {
+        this.#add({ type, name: font.fullName.toUpperCase(), displayName: font.fullName, fileId: file.id, beginRow: inner, fontIndex: font.index, ...where, ...extra });
+      }
+      if (fonts.length) return;
+    }
     if (file.kind === 'document') this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: 'inline', documentFileId: file.id, ...extra });
     else this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: file.source, ...extra });
   }

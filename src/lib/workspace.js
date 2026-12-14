@@ -36,6 +36,7 @@ import './goca/goca.js';
 import './bcoca/bcoca.js';
 import { containerPixels, readContainer, BEGIN_OBJECT_CONTAINER } from './objcontainer/object-container.js';
 import { fieldData, childRows } from './modca/access.js';
+import { isContinuation } from './meta/owner.js';
 import { decodePGD } from './modca/structures.js';
 import { getTree as treeOf, treePath } from './modca/tree.js';
 import { locate as locateField } from './modca/locate.js';
@@ -106,7 +107,8 @@ const TLE_ID = 0xd3a090;
  */
 function countIds(index, id) {
   let n = 0;
-  for (let r = 0; r < (index?.count ?? 0); r++) if (index.id[r] === id) n++;
+  // Later segments of a segmented field are part of the first one (code review on 2.0.7 F-09).
+  for (let r = 0; r < (index?.count ?? 0); r++) if (index.id[r] === id && !isContinuation(index, r)) n++;
   return n;
 }
 
@@ -760,7 +762,11 @@ export class Workspace {
         let pendingImm = false;
         for (let row = 0; row < index.count; row++) {
           const id = index.id[row];
-          if (id === 0xd3abcc) {
+          // Not an IMM of a document kept in a resource group (TLE test report on 2.0.5 f. 13).
+          let inResources = false;
+          if (id === 0xd3abcc) for (let p = index.parent[row]; p >= 0 && !inResources; p = index.parent[p]) inResources = index.id[p] === 0xd3a8c6;
+          // A later segment of a segmented IMM is part of the first one (code review on 2.0.7 F-09).
+          if (id === 0xd3abcc && !inResources && !isContinuation(index, row)) {
             current = ebcdicName(await fieldData(file, row));
             pendingImm = true;
           } else if (row === index.pages[nextPage]) {
@@ -841,7 +847,7 @@ export class Workspace {
     const file = this.#document(documentId);
     const { index } = file;
     const documents = [];
-    for (let r = 0; r < index.count; r++) if (index.id[r] === BDT_ID) documents.push(ebcdicName(await fieldData(file, r), 0, 8));
+    for (let r = 0; r < index.count; r++) if (index.id[r] === BDT_ID && !isContinuation(index, r)) documents.push(ebcdicName(await fieldData(file, r), 0, 8));
     const nops = await countNops(file);
     const missing = this.diagnostics.list({ fileId: file.id }).filter((d) => d.code === 'missingResource').map((d) => d.params.name);
     return {

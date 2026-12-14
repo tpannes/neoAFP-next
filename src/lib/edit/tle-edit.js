@@ -35,11 +35,15 @@ import { loadCodePage, decode, ccsidOfId } from '../codepages/index.js';
 import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
-import { codePageWithin, codePageOf, inheritedCodePage, outsideCharacterSet } from '../meta/owner.js';
+import { codePageWithin, codePageOf, inheritedCodePage, outsideCharacterSet, logicalData } from '../meta/owner.js';
 import { lastSegment, firstSegment } from '../modca/field-index.js';
+import { isWellFormed } from '../codepages/well-formed.js';
+import { decodeBeginName } from '../modca/structures.js';
+import { OID_METADATA } from '../objcontainer/object-types.js';
 
 const TLE = 0xd3a090;
 const BAG = 0xd3a8c9;
+const BOC = 0xd3a892;
 const BNG = 0xd3a8ad;
 const BPG = 0xd3a8af;
 const BDT = 0xd3a8a8;
@@ -125,22 +129,9 @@ export function cellTles(ctx, row, name) {
  * @throws {NotAllowedError} Reason `damagedValue`.
  */
 async function checkReadable(bytes, codePage, offset) {
-  await loadCodePage(codePage);
-  // Damaged: bytes the code page has no character for (shown as U+FFFD). Another valid form of
-  // the same characters is fine (test report 8 finding 06: X'EEEF' and X'FA40' are both "ⅰ" in
-  // IBM-943; split shift-out runs in CCSID 930). A U+FFFD the file really encodes (UTF-8
-  // X'EFBFBD') is no damage: such bytes read back the same.
-  const text = decode(codePage, bytes);
-  let damaged = false;
-  if (text.includes('\ufffd')) {
-    let again = null;
-    try {
-      again = await encodeText(codePage, text);
-    } catch {
-      again = null;
-    }
-    damaged = !again || again.length !== bytes.length || again.some((x, k) => x !== bytes[k]);
-  }
+  // Damaged: bytes the code page does not define (U+FFFD), lone surrogates, unbalanced shift
+  // codes. Another valid form of the same characters is fine (report 8 finding 06).
+  const damaged = !(await isWellFormed(codePage, bytes));
   if (damaged) {
     const e = new NotAllowedError(`the TLE at ${offset} has bytes ${codePage} cannot read; it can only be deleted`, 'damagedValue');
     e.offset = offset;
@@ -329,11 +320,15 @@ async function checkWritten(field, scope, fallback, expected) {
 function checkTleShape(data, offset) {
   let values = 0;
   let at = 0;
+  // Too short is damaged too: a triplet has at least 3 bytes, an Attribute Value at least 4
+  // (MO:DCA X'36'; TLE test report on 2.0.5 finding 07). Never repaired silently.
+  let short = false;
   while (at + 2 <= data.length && data[at] >= 2 && at + data[at] <= data.length) {
+    if (data[at] < 3 || (data[at + 1] === 0x36 && data[at] < 4)) short = true;
     if (data[at + 1] === 0x36) values++;
     at += data[at];
   }
-  if (at !== data.length || values > 1) {
+  if (at !== data.length || values > 1 || short) {
     const e = new NotAllowedError(`the TLE at ${offset} has ${values > 1 ? 'more than one value' : 'an incomplete triplet'}`, 'damagedTle');
     e.offset = offset;
     throw e;
@@ -368,15 +363,16 @@ function checkNotSegmented(ctx, i) {
  * Where a new TLE of an owner goes. An owner that already has TLEs of its own gets the new one
  * directly after the last of them, wherever the file put them (maintainer decision 2026-12-03).
  * Otherwise the place MO:DCA gives: after Begin Named Page Group (Figure 28) or after the Active
- * Environment Group of a page. Documents carry TLEs only when the file already puts them there
- * (not in MO:DCA Figure 24, but written by some producers).
+ * Environment Group of a page and the Metadata Objects right after it. Documents carry TLEs only
+ * when the file already puts them there (not in MO:DCA Figure 24, but written by some producers).
  * @param {object} ctx Context.
  * @param {number} row Table row of the owner.
- * @returns {number} Field row to insert after.
+ * @returns {Promise<number>} Field row to insert after.
  * @throws {NotAllowedError} For other owners (document index TLEs, documents without TLEs of
- *   their own).
+ *   their own; reason `noOwner`), a page or page group the index names that cannot be found
+ *   (`unresolvedOwner`), a page whose environment group has no end (`openEnvironment`).
  */
-function insertionRow(ctx, row) {
+async function insertionRow(ctx, row) {
   const { index } = ctx.file;
   const owner = ctx.table.ownerRef[row];
   const type = TLE_OWNER_TYPES[ctx.table.ownerType[row]];
@@ -385,12 +381,29 @@ function insertionRow(ctx, row) {
     const own = index.children(owner).filter((r) => index.id[r] === TLE);
     if (own.length) return own[own.length - 1];
   }
+  // A page or page group the index names that cannot be found (no name match, or a name in a
+  // code page neoAFP cannot read): never a guess (TLE test report on 2.0.5 finding 01).
+  if (kind < 0 && (type === 'page' || type === 'pageGroup')) {
+    throw new NotAllowedError(`the ${type} this index entry names cannot be found`, 'unresolvedOwner');
+  }
   if (kind !== BNG && kind !== BPG) {
     throw new NotAllowedError(`TLEs cannot be added to a ${type} without a page group or page`, 'noOwner');
   }
   if (kind === BPG) {
     const bag = index.children(owner).find((r) => index.id[r] === BAG);
-    if (bag !== undefined && index.end[bag] >= 0) return index.end[bag];
+    // An Active Environment Group without its end: no place in the page is certain (code review
+    // on 2.0.5 F-02).
+    if (bag !== undefined && index.end[bag] < 0) throw new NotAllowedError('the page\'s environment group has no end', 'openEnvironment');
+    if (bag !== undefined) {
+      // After the environment group and the Metadata Objects that directly follow it: they must
+      // come right after it, or receivers ignore them (MO:DCA Figure 27, note 13; F-02). A
+      // segmented Begin Object Container is read with all its segments: its object
+      // classification may be in a later one (code review on 2.0.6 finding 01).
+      let at = index.end[bag];
+      while (at + 1 < index.count && index.parent[at + 1] === owner && index.id[at + 1] === BOC && index.end[at + 1] >= 0
+        && decodeBeginName(await logicalData(ctx.file, at + 1), 8).oid === OID_METADATA) at = index.end[at + 1];
+      return at;
+    }
   }
   // After the whole Begin field: a segmented one continues in the fields after it (test report 4
   // finding 1).
@@ -469,8 +482,8 @@ async function buildChange(ctx, sets, adds) {
         const { index, byteSource } = ctx.file;
         const data = await fieldData(ctx.file, fieldRow);
         checkTleShape(data, index.offset[fieldRow]);
-        checkCharacterSet(enc.value, s.value);
         const bytes = await encodeTleText(s.value, enc.value.id, 'TLE value');
+        checkCharacterSet(enc.value, s.value);
         const head = await byteSource.read(index.offset[fieldRow], index.header[fieldRow]);
         const field = changedTle(head, data, bytes);
         await checkWritten(field, await inheritedCodePage(ctx.file, fieldRow), ctx.override ?? DEFAULT_CODE_PAGE, { value: s.value });
@@ -486,14 +499,14 @@ async function buildChange(ctx, sets, adds) {
       rows.add(a.row);
       tles.push({ key: s.id, value: s.value });
       if (s.value === null) ops.push({ op: 'removeInsert', key: s.id });
-      else ops.push({ op: 'replaceInsert', key: s.id, bytes: await newTle(ctx, a.row, a.name, s.value, insertionRow(ctx, a.row)) });
+      else ops.push({ op: 'replaceInsert', key: s.id, bytes: await newTle(ctx, a.row, a.name, s.value, await insertionRow(ctx, a.row)) });
     }
   }
   for (const a of adds) {
     const key = ctx.session.newKey();
     rows.add(a.row);
     tles.push({ key, add: { row: a.row, name: a.name, value: a.value } });
-    const after = insertionRow(ctx, a.row);
+    const after = await insertionRow(ctx, a.row);
     ops.push({ op: 'insert', after, key, bytes: await newTle(ctx, a.row, a.name, a.value, after) });
   }
   return { tles, ops, rows };
@@ -530,14 +543,20 @@ async function newTle(ctx, row, name, value, after) {
   // A part the template gives no code page for is written in the one its new place has (test
   // report 2 finding 6), else in the chosen or default one.
   const declared = (cp) => cp.number !== null && cp.number !== undefined;
+  // The place declares a code page other than the one chosen for showing TLEs: the new TLE
+  // would be shown wrongly at once, as a declared TLE is locked then (maintainer decision, way
+  // 1; code review on 2.0.5 F-10).
+  if ((!declared(fromTemplate.name) || !declared(fromTemplate.value)) && scope?.id && declared(scope) && ctx.override && ctx.override !== scope.id) {
+    throw new NotAllowedError(`the place is written in ${scope.id}, but TLEs are shown in ${ctx.override}`, 'codePageChoice');
+  }
   const enc = {
     name: declared(fromTemplate.name) ? fromTemplate.name : scope?.id ? scope : fromTemplate.name,
     value: declared(fromTemplate.value) ? fromTemplate.value : scope?.id ? scope : fromTemplate.value,
   };
-  checkCharacterSet(enc.name, name);
-  checkCharacterSet(enc.value, value);
   const nameBytes = await encodeTleText(name, enc.name.id, 'TLE name');
   const valueBytes = await encodeTleText(value, enc.value.id, 'TLE value');
+  checkCharacterSet(enc.name, name);
+  checkCharacterSet(enc.value, value);
   const fallback = ctx.override ?? DEFAULT_CODE_PAGE;
   const field = newTleField(enc, scope, { name: nameBytes, value: valueBytes }, fallback);
   await checkWritten(field, scope, fallback, { name, value });

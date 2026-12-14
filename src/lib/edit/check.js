@@ -13,7 +13,7 @@
  * Where the file declares no encoding at all, the bytes cannot be checked against one.
  */
 
-import { inheritedCodePage, codePageOf, codePageWithin, outsideCharacterSet } from '../meta/owner.js';
+import { inheritedCodePage, codePageOf, codePageWithin, outsideCharacterSet, uncheckedCharacterSet } from '../meta/owner.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { encodeText } from '../codepages/encode.js';
 import { fieldData } from '../modca/access.js';
@@ -21,6 +21,7 @@ import { createBlobSource } from '../io/byte-source.js';
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, findIndexed, byteOffsetOf, objectEnd } from '../modca/index-target.js';
+import { isWellFormed } from '../codepages/well-formed.js';
 
 const TLE = 0xd3a090;
 const IEL = 0xd3b2a7;
@@ -114,6 +115,12 @@ async function checkField(bytes, place) {
       if (body[1] === 0x10) {
         const oid = body.subarray(2);
         if (oid.length < 3 || oid[0] !== 0x06 || oid[1] >= 0x80 || oid[1] !== oid.length - 2 || (oid[oid.length - 1] & 0x80)) return 'structure';
+        // Each subidentifier in the fewest bytes: it never starts with X'80' (MO:DCA X'02',
+        // "Constructing Object Identifiers"; report on 2.0.5 finding 05, code review F-06).
+        for (let k = 2, start = true; k < oid.length; k++) {
+          if (start && oid[k] === 0x80) return 'structure';
+          start = (oid[k] & 0x80) === 0;
+        }
       }
       if (tl > 254) return 'structure'; // FQN: at most 254 bytes (MO:DCA X'02'; report 4 finding 8)
       if (body[0] === 0x0c && ++processNames > 1) return 'structure';
@@ -128,9 +135,10 @@ async function checkField(bytes, place) {
       // 12), also when the file had another one.
       return 'structure';
     }
-    // Character process names (FQN X'0C') and page or page group references (X'87', X'0D') read back in
-    // Unicode encodings too (report 3 finding 6, report 4 finding 8).
-    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && body[1] === 0x00 && cp?.id && /^(utf|ucs)-/.test(cp.id) && !(await readsBack(cp.id, body.subarray(2)))) return 'encoding';
+    // Character process names (FQN X'0C') and page or page group references (X'87', X'0D') are
+    // valid text in their code page, in every code page (report 3 finding 6, report 4 finding 8;
+    // report on 2.0.5 finding 06: X'FF' under US-ASCII).
+    if (tid === 0x02 && [0x0c, 0x87, 0x0d].includes(body[0]) && body[1] === 0x00 && cp?.id && !(await isWellFormed(cp.id, body.subarray(2)))) return 'encoding';
     const text = tid === 0x02 && body[0] === 0x0b ? 'name' : tid === 0x36 ? 'value' : null;
     if (text) {
       const t = body.subarray(2);
@@ -142,10 +150,11 @@ async function checkField(bytes, place) {
         if (t.length > MAX_TEXT) return 'tleValue';
       }
       if (cp && cp.number !== null && !cp.id) return 'unknownCodePage';
-      // New text always; a name the file had only in Unicode encodings, where broken byte
-      // sequences are certain (an odd UTF-16 length, invalid UTF-8).
-      const check = text === 'value' || place.newName || /^(utf|ucs)-/.test(cp?.id ?? '');
+      // New text reads back exactly as written; a name the file had is valid text in its code
+      // page (another valid form of the same characters is kept; report on 2.0.5 finding 06).
+      const check = text === 'value' || place.newName;
       if (cp?.id && check && !(await readsBack(cp.id, t))) return 'encoding';
+      if (cp?.id && !check && !(await isWellFormed(cp.id, t))) return 'encoding';
       // New text within the declared character set (GCSGID 640; report 8 finding 02).
       if (cp?.id && (text === 'value' || place.newName) && outsideCharacterSet(cp, decode(cp.id, t)) !== null) return 'characterSet';
     }
@@ -154,6 +163,61 @@ async function checkField(bytes, place) {
   if (names !== 1) return 'tleName';
   if (values !== 1) return 'tleValue';
   return null;
+}
+
+/**
+ * The code pages written text is in, read along a TLE's triplets from the code page in force
+ * before it (inherited or declared before; MO:DCA X'01').
+ * @param {Uint8Array} bytes The field with X'5A'.
+ * @param {object|null} scope Code page in force before the TLE.
+ * @returns {{name: object|null, value: object|null}} Code page of the name and of the value.
+ */
+function textCodePages(bytes, scope) {
+  const ext = bytes[6] & 0x80 ? bytes[9] : 0;
+  const d = bytes.subarray(9 + ext);
+  const out = { name: null, value: null };
+  let cp = scope;
+  for (let at = 0; at + 2 <= d.length && d[at] >= 3 && at + d[at] <= d.length; at += d[at]) {
+    const tid = d[at + 1];
+    if (tid === 0x01 && d[at] === 6) {
+      cp = codePageOf(d[at + 2] === 0 && d[at + 3] === 0 ? { ccsid: (d[at + 4] << 8) | d[at + 5] } : { gcsgid: (d[at + 2] << 8) | d[at + 3], cpgid: (d[at + 4] << 8) | d[at + 5] });
+    } else if (tid === 0x36) {
+      out.value = cp;
+    } else if (tid === 0x02 && d[at + 2] === 0x0b) {
+      out.name = cp;
+    }
+  }
+  return out;
+}
+
+/**
+ * Counts the written TLEs with text under a declared character set neoAFP cannot check (other
+ * than 640, 697 and X'FFFF'): the value of a changed TLE, name and value of a new one, each in
+ * the code page in force at it, inherited ones too (TLE test report on 2.0.5 finding 03, code
+ * review on 2.0.5 F-07).
+ * @param {object} file File record.
+ * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
+ * @returns {Promise<number>} Number of TLEs.
+ */
+export async function uncheckedCharacterSets(file, state) {
+  const { index } = file;
+  const isTle = (f) => ((f[3] << 16) | (f[4] << 8) | f[5]) === TLE;
+  let count = 0;
+  for (const [row, c] of state.rows) {
+    if (c.op !== 'replace' || !isTle(c.bytes)) continue;
+    if (uncheckedCharacterSet(textCodePages(c.bytes, await inheritedCodePage(file, row)).value)) count++;
+  }
+  for (const [after, list] of state.inserts) {
+    const begin = firstSegment(index, after);
+    const owner = [BDT, BNG, BPG, BDI].includes(index.id[begin]) ? begin : index.parent[after];
+    const scope = owner >= 0 ? await codePageWithin(file, owner) : null;
+    for (const a of list) {
+      if (!isTle(a.bytes)) continue;
+      const cps = textCodePages(a.bytes, scope);
+      if (uncheckedCharacterSet(cps.name) || uncheckedCharacterSet(cps.value)) count++;
+    }
+  }
+  return count;
 }
 
 /**
