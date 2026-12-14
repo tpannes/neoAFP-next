@@ -22,6 +22,9 @@
  * Marked fields (FR-034, from the structure view's "Show on page") end with the Escape key, a
  * click on empty paper (where no element lies) or switching Inspect off; Escape and the click on
  * empty paper end Inspect too. Search hits stay marked: they belong to the page search.
+ *
+ * Text selection (FR-102): the mouse marks text on a page (page-selection.js), Ctrl/Cmd+C copies
+ * it, Ctrl/Cmd+A marks the text of the current page, Escape or a click ends the selection.
  * Events (bubbling): `pagechange` (detail: { documentId, page }) when the current page changes;
  * `inspectfield` (detail: { item, page }) when an element is clicked while inspecting.
  */
@@ -83,6 +86,7 @@ export class DocumentView extends HTMLElement {
     this.testPrint = document.createElement('test-print-toggle');
     this.testPrint.addEventListener('change', (e) => {
       this.renderer.hideTestPrint = e.detail.hide;
+      this.scroller.clearSelection();
       this.scroller.redraw();
       this.dispatchEvent(new CustomEvent('testprintchange', { detail: { hide: e.detail.hide }, bubbles: true }));
     });
@@ -153,6 +157,10 @@ export class DocumentView extends HTMLElement {
     this.scroller.addEventListener('inspectselect', (e) => {
       this.dispatchEvent(new CustomEvent('inspectfield', { bubbles: true, detail: { item: e.detail.item, page: e.detail.area?.pageNumber ?? this.page } }));
     });
+    this.scroller.addEventListener('textselect', (e) => {
+      const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘C' : t('select.key');
+      this.app?.setStatus?.(t('select.hint', { count: [...e.detail.text].length, key }));
+    });
     this.welcome = document.createElement('welcome-panel');
     stage.append(this.scroller, this.welcome);
     this.append(toolbar, stage, this.tip);
@@ -162,10 +170,29 @@ export class DocumentView extends HTMLElement {
     // Escape ends a field marking and Inspect, also while the focus is elsewhere (e.g. still on
     // the structure view's button), as long as the page view is shown and no dialog or input has it.
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !this.offsetParent || !(this.scroller.inspecting || this.scroller.picking || this.scroller.highlight?.rows)) return;
+      if (e.key !== 'Escape' || !this.offsetParent || !(this.scroller.inspecting || this.scroller.picking || this.scroller.highlight?.rows || this.scroller.selectedText)) return;
       if (e.target.closest?.('input, select, textarea, dialog') || document.querySelector('dialog[open]')) return;
       if (this.scroller.picking) this.setPicking(false);
+      else if (this.scroller.selectedText) this.scroller.clearSelection();
       else this.#endMarking();
+      e.preventDefault();
+    });
+    // Copy and select all, as long as the page view is shown and no input, dialog or text marked
+    // elsewhere in the window has the keys.
+    document.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !this.documentId || !this.offsetParent) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'c' && key !== 'a') return;
+      if (e.target.closest?.('input, select, textarea, dialog, [contenteditable]') || document.querySelector('dialog[open]')) return;
+      if (key === 'c') {
+        const text = this.scroller.selectedText;
+        if (!text || window.getSelection()?.toString()) return;
+        this.#copyText(text);
+      } else {
+        // Elsewhere (a list, the Details panel) select all keeps its own meaning.
+        if ((e.target !== document.body && !this.contains(e.target)) || this.scroller.inspecting || this.scroller.picking) return;
+        this.scroller.selectPage(this.#rowOf(this.page), this.page);
+      }
       e.preventDefault();
     });
     // While picking colors: arrows move the point, Tab steps through stacked elements, Enter
@@ -186,6 +213,20 @@ export class DocumentView extends HTMLElement {
       e.preventDefault();
     });
     this.tabIndex = -1;
+  }
+
+  /**
+   * Copies selected text to the clipboard and says so in the status bar.
+   * @param {string} text Text.
+   * @returns {Promise<void>} Resolves when copied.
+   */
+  async #copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.app?.setStatus?.(t('select.copied', { count: [...text].length }));
+    } catch {
+      this.app?.setStatus?.(t('hex.copyFailed'));
+    }
   }
 
   /**
