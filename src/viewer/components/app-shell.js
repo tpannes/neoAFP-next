@@ -2,9 +2,11 @@
  * <neoafp-app>: the viewer's frame (FR-093, FR-095). Two screens share it:
  * - the AFP-Viewer (views/afp-viewer.js), shown from the start, also before any file is open;
  * - the Resource-Explorer (views/resources-view.js).
- * The top bar always shows the neoAFP logo on the left and the language menu on the right; in
+ * The top bar always shows the neoAFP logo on the left and the settings menu on the right; in
  * between the active screen's own controls, the buttons to open files or a folder and the button
  * that switches between the two screens (to the Resource-Explorer, or back to the AFP-Viewer).
+ * Below the top bar, while a file is edited: the edit bar (feature 002), at the same place in every
+ * view of the AFP-Viewer.
  * Below the screens: the Log Viewer (the diagnostics list, opened from the status bar) and the
  * status bar with progress from the parser worker and, at its right end, the version (FR-100).
  * Files can be dropped anywhere.
@@ -14,13 +16,14 @@
  */
 
 import './diagnostics-panel.js';
-import './language-menu.js';
+import './settings-menu.js';
+import './edit-bar.js';
 import './about-dialog.js';
-import { t, applyTranslations, availableLanguages, setLanguage, currentLanguage, onLanguageChange } from '../i18n/i18n.js';
+import './release-notes.js';
+import { t, applyTranslations, onLanguageChange } from '../i18n/i18n.js';
 import { pickFiles, enableDrop } from '../file-open.js';
-import { icon, iconButton, brandLogo } from '../icons.js';
+import { iconButton, brandLogo } from '../icons.js';
 import { VERSION } from '../../version.js';
-import { storedTheme, nextTheme, setTheme, onThemeChange } from '../theme.js';
 
 /**
  * Creates an element with optional class, text key and attributes.
@@ -58,7 +61,7 @@ export class AppShell extends HTMLElement {
   async attach(client) {
     this.client = client;
     this.#build();
-    await this.#fillLanguages();
+    await this.settings.attach(this, this.editBar);
     client.on('progress', (p) => this.#onProgress(p));
     client.on('diagnostic', ({ diagnostic }) => {
       this.diagnostics.add(diagnostic);
@@ -68,7 +71,6 @@ export class AppShell extends HTMLElement {
     client.on('error', ({ message }) => this.#setStatusKey('error.workerFailed', { message }));
     onLanguageChange(() => {
       this.#updateLogButton();
-      this.#updateThemeButton();
       if (this.statusKey) this.#setStatusKey(...this.statusKey);
       this.setFileInfo(this.fileInfo);
     });
@@ -96,18 +98,15 @@ export class AppShell extends HTMLElement {
     this.toResources.addEventListener('click', () => this.showScreen('resources'));
     this.toViewer = iconButton('back', 'toolbar.backToViewer', { className: 'screen-switch' });
     this.toViewer.addEventListener('click', () => this.showScreen('viewer'));
-    this.languageMenu = el('language-menu');
-    this.languageMenu.addEventListener('change', (e) => setLanguage(e.detail.tag));
+    this.settings = el('settings-menu');
+    this.editBar = el('edit-bar');
+    this.editBar.attach(this.client, this);
     // Tooltips and names for widths where only the icons are shown (see base.css).
     open.dataset.i18nAttr = 'title:toolbar.open,aria-label:toolbar.open';
     openFolder.dataset.i18nAttr = 'title:toolbar.openFolder,aria-label:toolbar.openFolder';
     const opens = el('div', { className: 'topbar-group' });
     opens.append(open, openFolder);
-    // Theme button right of the language menu: cycles through system, light and dark.
-    this.themeButton = el('button', { className: 'theme-toggle', attrs: { type: 'button' } });
-    this.themeButton.addEventListener('click', () => setTheme(nextTheme()));
-    onThemeChange(() => this.#updateThemeButton());
-    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.languageMenu, this.themeButton);
+    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.settings);
 
     const workspace = el('div', { className: 'workspace' });
     this.main = el('main', { className: 'main-area' });
@@ -118,7 +117,7 @@ export class AppShell extends HTMLElement {
     enableDrop(this, (files, origin) => this.openFiles(files, origin));
 
     const status = el('footer', { className: 'status-bar', attrs: { role: 'status' } });
-    this.statusText = el('span', { i18n: 'status.ready' });
+    this.statusText = el('span', { className: 'status-text', i18n: 'status.ready' });
     this.progress = el('progress', { attrs: { max: '1', value: '0' } });
     this.progress.hidden = true;
     this.logButton = iconButton('log', 'panel.diagnostics', { className: 'log-toggle' });
@@ -127,34 +126,17 @@ export class AppShell extends HTMLElement {
     this.logButton.addEventListener('click', () => this.toggleLog());
     const version = el('span', { className: 'app-version' });
     version.textContent = `v${VERSION}`;
-    // Info button at the right end: About neoAFP (author, AI development, license).
+    // Opened from the settings menu.
     this.about = el('about-dialog');
-    const aboutButton = iconButton('info', 'about.open', { iconOnly: true, className: 'about-button' });
-    aboutButton.addEventListener('click', () => this.about.open());
+    this.releaseNotes = el('release-notes');
     // Number of documents and pages of the shown AFP file, always visible while one is open.
     this.fileInfoText = el('span', { className: 'file-info' });
     this.fileInfoText.hidden = true;
-    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.fileInfoText, this.logButton, version, aboutButton);
-    // The dialog sits outside the status bar, whose content screen readers announce.
-    this.replaceChildren(bar, workspace, status, this.about);
+    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.fileInfoText, this.logButton, version);
+    this.replaceChildren(bar, this.editBar, workspace, status, this.releaseNotes, this.about);
     applyTranslations(this);
     this.#updateLogButton();
     this.#updateBar();
-    this.#updateThemeButton();
-  }
-
-  /**
-   * Shows the chosen theme on its button (half circle: system, sun: light, moon: dark); the
-   * tooltip names it and the one a click switches to.
-   */
-  #updateThemeButton() {
-    const name = (theme) => t(`theme.${theme ?? 'system'}`);
-    const theme = storedTheme();
-    this.themeButton.replaceChildren(icon({ light: 'sun', dark: 'moon' }[theme] ?? 'themeSystem'));
-    const label = t('theme.label', { current: name(theme), next: name(nextTheme(theme)) });
-    // Translated again on a language change (the label has two parts, so no data-i18n-attr).
-    this.themeButton.title = label;
-    this.themeButton.setAttribute('aria-label', label);
   }
 
   /**
@@ -176,11 +158,6 @@ export class AppShell extends HTMLElement {
     this.diagnostics.hidden = !open;
     this.logButton.setAttribute('aria-expanded', String(open));
     this.logButton.classList.toggle('active', open);
-  }
-
-  /** Fills the language menu. */
-  async #fillLanguages() {
-    this.languageMenu.setLanguages(await availableLanguages(), currentLanguage());
   }
 
   /**
@@ -206,6 +183,7 @@ export class AppShell extends HTMLElement {
     this.activeScreen = name;
     for (const [screen, element] of this.screens) element.hidden = screen !== name;
     this.#updateBar();
+    this.editBar.render();
     this.dispatchEvent(new CustomEvent('screenchange', { detail: { screen: name } }));
   }
 
@@ -253,6 +231,23 @@ export class AppShell extends HTMLElement {
     this.#setStatusKey('status.files', { count: this.files.size });
     this.dispatchEvent(new CustomEvent('filesadded', { detail: { files: added, origin } }));
     return added;
+  }
+
+  /**
+   * Opens a saved copy like a file opened by the user (feature 002, FR-004a).
+   * @param {string} fileId File id of the original.
+   * @param {Blob} blob The copy as saved.
+   * @param {string} name Name it was saved under.
+   * @returns {Promise<object>} Summary of the copy.
+   */
+  async openCopy(fileId, blob, name) {
+    try {
+      const file = await this.client.call('openCopy', fileId, blob, name);
+      this.dispatchEvent(new CustomEvent('filesadded', { detail: { files: [file], origin: 'file' } }));
+      return file;
+    } finally {
+      this.progress.hidden = true;
+    }
   }
 
   /**

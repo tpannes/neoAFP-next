@@ -42,7 +42,7 @@ export const DEFAULT_PREFS = Object.freeze({
  *   screen" and "Actual size" chosen in the resource preview; `thumbWidth`, `thumbMode`: thumbnail
  *   width in CSS pixels (64 to 320, stepless; an older stored thumbSize is taken over) and
  *   one row per page or per sheet; `whatsNewSeen`: the major version whose What's New notes the
- *   viewer closed; `theme`: light or dark chosen with the theme button, null to follow the
+ *   viewer closed; `theme`: light or dark chosen in the settings menu, null to follow the
  *   system setting).
  */
 export function loadPrefs() {

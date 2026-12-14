@@ -169,13 +169,23 @@ export async function buildCopy(file, state, options = {}) {
 }
 
 /**
- * Suggests the name of the copy (FR-004): "_edited" before a ".afp" extension (any case), else
- * appended. Other dots stay (mainframe names such as "JOB.Q01.0001" are no extensions).
+ * Suggests the name of the copy (FR-004, FR-004b): "_edited" before a ".afp" extension (any
+ * case), else appended. Other dots stay (mainframe names such as "JOB.Q01.0001" are no
+ * extensions). An edited copy gets a running number instead of a second "_edited"; names in use
+ * are skipped.
  * @param {string} name Name of the original (a folder path is reduced to the file name).
- * @returns {string} E.g. "letter_edited.afp".
+ * @param {Iterable<string>} [taken] File names in use (the open files); case is ignored.
+ * @returns {string} E.g. "letter_edited.afp", for that one "letter_edited(1).afp".
  */
-export function copyName(name) {
+export function copyName(name, taken = []) {
   const base = (name || 'file').split('/').pop();
-  const m = /\.afp$/i.exec(base);
-  return m ? `${base.slice(0, m.index)}_edited${m[0]}` : `${base}_edited`;
+  const extension = /\.afp$/i.exec(base)?.[0] ?? '';
+  const stem = base.slice(0, base.length - extension.length);
+  const edited = /^(.*_edited)(?:\((\d{1,9})\))?$/is.exec(stem);
+  const start = edited ? edited[1] : `${stem}_edited`;
+  let n = edited ? Number(edited[2] ?? 0) + 1 : 0;
+  const used = new Set([...taken].map((t) => t.toLowerCase()));
+  const make = () => `${start}${n ? `(${n})` : ''}${extension}`;
+  while (used.has(make().toLowerCase())) n++;
+  return make();
 }

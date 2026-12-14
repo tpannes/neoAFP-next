@@ -18,6 +18,7 @@ import { icon, brandLogo } from '../icons.js';
 import { VERSION } from '../../version.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 import { pendingNotes } from '../whats-new.js';
+import { notesList } from './release-notes.js';
 
 /** The fourteen features shown, each with a short title (`start.feature.<key>`) and a sentence (`.text`). */
 // The sheet holds two columns, filled row by row: the second entry stands at the top right,
@@ -95,15 +96,6 @@ function whatsNewCard() {
   close.setAttribute('aria-label', t('whatsNew.close'));
   close.append(icon('close'));
   head.append(badge, title, close);
-  const list = el('ul', 'whats-new-list');
-  for (const item of notes.items) {
-    const li = el('li');
-    li.append(icon('sparkle', 'whats-new-bullet'));
-    const body = el('span');
-    body.append(el('strong', '', `whatsNew.${notes.major}.${item}`), el('span', '', `whatsNew.${notes.major}.${item}.text`));
-    li.append(body);
-    list.append(li);
-  }
   const ok = el('button', 'whats-new-ok', 'whatsNew.ok');
   ok.type = 'button';
   const dismiss = () => {
@@ -115,7 +107,7 @@ function whatsNewCard() {
   };
   close.addEventListener('click', dismiss);
   ok.addEventListener('click', dismiss);
-  card.append(head, list, ok);
+  card.append(head, notesList(notes.major, notes.items), ok);
   return card;
 }
 

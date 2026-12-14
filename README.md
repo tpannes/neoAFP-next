@@ -78,10 +78,11 @@ How much code was written, how many tokens it took and what it cost up to versio
   and one column per index name; NOPs as a list with their page, encoding and text. Columns
   fit their content and keep the width you drag them to. Sort, filter, hide columns or ISIS
   Papyrus tagging records, and export both as JSON or CSV.
-- **Edit index values.** Turn on edit mode for a file to change, delete or add TLEs in the TLE
-  browser, for single page groups or thousands at once, also with a plain-text search and
-  replace with preview. Edits are always saved as a new file; the original is never
-  changed. A document index in the file is adjusted to the copy, and before saving neoAFP lists
+- **Edit index values.** Turn on editing in the settings menu (three lines at the top right) to
+  change, delete or add TLEs in the TLE browser, for single page groups or thousands at once, also with a plain-text search and
+  replace with preview. Edits are always saved as a new file, which opens
+  right away; the original is never changed. One file is edited at a time: save or discard its
+  changes before you edit the next. A document index in the file is adjusted to the copy, and before saving neoAFP lists
   the references it cannot adjust (AFP Tagging pointers, links to deleted TLEs, an index kept
   in a separate file).
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
@@ -97,7 +98,7 @@ How much code was written, how many tokens it took and what it cost up to versio
   reading order.
 - **Use it in your language.** The interface speaks English, German, French, Spanish, Italian,
   Dutch, Simplified Chinese and Japanese, follows your browser's language, and has a light and
-  a dark theme.
+  a dark theme; the settings menu changes both.
 
 ## Install as an app
 

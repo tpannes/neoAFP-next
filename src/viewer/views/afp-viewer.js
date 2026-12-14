@@ -16,6 +16,8 @@
  * - Middle: the page viewer (document-view.js), or the TLE browser, the NOP browser or the
  *   structure view, which take the place of both the page viewer and the Details panel.
  * - Right: the Details panel (details-panel.js), next to the page viewer only.
+ * Edit mode (feature 002-afp-editor) covers all views: the edit bar of the frame follows the shown
+ * file, and the views follow its events. A saved copy is shown right away.
  * When only resources are opened, the application switches to the Resource-Explorer.
  * Inspecting the page (FR-034): a click on an element opens the structure view on the field that
  * drew it; for an element of a resource in another file, on the Include field of this file that
@@ -79,6 +81,7 @@ export class AfpViewer extends HTMLElement {
     await Promise.all([this.tle.attach(client, app), this.nop.attach(client), this.structure.attach(client, app)]);
     this.views = new Map([['pages', this.pages], ['tle', this.tle], ['nop', this.nop], ['structure', this.structure]]);
     this.#alignHeaders(center);
+    this.#connectEditing();
 
     this.addEventListener('pagechange', (e) => {
       if (e.target !== this.pages) return;
@@ -137,6 +140,38 @@ export class AfpViewer extends HTMLElement {
     sync();
   }
 
+  /** Connects the views to the edit bar (edit mode, undo, saved copies). */
+  #connectEditing() {
+    const bar = this.app.editBar;
+    bar.addEventListener('editmodechange', (e) => this.tle.setEditing(e.detail.active));
+    bar.addEventListener('editsreset', () => this.tle.reload());
+    // The file with pending changes is marked in the dropdown in the edit switch's color.
+    bar.addEventListener('pendingchange', (e) => {
+      if (e.detail.count > 0) this.editedFiles.add(e.detail.fileId); else this.editedFiles.delete(e.detail.fileId);
+      this.#markEditedFiles();
+    });
+    // Every edit updates the pending count; its message goes to the status bar.
+    this.addEventListener('editchange', async (e) => {
+      await bar.refresh();
+      if (e.detail?.message) this.app.setStatus(e.detail.message);
+    });
+    bar.onCopy = async (file, show, replaced) => {
+      for (const id of replaced) this.replacedFiles.add(id);
+      await this.#listDocuments();
+      if (show || this.replacedFiles.has(this.doc?.id)) await this.openDocument(file.id, this.pages.page);
+      else await bar.refresh();
+    };
+  }
+
+  /**
+   * Reads the open AFP files, without those whose file a saved copy has overwritten.
+   * @returns {Promise<void>} Resolves when the dropdown is filled.
+   */
+  async #listDocuments() {
+    this.documents = (await this.client.call('listDocuments')).filter((d) => !this.replacedFiles.has(d.id));
+    this.#fillFiles();
+  }
+
   /** Builds the controls the frame shows in the top bar. */
   #buildBar() {
     this.barItems = document.createElement('div');
@@ -145,12 +180,8 @@ export class AfpViewer extends HTMLElement {
     this.fileSelect.className = 'file-select';
     this.fileSelect.dataset.i18nAttr = 'aria-label:docs.label,title:docs.label';
     this.fileSelect.addEventListener('change', () => this.openDocument(this.fileSelect.value));
-    // Files with pending changes (feature 002), marked in the dropdown in the edit switch's color.
     this.editedFiles = new Set();
-    this.addEventListener('pendingchange', (e) => {
-      if (e.detail.count > 0) this.editedFiles.add(e.detail.fileId); else this.editedFiles.delete(e.detail.fileId);
-      this.#markEditedFiles();
-    });
+    this.replacedFiles = new Set();
     const modes = document.createElement('div');
     modes.className = 'segmented';
     modes.setAttribute('role', 'tablist');
@@ -310,8 +341,7 @@ export class AfpViewer extends HTMLElement {
    * @returns {Promise<void>} Resolves when updated.
    */
   async #onFilesAdded(detail) {
-    this.documents = await this.client.call('listDocuments');
-    this.#fillFiles();
+    await this.#listDocuments();
     if (!this.doc && this.documents.length) await this.openDocument(this.documents[0].id);
     else if (this.doc) {
       this.details.refresh();
@@ -363,9 +393,10 @@ export class AfpViewer extends HTMLElement {
   /**
    * Shows an AFP file in every view.
    * @param {string} documentId Document id.
-   * @returns {Promise<void>} Resolves when its first page is shown.
+   * @param {number} [page] Page to show (the last one if the file has fewer).
+   * @returns {Promise<void>} Resolves when the page is shown.
    */
-  async openDocument(documentId) {
+  async openDocument(documentId, page = 1) {
     const doc = this.documents.find((d) => d.id === documentId);
     if (!doc) return;
     this.doc = doc;
@@ -373,12 +404,15 @@ export class AfpViewer extends HTMLElement {
     this.#markEditedFiles();
     this.app.setFileInfo({ documents: doc.documentCount, pages: doc.pageCount });
     this.thumbs.setDocument(this.client, this.pages.renderer, doc.id, doc.pageCount);
-    await this.tle.setDocument(doc.id, doc.name);
+    this.tle.setDocument(doc.id, doc.name);
+    await this.app.editBar.setDocument(doc.id, doc.name);
+    if (this.doc !== doc) return;
+    this.tle.setEditing(this.app.editBar.active);
     this.nop.setDocument(doc.id, doc.name);
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
     this.#update();
-    await this.pages.openDocument(doc);
+    await this.pages.openDocument(doc, Math.min(page, Math.max(1, doc.pageCount)));
     if (this.mode !== 'pages') await this.setMode(this.mode);
   }
 }

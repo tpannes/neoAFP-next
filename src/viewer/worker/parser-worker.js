@@ -51,6 +51,19 @@ const extraMethods = {
   },
 
   /**
+   * Opens a saved copy (feature 002, FR-004a) and announces it like any opened file.
+   * @param {string} fileId File id of the original.
+   * @param {Blob} blob The copy as saved.
+   * @param {string} name Name it was saved under.
+   * @returns {Promise<object>} File summary.
+   */
+  async openCopy(fileId, blob, name) {
+    const file = await workspace.openCopy(fileId, blob, name);
+    emit({ event: 'fileReady', file });
+    return file;
+  },
+
+  /**
    * Cancels a waiting request.
    * @param {number} requestId Id of the request to cancel.
    * @returns {boolean} True if the request was waiting and is now removed.

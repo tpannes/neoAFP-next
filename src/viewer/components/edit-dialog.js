@@ -174,11 +174,25 @@ export function confirmDialog(text, okLabel) {
 }
 
 /**
+ * An error whose message is already written for the user (shown as it is).
+ * @param {string} message Translated message.
+ * @returns {Error} Error.
+ */
+export function shownError(message) {
+  return Object.assign(new Error(message), { code: 'shown' });
+}
+
+/**
  * Turns an error from the library into a message for the user.
  * @param {Error & {code?: string, reason?: string}} e Error (from the worker: name, message, code …).
  * @returns {string} Message.
  */
 export function errorText(e) {
+  if (e?.code === 'shown') return e.message;
+  if (e?.code === 'otherFileEditing') return t('edit.otherFile', { name: e.fileName ?? '', count: e.count ?? '' });
+  if (e?.code === 'copyUnreadable') return t('edit.error.copyUnreadable');
+  // The browser can no longer read the original (moved, changed, or chosen as the copy's place).
+  if (e?.name === 'NotReadableError' || e?.name === 'NotFoundError') return t('edit.error.sourceGone');
   if (e?.code === 'notEncodable') return t('edit.error.notEncodable', { char: e.char ?? '', codePage: e.codePage ?? '' });
   if (e?.code === 'tooLong') return t('edit.error.tooLong', { length: e.length ?? '', max: e.max ?? '' });
   if (e?.reason === 'noOwner') return t('edit.error.noOwner');

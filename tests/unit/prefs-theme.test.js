@@ -1,5 +1,5 @@
 /**
- * Theme preference (FR-095): "light" or "dark" chosen with the theme button is kept across
+ * Theme preference (FR-095): "light" or "dark" chosen in the settings menu is kept across
  * sessions; without a stored value (or with an invalid one) neoAFP follows the system setting.
  */
 import { test } from 'node:test';

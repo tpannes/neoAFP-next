@@ -59,7 +59,7 @@ export class FontGrid extends HTMLElement {
     this.#layout();
     new ResizeObserver(() => this.#layout()).observe(this);
     // Glyphs are drawn in the theme's text color: draw them again when the theme changes
-    // (system setting or the theme button).
+    // (system setting or settings menu).
     this.offTheme?.();
     this.offTheme = onThemeChange(() => { this.list.refresh(); this.big.querySelector('canvas') && this.#closeEnlarged(); });
   }
