@@ -20,6 +20,7 @@ import { renderPage, readEnvironment, renderContent, readObjectArea } from './re
 import { readDocument, readPage } from './modca/document-model.js';
 import { readFormDefinition } from './formdef/formdef.js';
 import { isSystemFile } from './io/system-files.js';
+import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
 import { placeItem } from './render/transform.js';
@@ -1296,13 +1297,24 @@ export class Workspace {
   // ------------------------------------------------------------------ editing (feature 002)
 
   /**
-   * Turns edit mode on for one AFP file (FR-001, FR-002). Other files stay read-only.
+   * Turns edit mode on for one AFP file (FR-001). Only one file is edited at a time (FR-002a):
+   * the session of another file ends if it has no pending changes, else this one is refused.
    * @param {string} fileId File id.
    * @returns {{active: boolean, count: number, redoCount: number, changes: {kind: string, label: string}[], copyName: string}} Edit state.
+   * @throws {Error} Code `otherFileEditing` (with that file's `fileId`, `fileName` and `count`)
+   *   while another file has pending changes.
    */
   startEdit(fileId) {
     const file = this.getFileRecord(fileId);
     if (!file.index) throw Object.assign(new Error('only indexed AFP files can be edited'), { code: 'notAllowed' });
+    for (const [id, session] of this.editSessions) {
+      if (id === fileId) continue;
+      if (session.count) {
+        throw Object.assign(new Error('another file has pending changes'),
+          { code: 'otherFileEditing', fileId: id, fileName: this.getFileRecord(id).name, count: session.count });
+      }
+      this.editSessions.delete(id);
+    }
     if (!this.editSessions.has(fileId)) this.editSessions.set(fileId, new EditSession(fileId));
     return this.getEditState(fileId);
   }
@@ -1337,7 +1349,7 @@ export class Workspace {
     const session = this.editSessions.get(fileId);
     return {
       active: !!session, count: session?.count ?? 0, redoCount: session?.redoCount ?? 0, changes: (session?.changes ?? []).map(({ kind, label }) => ({ kind, label })),
-      copyName: copyName(file.name),
+      copyName: this.#copyName(file),
     };
   }
 
@@ -1427,7 +1439,7 @@ export class Workspace {
       // The end check reads the built copy (a Blob of slices of the original and the new fields).
       if (!problems.length) problems.push(...(await verifyIndex(file, final, await assembleCopy(file, final))));
       return {
-        name: copyName(file.name),
+        name: this.#copyName(file),
         indexUpdates: updates.map(({ row, values }) => ({ row, values })),
         unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
         problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
@@ -1462,8 +1474,42 @@ export class Workspace {
         e.problems = problems;
         throw e;
       }
-      return { blob, name: copyName(file.name) };
+      return { blob, name: this.#copyName(file) };
     });
+  }
+
+  /**
+   * The name suggested for a file's copy (FR-004b): not the name of a file that is open.
+   * @param {object} file File record.
+   * @returns {string} File name.
+   */
+  #copyName(file) {
+    return copyName(file.name, [...this.files.values()].map((f) => f.name.split('/').pop()));
+  }
+
+  /**
+   * Adds a saved copy to the open files as if it had been opened (FR-004a). It takes the place of
+   * the original in its folder and uses the same form definition, so it finds the same resources
+   * (code page choices hold for all files anyway). The original then has no pending changes any
+   * more; if the copy cannot be read, they stay and the copy is not added.
+   * @param {string} fileId File id of the original.
+   * @param {Blob} blob The copy as saved.
+   * @param {string} name Name it was saved under.
+   * @returns {Promise<AfpFileSummary>} Summary of the copy.
+   * @throws {Error} Code `copyUnreadable` if it is not a readable AFP document.
+   */
+  async openCopy(fileId, blob, name) {
+    const original = this.getFileRecord(fileId);
+    const folder = original.path.slice(0, original.path.lastIndexOf('/') + 1);
+    const [copy] = await this.addFiles([createBlobSource(blob, name, folder + name)], original.source);
+    if (copy?.kind !== original.kind || this.getFileRecord(copy.id).state !== 'ready') {
+      if (copy) this.files.delete(copy.id);
+      throw Object.assign(new Error('the copy cannot be read'), { code: 'copyUnreadable' });
+    }
+    const formdef = this.formdefChoice?.get(fileId);
+    if (formdef) this.formdefChoice.set(copy.id, formdef);
+    await this.stopEdit(fileId, { discard: true });
+    return copy;
   }
 
   /**

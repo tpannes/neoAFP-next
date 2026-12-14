@@ -17,7 +17,7 @@
  * of a page (thumbnail clicks).
  *
  * Edit mode (feature 002-afp-editor, FR-010–FR-016, contracts/ui.md), turned on with
- * `setEditing(true)` while the file is in edit mode (the switch right of the search box): TLE cells are edited in place (double click, Enter or F2; Enter saves, Tab moves on, Escape
+ * `setEditing(true)` while the file can be edited (switch in the settings menu, edit-bar.js): TLE cells are edited in place (double click, Enter or F2; Enter saves, Tab moves on, Escape
  * cancels, Delete deletes the cell's TLEs; an empty cell gets a new TLE, a field left empty
  * saves an empty value); a cell with the same TLE name more than once opens a dialog with one
  * field per TLE; the Edit menu sets a value, adds or deletes TLEs, or finds and replaces text (plain text, no
@@ -34,7 +34,6 @@ import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { icon, iconButton } from '../icons.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 import { saveBlob, tableFileName } from '../download.js';
-import '../components/edit-bar.js';
 import { formDialog, errorText } from '../components/edit-dialog.js';
 
 /** What the library shows for characters that cannot be shown (lib/meta/hex.js PLACEHOLDER). */
@@ -123,20 +122,8 @@ export class TleBrowser extends HTMLElement {
     ], { iconOnly: true });
     this.editMenu.classList.add('edit-menu');
     this.editMenu.hidden = true;
-    // Edit mode of the shown file (feature 002): editing covers only TLEs, so the switch, the
-    // pending changes, Undo, Discard and Save sit here; the Edit menu follows the switch.
-    this.editBar = document.createElement('edit-bar');
-    this.editBar.attach(client, app);
-    this.editBar.tools.prepend(this.editMenu);
-    this.editBar.addEventListener('editmodechange', (e) => this.setEditing(e.detail.active));
-    this.editBar.addEventListener('editsreset', () => this.reload());
-    // Every edit updates the pending count; its message goes to the status bar.
-    this.addEventListener('editchange', async (e) => {
-      await this.editBar.refresh();
-      if (e.detail?.message) app.setStatus(e.detail.message);
-    });
-    // The edit switch stays right of the search box; its tools open to its right.
-    bar.append(box, this.editBar, spacer, this.codePage, this.columnsWrap, this.exportMenu);
+    // Undo, Redo, Discard and Save are in the edit bar below the top bar, for all views.
+    bar.append(box, this.editMenu, spacer, this.codePage, this.columnsWrap, this.exportMenu);
     this.table = document.createElement('data-table');
     this.empty = document.createElement('div');
     this.empty.className = 'empty-state';
@@ -174,17 +161,15 @@ export class TleBrowser extends HTMLElement {
    * Shows the TLEs of a document (loaded when the browser is shown).
    * @param {string|null} documentId Document id.
    * @param {string} [name] File name (for export file names).
-   * @returns {Promise<void>} Resolves when the file's edit state is shown.
+   * @returns {void}
    */
-  async setDocument(documentId, name = '') {
+  setDocument(documentId, name = '') {
     // A cell editor of the document shown before is closed without saving (code review F-16).
     this.table.finishEdit('cancel', { refocus: false });
     this.documentId = documentId;
     this.documentName = name;
     this.data = null;
     this.loadedFor = null;
-    await this.editBar.setDocument(documentId);
-    this.setEditing(this.editBar.active);
   }
 
   /**
@@ -359,7 +344,7 @@ export class TleBrowser extends HTMLElement {
   }
 
   /**
-   * Turns the edit controls on or off (the file's edit mode, feature 002).
+   * Turns the edit controls on or off (edit mode, feature 002).
    * @param {boolean} active Edit mode is on.
    * @returns {void}
    */

@@ -91,7 +91,7 @@
   }
 }
 
-/* Theme chosen with the theme button (theme.js): it wins over the system setting. */
+/* Theme chosen in the settings menu (theme.js): it wins over the system setting. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #12151a;
@@ -152,11 +152,21 @@ body {
 }
 
 neoafp-app {
-  display: grid;
-  /* Top bar and status bar grow when long labels (e.g. German, Dutch) wrap (SC-010). */
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* Top bar, edit bar and status bar grow when long labels (e.g. German, Dutch) wrap (SC-010);
+     the edit bar is there only while a file is edited. */
+  display: flex;
+  flex-direction: column;
   height: 100vh;
   min-width: 0;
+}
+
+neoafp-app > * {
+  flex: none;
+}
+
+neoafp-app > .workspace {
+  flex: 1;
+  min-height: 0;
 }
 
 /* Hidden elements stay hidden, whatever display their own rules give them. */
@@ -164,7 +174,7 @@ neoafp-app {
   display: none !important;
 }
 
-/* Top bar (FR-093, FR-095): logo left, screen controls, open buttons, screen switch, language right */
+/* Top bar (FR-093, FR-095): logo left, screen controls, open buttons, screen switch, settings right */
 .topbar {
   display: flex;
   align-items: center;
@@ -184,7 +194,7 @@ neoafp-app {
 .viewer-toolbar .spacer,
 .browser-toolbar .spacer,
 .panel-title .spacer,
-.status-bar .spacer {
+.status-bar > .spacer {
   flex: 1;
 }
 
@@ -1059,7 +1069,7 @@ welcome-panel {
 }
 
 /* Menus of the top bar stay above the page area while open. */
-.topbar:has(.language-list:not([hidden])) {
+.topbar:has(.settings-panel:not([hidden])) {
   z-index: 50;
 }
 
@@ -2136,6 +2146,17 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   overflow: hidden;
 }
 
+/* A long message wraps; the items at the right end stay in view. */
+.status-bar > * {
+  flex: none;
+}
+
+.status-bar > .status-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+}
+
 /* The version at the right end of the status bar (FR-100). */
 .status-bar .file-info {
   white-space: nowrap;
@@ -2320,17 +2341,17 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
 }
 
 @media (max-width: 900px) {
-  /* The language menu stays in the top right corner when the top bar wraps. */
+  /* The settings button stays in the top right corner when the top bar wraps. */
   .topbar > .brand {
     order: 0;
   }
 
-  .topbar > language-menu {
+  .topbar > settings-menu {
     order: 1;
     margin-left: auto;
   }
 
-  .topbar > :not(.brand):not(language-menu) {
+  .topbar > :not(.brand):not(settings-menu) {
     order: 2;
   }
 
@@ -2357,37 +2378,114 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   }
 }
 
-/* Language menu with flags */
-language-menu {
+/* Settings menu (FR-103): gear button and panel */
+settings-menu {
   position: relative;
   display: inline-block;
 }
 
-.language-button,
-.language-list li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 /* The buttons on the right of the top bar share one height: open file and folder, the screen
-   switch and the language button (whose flag is lower than an icon with text). */
+   switch and the settings button. */
 .topbar-group button,
 .topbar > .screen-switch,
-.topbar .language-button,
-.topbar > .theme-toggle {
+.settings-button {
   box-sizing: border-box;
   height: 30px;
 }
 
-.topbar > .theme-toggle {
+.settings-button {
   width: 30px;
   padding: 0;
 }
 
-.language-button .caret {
+.settings-button[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.settings-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: grid;
+  gap: 16px;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 70px);
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+}
+
+.settings-panel section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-panel section + section {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.settings-hint {
+  margin: 0;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 0.85rem;
+}
+
+.settings-languages,
+.settings-themes {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.settings-themes {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.settings-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings-themes .settings-choice {
+  flex-direction: column;
+  gap: 4px;
+  border-color: var(--border);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.settings-choice:hover {
+  background: var(--surface-alt);
+}
+
+.settings-choice:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.settings-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .flag {
@@ -2402,39 +2500,6 @@ language-menu {
 
 span.flag {
   box-shadow: none;
-}
-
-.language-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 20;
-  min-width: 100%;
-  margin: 0;
-  padding: 4px 0;
-  list-style: none;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-  white-space: nowrap;
-}
-
-.language-list[hidden] {
-  display: none;
-}
-
-.language-list li {
-  padding: 4px 12px;
-  cursor: default;
-}
-
-.language-list li.active {
-  background: var(--selection);
-}
-
-.language-list li[aria-selected="true"] {
-  font-weight: 600;
 }
 
 button,
@@ -3329,24 +3394,56 @@ resources-view > .empty-state {
 
 /* ------------------------------------------------------------------ editor (feature 002) */
 
-/* The switch and the tools are separate items of the toolbar: the switch stays next to the
-   search box when the tools wrap to the next line. */
+/* A strip below the top bar, in the edit switch's color, in every view while a file is edited. */
 .edit-bar {
-  display: contents;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 16px;
+  background: color-mix(in srgb, var(--edit-on) 12%, var(--surface));
+  border-bottom: 1px solid var(--edit-on);
 }
 
+.edit-bar > .ico {
+  flex: none;
+  color: var(--edit-on);
+}
+
+.edit-bar-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* The notice about another file's changes is a sentence: it wraps instead of being cut off. */
+.edit-bar.blocked .edit-bar-label {
+  flex-shrink: 1;
+  white-space: normal;
+  font-weight: 400;
+}
+
+.edit-bar .spacer {
+  flex: 1;
+}
+
+/* The switch in the settings menu: label left, track right. */
 .edit-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 0 8px;
+  padding: 0;
   border-color: transparent;
   background: transparent;
-  white-space: nowrap;
+  text-align: left;
 }
 
-.edit-toggle:hover {
-  background: var(--surface-alt);
+.edit-toggle:hover:not(:disabled) {
+  background: transparent;
 }
 
 /* The on/off switch: a pill track with a sliding knob. */
@@ -3386,19 +3483,6 @@ resources-view > .empty-state {
     transition: none;
   }
 }
-
-.edit-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding-left: 6px;
-  border-left: 1px solid var(--border);
-}
-
-.edit-tools[hidden] {
-  display: none;
-}
-
 
 .edit-dialog {
   width: min(92vw, 560px);

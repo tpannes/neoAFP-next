@@ -1,147 +1,199 @@
 /**
- * <edit-bar>: edit mode of the shown AFP file (feature 002-afp-editor, FR-001–FR-008,
- * contracts/ui.md), in the toolbar of the TLE view (editing covers only TLEs). An on/off switch turns editing on and off
- * for this file only; while it is on, the bar shows Undo, Discard and Save copy (screen readers
- * hear the number of pending changes). Turning editing off, or leaving the page, with pending
- * changes asks first. Saving builds the copy in the worker and saves it with the browser's save
- * dialog where there is one, else as a download; the original file is only read.
+ * <edit-bar>: edit mode (feature 002-afp-editor, FR-001–FR-008, contracts/ui.md). The switch is in
+ * the settings menu; it belongs to neoAFP, not to a file: once on, it stays on until the user
+ * turns it off, also after saving and when another file is shown. While it is on, this bar lies
+ * below the top bar in every view of the AFP-Viewer: it names the file being edited and offers
+ * Undo, Redo, Discard and Save copy (screen readers hear the number of pending changes).
  *
- * Events: `editmodechange` (detail: { active }) when the switch changes, `editsreset` after
- * Undo or Discard (the views reload their edited state), `pendingchange` (detail: { fileId,
- * count }) when the number of pending changes of a file changes (the file dropdown marks
- * edited files).
+ * Only one file is edited at a time (FR-002a): while another file than the shown one has pending
+ * changes, the bar names that file and offers to save or discard them; until then the shown
+ * file can only be viewed.
+ *
+ * Turning editing off, or leaving the page, with pending changes asks first. Saving builds the
+ * copy in the worker and saves it with the browser's save dialog where there is one, else as a
+ * download; the original file is only read. The copy then opens like any file (FR-004a).
+ *
+ * Events: `editmodechange` (detail: { active }) when the shown file can or can no longer be
+ * edited, `editsreset` after Undo, Redo or Discard (the views reload their edited state),
+ * `pendingchange` (detail: { fileId, count }) when the number of pending changes of a file
+ * changes (the file dropdown marks the edited file), `statechange` after every update (the
+ * settings menu). `onCopy` (set by the AFP-Viewer) shows a saved copy.
  */
 
 import { t, applyTranslations, onLanguageChange } from '../i18n/i18n.js';
-import { iconButton } from '../icons.js';
+import { icon, iconButton } from '../icons.js';
 import { saveBlob } from '../download.js';
-import { formDialog, confirmDialog, errorText } from './edit-dialog.js';
+import { formDialog, confirmDialog, errorText, shownError } from './edit-dialog.js';
+
+const NO_EDITS = { active: false, count: 0, redoCount: 0, changes: [], copyName: '' };
 
 export class EditBar extends HTMLElement {
   /**
    * Connects the bar.
    * @param {import('../worker-client.js').WorkerClient} client Worker client.
-   * @param {HTMLElement} app Application frame (status messages).
+   * @param {HTMLElement} app Application frame (status messages, active screen).
    * @returns {void}
    */
   attach(client, app) {
     this.client = client;
     this.app = app;
+    /** Edit mode, as chosen by the user. */
+    this.on = false;
     this.fileId = null;
-    this.state = { active: false, count: 0, changes: [], copyName: '' };
-    /** Pending changes per file, for the warning when the page is left. */
+    this.fileName = '';
+    this.state = NO_EDITS;
+    /** Another file with pending changes: { fileId, name, count }, or null. */
+    this.other = null;
+    /** Pending changes per file, for the marks and the warning when the page is left. */
     this.pending = new Map();
+    /** Saved copies that are open: their file handle, or the copy itself when it was downloaded. */
+    this.copies = new Map();
+    /** @type {(file: object, show: boolean, replaced: string[]) => Promise<void>} */
+    this.onCopy = async () => {};
+    this.hidden = true;
     this.className = 'edit-bar';
-    // The switch: a track with a sliding knob and the label "Edit".
-    this.toggle = document.createElement('button');
-    this.toggle.type = 'button';
-    this.toggle.className = 'edit-toggle';
-    this.toggle.setAttribute('role', 'switch');
-    this.toggle.setAttribute('aria-checked', 'false');
-    this.toggle.dataset.i18nAttr = 'title:edit.modeTitle';
-    const track = document.createElement('span');
-    track.className = 'switch-track';
-    track.setAttribute('aria-hidden', 'true');
-    track.append(document.createElement('span'));
-    const label = document.createElement('span');
-    label.dataset.i18n = 'edit.mode';
-    this.toggle.append(track, label);
-    this.toggle.addEventListener('click', () => this.#toggle());
+    this.setAttribute('role', 'group');
+    this.dataset.i18nAttr = 'aria-label:edit.mode';
+    this.label = document.createElement('span');
+    this.label.className = 'edit-bar-label';
     this.live = document.createElement('span');
     this.live.className = 'visually-hidden';
     this.live.setAttribute('aria-live', 'polite');
     this.undoButton = iconButton('undo', 'edit.undo', { iconOnly: true });
-    this.undoButton.addEventListener('click', () => this.#run('undo'));
+    this.undoButton.addEventListener('click', () => this.#run('undo', this.fileId));
     this.redoButton = iconButton('redo', 'edit.redo', { iconOnly: true });
-    this.redoButton.addEventListener('click', () => this.#run('redo'));
-    this.discardButton = iconButton('discardAll', 'edit.discard', { iconOnly: true });
+    this.redoButton.addEventListener('click', () => this.#run('redo', this.fileId));
+    this.discardButton = iconButton('discardAll', 'edit.discard');
     this.discardButton.addEventListener('click', () => this.#discard());
     this.saveButton = iconButton('save', 'edit.save', { className: 'primary' });
     this.saveButton.addEventListener('click', () => this.#save());
-    this.tools = document.createElement('span');
-    this.tools.className = 'edit-tools';
-    this.tools.append(this.undoButton, this.redoButton, this.discardButton, this.saveButton);
-    this.append(this.toggle, this.tools, this.live);
+    const spacer = document.createElement('span');
+    spacer.className = 'spacer';
+    this.append(icon('edit'), this.label, spacer, this.undoButton, this.redoButton, this.discardButton, this.saveButton, this.live);
     applyTranslations(this);
-    onLanguageChange(() => this.#render());
+    onLanguageChange(() => this.render());
     window.addEventListener('beforeunload', (e) => {
       if ([...this.pending.values()].some((n) => n > 0)) e.preventDefault();
     });
-    this.#render();
+    this.render();
   }
 
   /**
    * Shows the edit state of another file.
    * @param {string|null} fileId File id.
+   * @param {string} [name] File name.
    * @returns {Promise<void>} Resolves when shown.
    */
-  async setDocument(fileId) {
+  async setDocument(fileId, name = '') {
     this.fileId = fileId;
+    this.fileName = name;
     await this.refresh();
   }
 
   /**
-   * Reads the edit state of the shown file from the worker (after every edit).
+   * Reads the edit state of the shown file from the worker (after every edit). While edit mode
+   * is on, this makes the shown file the edited one, unless another file has pending changes.
    * @returns {Promise<void>} Resolves when shown.
    */
   async refresh() {
-    if (!this.fileId) {
-      this.state = { active: false, count: 0, changes: [], copyName: '' };
-    } else {
-      this.state = await this.client.call('getEditState', this.fileId);
-      if ((this.pending.get(this.fileId) ?? 0) !== this.state.count) {
-        this.dispatchEvent(new CustomEvent('pendingchange', { bubbles: true, detail: { fileId: this.fileId, count: this.state.count } }));
+    const { fileId, on } = this;
+    let state = NO_EDITS;
+    let other = null;
+    if (fileId) {
+      try {
+        state = await this.client.call(on ? 'startEdit' : 'getEditState', fileId);
+      } catch (e) {
+        if (e.code !== 'otherFileEditing') throw e;
+        other = { fileId: e.fileId, name: e.fileName, count: e.count };
       }
-      this.pending.set(this.fileId, this.state.count);
     }
-    this.#render();
+    // Another file was shown, or the switch used, meanwhile: that call shows the state.
+    if (fileId !== this.fileId || on !== this.on) return;
+    const wasActive = this.state.active;
+    this.state = state;
+    this.other = other;
+    const counts = new Map([...this.pending.keys()].map((id) => [id, 0]));
+    if (fileId) counts.set(fileId, state.count);
+    if (other) counts.set(other.fileId, other.count);
+    for (const [id, count] of counts) {
+      if ((this.pending.get(id) ?? 0) !== count) this.dispatchEvent(new CustomEvent('pendingchange', { detail: { fileId: id, count } }));
+      if (count) this.pending.set(id, count); else this.pending.delete(id);
+    }
+    this.render();
+    if (state.active !== wasActive) this.dispatchEvent(new CustomEvent('editmodechange', { detail: { active: state.active } }));
   }
 
-  /** @returns {boolean} Whether the shown file is in edit mode. */
+  /** @returns {boolean} Whether the shown file can be edited. */
   get active() {
     return this.state.active;
   }
 
-  /** Updates the controls. */
-  #render() {
-    const { active, count } = this.state;
-    this.hidden = !this.fileId;
-    this.toggle.setAttribute('aria-checked', String(active));
-    this.tools.hidden = !active;
-    this.undoButton.disabled = count === 0;
-    this.redoButton.disabled = !this.state.redoCount;
-    this.discardButton.disabled = count === 0;
-    this.saveButton.disabled = count === 0;
-    this.live.textContent = active ? t('edit.pending', { count }) : '';
+  /** @returns {{fileId: string, name: string, count: number}} The file with the pending changes. */
+  #target() {
+    return this.other ?? { fileId: this.fileId, name: this.fileName, count: this.state.count };
   }
 
-  /** Turns edit mode on or off (off with pending changes only after confirmation). */
-  async #toggle() {
-    if (!this.fileId) return;
-    if (this.state.active) {
-      if (this.state.count && !(await confirmDialog(t('edit.confirmDiscard', { count: this.state.count }), t('edit.discard')))) return;
-      await this.client.call('stopEdit', this.fileId, { discard: true });
-    } else {
-      await this.client.call('startEdit', this.fileId);
-    }
-    await this.refresh();
-    this.dispatchEvent(new CustomEvent('editmodechange', { bubbles: true, detail: { active: this.state.active } }));
+  /** Updates the controls (also called when the frame shows another screen). */
+  render() {
+    const { count, redoCount } = this.state;
+    const target = this.#target();
+    this.hidden = !this.on || !this.fileId || this.app.activeScreen === 'resources';
+    this.classList.toggle('blocked', Boolean(this.other));
+    this.label.textContent = this.other ? t('edit.otherFile', { name: this.other.name, count: this.other.count })
+      : t('edit.editing', { name: this.fileName });
+    this.label.title = this.label.textContent;
+    this.undoButton.hidden = this.redoButton.hidden = Boolean(this.other);
+    this.undoButton.disabled = count === 0;
+    this.redoButton.disabled = !redoCount;
+    this.discardButton.disabled = target.count === 0;
+    // A downloaded copy can be saved again: neoAFP cannot see whether the download was stored.
+    this.saveButton.disabled = target.count === 0 && !this.copies.get(target.fileId)?.blob;
+    this.live.textContent = this.hidden ? '' : this.other ? this.label.textContent : t('edit.pending', { count });
+    this.dispatchEvent(new CustomEvent('statechange'));
   }
 
   /**
-   * Runs Undo in the worker.
+   * Turns edit mode on or off (off with pending changes only after confirmation).
+   * @param {boolean} on True to turn it on.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async setOn(on) {
+    if (on === this.on) return;
+    if (!on) {
+      const target = this.#target();
+      if (target.count && !(await this.#confirmDiscard(target))) return;
+      if (target.fileId) await this.client.call('stopEdit', target.fileId, { discard: true });
+      if (target.count && target.fileId === this.fileId) this.dispatchEvent(new CustomEvent('editsreset'));
+    }
+    this.on = on;
+    await this.refresh();
+  }
+
+  /**
+   * Asks whether all changes of a file are to be discarded.
+   * @param {{name: string, count: number}} target File.
+   * @returns {Promise<boolean>} True to discard them.
+   */
+  #confirmDiscard({ name, count }) {
+    return confirmDialog(t('edit.confirmDiscard', { name, count }), t('edit.discard'));
+  }
+
+  /**
+   * Runs Undo, Redo or Discard in the worker.
    * @param {'undo'|'redo'|'discardChanges'} method Worker method.
+   * @param {string} fileId File id.
    * @returns {Promise<void>} Resolves when the views are told.
    */
-  async #run(method) {
-    await this.client.call(method, this.fileId);
+  async #run(method, fileId) {
+    await this.client.call(method, fileId);
     await this.refresh();
-    this.dispatchEvent(new CustomEvent('editsreset', { bubbles: true }));
+    this.dispatchEvent(new CustomEvent('editsreset'));
   }
 
   /** Discards all changes after confirmation. */
   async #discard() {
-    if (await confirmDialog(t('edit.confirmDiscard', { count: this.state.count }), t('edit.discard'))) await this.#run('discardChanges');
+    const target = this.#target();
+    if (await this.#confirmDiscard(target)) await this.#run('discardChanges', target.fileId);
   }
 
   /**
@@ -217,46 +269,107 @@ export class EditBar extends HTMLElement {
     });
   }
 
-  /** Saves the copy: asks for the name, builds it in the worker and saves it. */
+  /**
+   * Saves the copy: asks for the name, builds it in the worker, saves it and opens it. Saved from
+   * the notice about another file, the shown file stays in view.
+   */
   async #save() {
-    if (!this.state.count) return;
+    const target = this.#target();
+    const { fileId } = target;
+    if (!target.count) {
+      const { blob, name } = this.copies.get(fileId) ?? {};
+      if (blob) saveBlob(blob, name);
+      return;
+    }
+    const show = !this.other;
+    const picker = typeof window.showSaveFilePicker === 'function';
     let prepared;
     try {
-      prepared = await this.client.call('prepareCopy', this.fileId);
+      prepared = await this.client.call('prepareCopy', fileId);
     } catch (e) {
       this.app.setStatus(errorText(e));
       return;
     }
+    let opened = null;
+    let message = null;
     await formDialog({
       title: t('edit.saveTitle'),
-      intro: t('edit.saveNote', { count: this.state.count }),
+      intro: `${t('edit.saveNote', { count: target.count })}${picker ? ` ${t('edit.saveNewName')}` : ''}`,
       body: this.#referenceNotes(prepared),
-      fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: this.state.copyName }],
+      fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: prepared.name }],
       okLabel: t('edit.save'),
       submit: async ({ name }) => {
-        if (prepared.problems?.length) throw new Error(t('edit.saveBlocked'));
-        const fileName = name.trim() || this.state.copyName;
+        if (prepared.problems?.length) throw shownError(t('edit.saveBlocked'));
+        const fileName = name.trim() || prepared.name;
         // The save dialog needs the click that opened it, so it comes before the copy is built.
         let handle = null;
-        if (typeof window.showSaveFilePicker === 'function') {
+        if (picker) {
+          this.#refuseOpenName(fileName, fileId);
           try {
             handle = await window.showSaveFilePicker({ suggestedName: fileName });
           } catch (e) {
-            if (e.name === 'AbortError') throw new Error(t('edit.saveCancelled'));
+            if (e.name === 'AbortError') throw shownError(t('edit.saveCancelled'));
             handle = null;
           }
+          // Before anything is written: the name may have been changed in the save dialog.
+          if (handle) this.#refuseOpenName(handle.name, fileId);
         }
         this.app.setStatus(t('edit.saving'));
-        const { blob } = await this.client.call('buildCopy', this.fileId);
+        const { blob } = await this.client.call('buildCopy', fileId);
         if (handle) {
           const writable = await handle.createWritable();
           await blob.stream().pipeThrough(this.#writeProgress(blob.size)).pipeTo(writable);
         } else {
           saveBlob(blob, fileName);
         }
-        this.app.setStatus(t('edit.saved', { name: handle?.name ?? fileName }));
+        const savedName = handle?.name ?? fileName;
+        // The file as it is on the disk now, or the copy in memory after a download.
+        try {
+          const file = await this.app.openCopy(fileId, handle ? await handle.getFile() : blob, savedName);
+          opened = { file, handle, blob: handle ? null : blob, name: savedName };
+          message = t(handle ? 'edit.saved' : 'edit.savedDownload', { name: savedName });
+        } catch (e) {
+          message = t('edit.copyNotOpened', { name: savedName, message: errorText(e) });
+        }
       },
     }).catch((e) => this.app.setStatus(errorText(e)));
+    if (opened) {
+      const replaced = await this.#replacedCopies(opened.handle);
+      this.copies.set(opened.file.id, opened);
+      await this.onCopy(opened.file, show, replaced);
+    }
+    if (message) this.app.setStatus(message);
+  }
+
+  /**
+   * Refuses to save under the name of the original or of another file the user opened (FR-004:
+   * none of them is ever written to). The browser does not tell where an opened file lies, so the
+   * name decides, also for a file in another folder. Earlier copies may be replaced, except the
+   * one being edited: the new copy is made from it.
+   * @param {string} name Name for the copy.
+   * @param {string} fileId The edited file.
+   * @returns {void}
+   * @throws {Error} Message for the save dialog.
+   */
+  #refuseOpenName(name, fileId) {
+    const wanted = name.toLowerCase();
+    for (const file of this.app.files.values()) {
+      if (file.name.split('/').pop().toLowerCase() !== wanted) continue;
+      if (file.id === fileId || !this.copies.has(file.id)) throw shownError(t('edit.error.nameOpen', { name }));
+    }
+  }
+
+  /**
+   * Open copies whose file was just overwritten by a new copy; their content no longer exists.
+   * @param {FileSystemFileHandle|null} handle File the new copy was written to.
+   * @returns {Promise<string[]>} File ids.
+   */
+  async #replacedCopies(handle) {
+    const ids = [];
+    for (const [id, copy] of this.copies) {
+      if (handle && copy.handle && await handle.isSameEntry(copy.handle)) ids.push(id);
+    }
+    return ids;
   }
 }
 

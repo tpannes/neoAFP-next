@@ -1,7 +1,6 @@
 /**
  * Light and dark theme (FR-095): by default neoAFP follows the system setting
- * (`prefers-color-scheme`); the theme button in the top bar cycles through system, light and
- * dark. The choice is the `theme` preference (prefs.js), kept across browser sessions; "system"
+ * (`prefers-color-scheme`); the settings menu offers system, light and dark. The choice is the `theme` preference (prefs.js), kept across browser sessions; "system"
  * is stored as no value, and then the system setting applies, also when it changes while neoAFP
  * is open.
  *
@@ -16,7 +15,7 @@ const system = window.matchMedia('(prefers-color-scheme: dark)');
 const listeners = new Set();
 
 /**
- * The theme chosen with the theme button.
+ * The theme chosen in the settings menu.
  * @returns {'light'|'dark'|null} The stored choice, or null to follow the system.
  */
 export function storedTheme() {
@@ -39,18 +38,6 @@ export function currentTheme() {
 export function setTheme(theme) {
   savePrefs({ theme });
   apply();
-}
-
-/** Order of the theme button's states. */
-const CYCLE = [null, 'light', 'dark'];
-
-/**
- * The choice after the current one: system → light → dark → system.
- * @param {'light'|'dark'|null} [theme] Current choice (default: the stored one).
- * @returns {'light'|'dark'|null} Next choice.
- */
-export function nextTheme(theme = storedTheme()) {
-  return CYCLE[(CYCLE.indexOf(theme) + 1) % CYCLE.length];
 }
 
 /**
