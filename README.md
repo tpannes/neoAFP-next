@@ -58,6 +58,8 @@ How much code was written, how many tokens it took and what it cost up to versio
   objects and index values.
 - **Find text.** Search the text of all pages; neoAFP finds every word that contains the search
   term, ignores case and accents, and highlights every match on the page.
+- **Copy text.** Mark text on a page with the mouse, as in a document (double click for a word,
+  triple click for a line), and copy it with Ctrl+C or ⌘C; Ctrl+A or ⌘A marks the whole page.
 - **Trace any element to its source.** Click text, an image or a line on the page and the
   structure view opens on the structured field that drew it, even when it comes from an overlay
   or page segment in another file. The other way round, any field can show you where it lands

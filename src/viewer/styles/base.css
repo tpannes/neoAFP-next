@@ -2556,6 +2556,33 @@ page-scroller {
   background: #ffffff;
 }
 
+/* Text selection (FR-102): marks over the page canvas in page units; the pages themselves are not
+   selectable for the browser. The paper is always white, so the color is the same in both themes. */
+.page-frame {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.scroll-spacer.over-text .page-frame {
+  cursor: text;
+}
+
+.page-frame > .text-selection {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.text-selection rect { fill: rgba(80, 150, 255, 0.45); }
+
+.text-selection.tumble {
+  transform: rotate(180deg);
+}
+
 /* Inspect mode (FR-034): crosshair over the pages, the item under the pointer outlined. */
 page-scroller.inspecting .page-frame {
   cursor: crosshair;

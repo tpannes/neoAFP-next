@@ -27,12 +27,16 @@
  * Millimetre grid (`setGrid(true)`, as in neoPCL): graph paper over every page or sheet side
  * (mm-grid.js), measured from the side's top left corner as shown; while it is on and neither
  * Inspect nor the color picker is, the pointer position is shown in millimetres next to it.
+ *
+ * Text selection (FR-102, page-selection.js): outside Inspect and pick mode the mouse marks text;
+ * `textselect` (detail: { text }) reports a selection, `selectedText` returns it.
  */
 
 import { ScrollLayout } from './scroll-layout.js';
 import { hitTest, hitAll, itemBox, pageAt } from '../../lib/render/hit-test.js';
 import { t, onLanguageChange } from '../i18n/i18n.js';
 import { mmGrid } from './mm-grid.js';
+import { PageSelection } from './page-selection.js';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -133,6 +137,20 @@ export class PageScroller extends HTMLElement {
     document.body.append(this.readout);
     this.spacer.addEventListener('pointermove', (e) => this.#onGridMove(e));
     this.spacer.addEventListener('pointerleave', () => { this.readout.hidden = true; });
+    this.selection = new PageSelection({
+      window: this,
+      pages: this.spacer,
+      enabled: () => Boolean(this.layout) && !this.inspecting && !this.picking && this.lastPointerType !== 'touch',
+      hideTestPrint: () => Boolean(this.renderer?.hideTestPrint),
+      spot: (target, clientX, clientY) => this.#spotAt({ target, clientX, clientY }),
+      sideOf: (row, side) => this.#shownSide(row, side),
+      scrollBy: (dx, dy) => {
+        this.scrollLeft += dx;
+        if (this.squeeze > 1) this.#scrollBy(dy);
+        else this.scrollTop += dy;
+      },
+      selected: (text) => this.dispatchEvent(new CustomEvent('textselect', { detail: { text } })),
+    });
     new ResizeObserver(() => this.#relayout()).observe(this);
     onLanguageChange(() => {
       for (const row of this.rows.values()) this.#labels(row);
@@ -154,6 +172,7 @@ export class PageScroller extends HTMLElement {
     this.rows.clear();
     this.data.clear();
     this.highlight = null;
+    this.selection?.clear();
     this.source = source;
     this.layout = null;
     if (!source.count) return;
@@ -593,6 +612,7 @@ export class PageScroller extends HTMLElement {
   setInspecting(on) {
     if (on && this.picking) this.setPicking(false);
     this.inspecting = on;
+    if (on) this.clearSelection();
     this.classList.toggle('inspecting', on);
     if (!on) this.#clearInspect();
   }
@@ -605,6 +625,7 @@ export class PageScroller extends HTMLElement {
   setPicking(on) {
     if (on && this.inspecting) this.setInspecting(false);
     this.picking = on;
+    if (on) this.clearSelection();
     this.classList.toggle('picking', on);
     if (!on) this.#clearInspect();
   }
@@ -652,6 +673,20 @@ export class PageScroller extends HTMLElement {
    *   (scale: screen pixels per page unit).
    */
   #inspectAt(e) {
+    const spot = this.#spotAt(e);
+    if (!spot) return null;
+    const { model, x, y, scale } = spot;
+    const index = hitTest(model, x, y, { tolerance: HIT_SLACK / scale, hideTestPrint: this.renderer?.hideTestPrint });
+    return { ...spot, index, item: index >= 0 ? model.items[index] : null };
+  }
+
+  /**
+   * Finds the page under the pointer and the point in its page units.
+   * @param {{target: Element, clientX: number, clientY: number}} e Pointer event or its place.
+   * @returns {{row: number, side: number, frame: HTMLElement, model: object, x: number, y: number,
+   *   scale: number, tumble: boolean, area: object|null}|null} Spot, or null outside the pages.
+   */
+  #spotAt(e) {
     const frame = e.target.closest?.('.page-frame');
     const rowEl = frame?.closest('.scroll-row');
     if (!frame || !rowEl || !this.layout) return null;
@@ -669,8 +704,59 @@ export class PageScroller extends HTMLElement {
       x = model.widthUnits - x;
       y = model.heightUnits - y;
     }
-    const index = hitTest(model, x, y, { tolerance: HIT_SLACK / scale, hideTestPrint: this.renderer?.hideTestPrint });
-    return { frame, model, x, y, scale, tumble: Boolean(side.tumble), index, item: index >= 0 ? model.items[index] : null, area: pageAt(model, x, y) };
+    return { row: row.index, side: Number(frame.dataset.side), frame, model, x, y, scale, tumble: Boolean(side.tumble), area: pageAt(model, x, y) };
+  }
+
+  /**
+   * Returns a page or sheet side if its row is loaded and shown.
+   * @param {number} index Row index.
+   * @param {number} sideIndex Side index.
+   * @returns {{frame: HTMLElement, model: object, tumble: boolean}|null} Side, or null.
+   */
+  #shownSide(index, sideIndex) {
+    const row = this.rows.get(index);
+    const side = row?.data ? this.#sideModels(row.data)[sideIndex] : null;
+    return side && !side.absent ? { frame: row.sides[sideIndex].frame, model: side.model, tumble: Boolean(side.tumble) } : null;
+  }
+
+  /**
+   * The selected text (FR-102).
+   * @returns {string} Text, '' without a selection.
+   */
+  get selectedText() {
+    return this.selection?.text ?? '';
+  }
+
+  /**
+   * Ends the text selection.
+   * @returns {void}
+   */
+  clearSelection() {
+    this.selection?.clear();
+  }
+
+  /**
+   * Selects the whole text of a page (FR-102).
+   * @param {number} index Row index of the page.
+   * @param {number} page Page number.
+   * @returns {Promise<void>} Resolves when selected.
+   */
+  async selectPage(index, page) {
+    const token = this.sourceToken;
+    let data;
+    try {
+      data = await this.#load(index);
+    } catch {
+      return; // a page that cannot be read has no text
+    }
+    if (token !== this.sourceToken) return;
+    for (const [side, { model }] of this.#sideModels(data).entries()) {
+      const area = model.pageAreas?.find((a) => a.pageNumber === page);
+      if (area) {
+        this.selection.selectPage({ row: index, side, model, area });
+        return;
+      }
+    }
   }
 
   /**
@@ -708,6 +794,7 @@ export class PageScroller extends HTMLElement {
       }));
       return;
     }
+    if (!this.inspecting && this.selection.dragged) return; // the end of a text selection
     const hit = this.#inspectAt(e);
     if (!hit?.item) {
       // A click on empty paper (or beside the pages) ends a field marking and Inspect.
@@ -977,6 +1064,7 @@ export class PageScroller extends HTMLElement {
       side.figure.classList.toggle('blank', Boolean(s.blank));
       side.figure.classList.toggle('absent', Boolean(s.absent));
     }
+    if (this.selection.current?.row === row.index) this.selection.paint();
     row.drawn = key;
   }
 }
