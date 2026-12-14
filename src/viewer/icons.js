@@ -66,7 +66,7 @@ const ICONS = {
   fileCsv: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><rect x="8" y="11" width="8" height="7" rx=".5"/><path d="M8 14.5h8M12 11v7"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-  settings: '<path d="M10.3 5.3L10.5 2.7L13.5 2.7L13.7 5.3L15.6 6.1L17.5 4.4L19.6 6.5L17.9 8.4L18.7 10.3L21.3 10.5L21.3 13.5L18.7 13.7L17.9 15.6L19.6 17.5L17.5 19.6L15.6 17.9L13.7 18.7L13.5 21.3L10.5 21.3L10.3 18.7L8.4 17.9L6.5 19.6L4.4 17.5L6.1 15.6L5.3 13.7L2.7 13.5L2.7 10.5L5.3 10.3L6.1 8.4L4.4 6.5L6.5 4.4L8.4 6.1z"/><circle cx="12" cy="12" r="2.8"/>',
+  settings: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
   themeSystem: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   // Editor (feature 002)

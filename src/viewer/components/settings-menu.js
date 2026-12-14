@@ -1,12 +1,13 @@
 /**
  * <settings-menu>: the settings at the right end of the top bar, on both screens (FR-103). The
- * gear button opens a panel with
+ * menu button (three lines) opens a panel with
  * - Edit: the switch for edit mode in all views (feature 002-afp-editor, FR-001). It is on until
  *   the user turns it off; without an AFP file and in the Resource-Explorer it is disabled and
  *   the text below it says why;
  * - Language: every interface language by its own name with a small flag (local image files: flag
  *   emoji are not drawn on every system);
- * - Theme: system, light or dark (theme.js).
+ * - Theme: system, light or dark (theme.js);
+ * - Release notes and About neoAFP: each opens its dialog and closes the panel.
  * Language and theme are radio buttons, so the arrow keys work as everywhere. A choice applies at
  * once and the panel stays open; Escape (focus back on the button), a click outside or the
  * button closes it.
@@ -71,7 +72,9 @@ export class SettingsMenu extends HTMLElement {
   async attach(app, editBar) {
     this.app = app;
     this.editBar = editBar;
-    this.button = iconButton('settings', 'settings.title', { iconOnly: true, className: 'settings-button' });
+    this.button = iconButton('settings', 'settings.menu', { className: 'settings-button' });
+    // Narrow windows show only the icon, so the name is set here too.
+    this.button.dataset.i18nAttr = 'title:settings.title,aria-label:settings.menu';
     this.button.setAttribute('aria-haspopup', 'dialog');
     this.button.setAttribute('aria-expanded', 'false');
     this.button.setAttribute('aria-controls', 'settings-panel');
@@ -91,7 +94,7 @@ export class SettingsMenu extends HTMLElement {
     }
     this.themes.addEventListener('change', (e) => setTheme(e.target.value || null));
     this.languages.addEventListener('change', (e) => setLanguage(e.target.value));
-    this.panel.append(this.#editSection(), this.languages.parentElement, this.themes.parentElement);
+    this.panel.append(this.#editSection(), this.languages.parentElement, this.themes.parentElement, this.#dialogSection());
     this.append(this.button, this.panel);
     this.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || this.panel.hidden) return;
@@ -142,6 +145,27 @@ export class SettingsMenu extends HTMLElement {
     this.editHint.id = 'settings-edit-hint';
     this.editHint.className = 'settings-hint';
     section.append(this.editSwitch, this.editHint);
+    return section;
+  }
+
+  /**
+   * Builds the section with the items that open a dialog.
+   * @returns {HTMLElement} Section.
+   */
+  #dialogSection() {
+    const section = document.createElement('section');
+    section.className = 'settings-links';
+    for (const [iconName, key, dialog] of [['sparkle', 'releaseNotes.title', this.app.releaseNotes], ['info', 'about.open', this.app.about]]) {
+      const item = iconButton(iconName, key, { className: 'settings-link' });
+      item.setAttribute('aria-haspopup', 'dialog');
+      item.addEventListener('click', () => {
+        // The focus goes back to the settings button when the dialog closes.
+        this.toggle(false);
+        this.button.focus();
+        dialog.open();
+      });
+      section.append(item);
+    }
     return section;
   }
 

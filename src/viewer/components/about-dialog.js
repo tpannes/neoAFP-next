@@ -1,6 +1,6 @@
 /**
- * <about-dialog>: "About neoAFP", opened from the info button at the right end of the status
- * bar (FR-101): the logo and version, the author, the note that neoAFP was developed entirely by
+ * <about-dialog>: "About neoAFP", opened from the settings menu
+ * (FR-101): the logo and version, the author, the note that neoAFP was developed entirely by
  * AI (Claude Opus by Anthropic, guided by the author), and the license — GNU Affero General
  * Public License v3.0 or later, in short what it allows and asks, with a link to the full text in
  * the LICENSE file shipped with the app (next to index.html), and the link to the source code

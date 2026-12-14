@@ -78,7 +78,7 @@ How much code was written, how many tokens it took and what it cost up to versio
   and one column per index name; NOPs as a list with their page, encoding and text. Columns
   fit their content and keep the width you drag them to. Sort, filter, hide columns or ISIS
   Papyrus tagging records, and export both as JSON or CSV.
-- **Edit index values.** Turn on editing in the settings menu (the gear at the top right) to
+- **Edit index values.** Turn on editing in the settings menu (three lines at the top right) to
   change, delete or add TLEs in the TLE browser, for single page groups or thousands at once, also with a plain-text search and
   replace with preview. Edits are always saved as a new file, which opens
   right away; the original is never changed. One file is edited at a time: save or discard its

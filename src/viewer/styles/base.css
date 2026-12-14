@@ -2169,23 +2169,7 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   user-select: text;
 }
 
-/* About dialog (status bar info button). */
-.about-button {
-  padding: 2px;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-}
-
-.about-button:hover {
-  color: var(--accent);
-}
-
-.about-button .ico {
-  width: 16px;
-  height: 16px;
-}
-
+/* About dialog and release notes (settings menu). */
 .about-dialog {
   width: min(92vw, 520px);
   padding: 22px 26px 24px;
@@ -2194,6 +2178,39 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-md);
+}
+
+.about-dialog.release-notes {
+  width: min(92vw, 720px);
+  padding-top: 0;
+}
+
+/* The title and the close button stay in view while the notes scroll. */
+.release-notes .about-head {
+  position: sticky;
+  top: 0;
+  align-items: center;
+  margin: 0 -26px;
+  padding: 18px 26px 12px;
+  background: var(--surface);
+}
+
+.release-notes .about-title {
+  margin: 0;
+}
+
+.about-dialog.release-notes section:first-of-type {
+  margin-top: 0;
+  padding-top: 4px;
+  border-top: none;
+}
+
+.about-dialog.release-notes h3 {
+  margin-bottom: 10px;
+  color: var(--text);
+  font-size: 1rem;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .about-dialog::backdrop {
@@ -2378,7 +2395,7 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   }
 }
 
-/* Settings menu (FR-103): gear button and panel */
+/* Settings menu (FR-103): menu button and panel */
 settings-menu {
   position: relative;
   display: inline-block;
@@ -2393,9 +2410,11 @@ settings-menu {
   height: 30px;
 }
 
-.settings-button {
-  width: 30px;
-  padding: 0;
+/* Looks like the open buttons beside it, so that it does not stand apart from them. */
+button.settings-button {
+  padding: 5px 10px;
+  background: var(--surface-alt);
+  border-color: var(--border);
 }
 
 .settings-button[aria-expanded="true"] {
@@ -2452,6 +2471,20 @@ settings-menu {
 
 .settings-themes {
   grid-template-columns: repeat(3, 1fr);
+}
+
+.settings-panel .settings-links {
+  gap: 2px;
+}
+
+.settings-link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .settings-choice {

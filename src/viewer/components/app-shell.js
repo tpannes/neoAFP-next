@@ -19,6 +19,7 @@ import './diagnostics-panel.js';
 import './settings-menu.js';
 import './edit-bar.js';
 import './about-dialog.js';
+import './release-notes.js';
 import { t, applyTranslations, onLanguageChange } from '../i18n/i18n.js';
 import { pickFiles, enableDrop } from '../file-open.js';
 import { iconButton, brandLogo } from '../icons.js';
@@ -125,16 +126,14 @@ export class AppShell extends HTMLElement {
     this.logButton.addEventListener('click', () => this.toggleLog());
     const version = el('span', { className: 'app-version' });
     version.textContent = `v${VERSION}`;
-    // Info button at the right end: About neoAFP (author, AI development, license).
+    // Opened from the settings menu.
     this.about = el('about-dialog');
-    const aboutButton = iconButton('info', 'about.open', { iconOnly: true, className: 'about-button' });
-    aboutButton.addEventListener('click', () => this.about.open());
+    this.releaseNotes = el('release-notes');
     // Number of documents and pages of the shown AFP file, always visible while one is open.
     this.fileInfoText = el('span', { className: 'file-info' });
     this.fileInfoText.hidden = true;
-    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.fileInfoText, this.logButton, version, aboutButton);
-    // The dialog sits outside the status bar, whose content screen readers announce.
-    this.replaceChildren(bar, this.editBar, workspace, status, this.about);
+    status.append(this.statusText, this.progress, el('span', { className: 'spacer' }), this.fileInfoText, this.logButton, version);
+    this.replaceChildren(bar, this.editBar, workspace, status, this.releaseNotes, this.about);
     applyTranslations(this);
     this.#updateLogButton();
     this.#updateBar();
