@@ -202,6 +202,10 @@ export function errorText(e) {
   if (e?.reason === 'nameExists') return t('tleEdit.nameExists', { name: e.existing ?? '' });
   if (e?.reason === 'noName') return t('tleEdit.nameMissing');
   if (e?.reason === 'segmented') return t('edit.error.segmented');
+  if (e?.reason === 'segmentedNop') return t('edit.error.segmentedNop');
+  if (e?.reason === 'unknownNop') return t('edit.error.unknownNop');
+  if (e?.reason === 'unknownPage') return t('edit.error.unknownPage');
+  if (e?.reason === 'noDocument') return t('edit.error.noDocument');
   if (e?.reason === 'unknownCodePage') return t('edit.error.unknownCodePage', { codePage: e.codePage ?? '' });
   if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
   if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');

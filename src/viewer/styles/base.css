@@ -3675,6 +3675,31 @@ resources-view > .empty-state {
   text-decoration: line-through;
 }
 
+/* NOP browser in edit mode: a small delete button at the start of each row. */
+.data-table-row > span.remove-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+button.icon-only.row-delete {
+  padding: 2px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+button.icon-only.row-delete:hover,
+button.icon-only.row-delete:focus-visible {
+  color: var(--error);
+  opacity: 1;
+}
+
+button.icon-only.row-delete svg {
+  width: 14px;
+  height: 14px;
+}
+
 .replace-preview td:first-child {
   white-space: nowrap;
 }

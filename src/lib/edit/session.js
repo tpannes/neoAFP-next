@@ -5,8 +5,9 @@
  * as an ordered list; each change holds field operations:
  *   - `{op: 'replace', row, bytes}`: the field at `row` is written as `bytes` (X'5A' included);
  *   - `{op: 'remove', row}`: the field at `row` is left out;
- *   - `{op: 'insert', after, key, bytes}`: a new field after the field at row `after`
- *     (several inserts after the same row keep their order);
+ *   - `{op: 'insert', after, key, bytes, first?, afterKey?}`: a new field after the field at row
+ *     `after` (several inserts after the same row keep their order; `first` puts it before the
+ *     fields inserted there earlier, `afterKey` right after the inserted field with that key);
  *   - `{op: 'replaceInsert', key, bytes}` and `{op: 'removeInsert', key}`: change or drop a field
  *     an earlier change inserted.
  * Later changes win over earlier ones for the same field. Undo moves the last change to the redo
@@ -116,7 +117,13 @@ export class EditSession {
         else if (o.op === 'insert') {
           const entry = { key: o.key, bytes: o.bytes };
           if (!inserts.has(o.after)) inserts.set(o.after, []);
-          inserts.get(o.after).push(entry);
+          const list = inserts.get(o.after);
+          // Placed right after another inserted field (`afterKey`), first after the row
+          // (`first`), else after the fields inserted there before (NOP editing, FR-022).
+          const at = o.afterKey ? list.indexOf(byKey.get(o.afterKey)?.entry) : -1;
+          if (at >= 0) list.splice(at + 1, 0, entry);
+          else if (o.first) list.unshift(entry);
+          else list.push(entry);
           byKey.set(o.key, { after: o.after, entry });
         } else if (o.op === 'replaceInsert') {
           const found = byKey.get(o.key);

@@ -143,8 +143,16 @@ export class AfpViewer extends HTMLElement {
   /** Connects the views to the edit bar (edit mode, undo, saved copies). */
   #connectEditing() {
     const bar = this.app.editBar;
-    bar.addEventListener('editmodechange', (e) => this.tle.setEditing(e.detail.active));
-    bar.addEventListener('editsreset', () => this.tle.reload());
+    bar.addEventListener('editmodechange', (e) => {
+      this.tle.setEditing(e.detail.active);
+      this.nop.setEditing(e.detail.active);
+    });
+    bar.addEventListener('editsreset', () => {
+      this.tle.reload();
+      this.nop.reload();
+    });
+    // "At the start of the page" in the NOP browser: the page shown.
+    this.nop.currentPage = () => this.pages.page ?? null;
     // The file with pending changes is marked in the dropdown in the edit switch's color.
     bar.addEventListener('pendingchange', (e) => {
       if (e.detail.count > 0) this.editedFiles.add(e.detail.fileId); else this.editedFiles.delete(e.detail.fileId);
@@ -409,6 +417,7 @@ export class AfpViewer extends HTMLElement {
     if (this.doc !== doc) return;
     this.tle.setEditing(this.app.editBar.active);
     this.nop.setDocument(doc.id, doc.name);
+    this.nop.setEditing(this.app.editBar.active);
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
     this.#update();

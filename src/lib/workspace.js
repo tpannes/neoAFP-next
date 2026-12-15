@@ -55,6 +55,7 @@ import { checkCopy, verifyIndex } from './edit/check.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
+import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
@@ -1763,7 +1764,77 @@ export class Workspace {
    * @returns {Promise<object[]>} Data-model Nop objects with `text` and `hex`.
    */
   async getNops(fileId) {
-    return readNops(this.getFileRecord(fileId), this.codePageOverrides.nop);
+    const nops = await readNops(this.getFileRecord(fileId), this.codePageOverrides.nop);
+    // In edit mode with the pending edits and their marks (FR-023).
+    const session = this.editSessions.get(fileId);
+    return session ? editedNops(nops, session, this.codePageOverrides.nop) : nops;
+  }
+
+  /**
+   * Context for NOP edits.
+   * @param {string} fileId File id.
+   * @returns {object} {file, session, override, isCurrent}.
+   */
+  #nopContext(fileId) {
+    const session = this.#session(fileId);
+    return { file: this.getFileRecord(fileId), session, override: this.codePageOverrides.nop, isCurrent: () => this.editSessions.get(fileId) === session };
+  }
+
+  /**
+   * The text of a NOP as it is, control characters included, for editing it (FR-020).
+   * @param {string} fileId File id.
+   * @param {number|string} id NOP (`id` of a getNops row).
+   * @returns {Promise<{text: string, exact: boolean, codePage: string}>} Text; `exact`: writing it
+   *   back gives the same bytes.
+   */
+  async getNopText(fileId, id) {
+    return this.#serial(fileId, () => nopEditText(this.#nopContext(fileId), id));
+  }
+
+  /**
+   * Sets one text for NOPs (FR-020, FR-021), each written in the encoding it is shown in.
+   * @param {string} fileId File id.
+   * @param {(number|string)[]} ids NOPs: `id` of the rows getNops returns.
+   * @param {string} text Text.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and the number of NOPs changed (`touched`).
+   */
+  async setNopText(fileId, ids, text, label) {
+    return this.#serial(fileId, async () => {
+      const touched = await setNopText(this.#nopContext(fileId), ids, text, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Deletes NOPs (FR-021).
+   * @param {string} fileId File id.
+   * @param {(number|string)[]} ids NOPs.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deleteNops(fileId, ids, label) {
+    return this.#serial(fileId, async () => {
+      const touched = await deleteNops(this.#nopContext(fileId), ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Adds a NOP after a NOP or at the start of a page or document (FR-022).
+   * @param {string} fileId File id.
+   * @param {{after: number|string}|{pageStart: number}|{documentStart: number|null}} place Place
+   *   (edit/nop-edit.js NopPlace).
+   * @param {string} text Text.
+   * @param {string} [codePage] Code page (default: the one chosen for NOPs, else EBCDIC 273).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and the new NOP's `id`.
+   */
+  async addNop(fileId, place, text, codePage, label) {
+    return this.#serial(fileId, async () => {
+      const id = await addNop(this.#nopContext(fileId), place, text, codePage, label);
+      return { ...this.getEditState(fileId), touched: 1, id };
+    });
   }
 
   /**
