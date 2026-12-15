@@ -846,6 +846,8 @@
     "nopEdit.add": "NOP toevoegen",
     "nopEdit.escapeNote": "Stuurtekens verschijnen als \\0 (byte X'00') of \\xNN, een backslash als \\\\; ze blijven zoals ze zijn.",
     "nopEdit.deleteRow": "NOP verwijderen",
+    "nopEdit.deleteKey": "Delete",
+    "nopEdit.keys": "In de bewerkingsmodus: F2 bewerkt de tekst van de geselecteerde rij, Delete verwijdert de NOP, Enter opent de pagina.",
     "nopEdit.added": "Toegevoegd",
     "nopEdit.was": "Eerder: {value}",
     "nopEdit.state.changed": "gewijzigd",

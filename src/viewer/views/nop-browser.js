@@ -97,6 +97,23 @@ export class NopBrowser extends HTMLElement {
     // their meaning of the browser).
     this.table.canEdit = (row, key) => this.editing && key === 'text' && row.state !== 'deleted' ? 'dialog' : false;
     this.table.openDialog = (row) => this.#textDialog(row);
+    // Keyboard (T046): on the selected row, F2 edits its text and Delete deletes it; Enter still
+    // opens its page. The row's trash button is for the mouse and not a tab stop.
+    this.keysHint = document.createElement('span');
+    this.keysHint.className = 'visually-hidden';
+    this.keysHint.id = 'nop-edit-keys';
+    this.keysHint.dataset.i18n = 'nopEdit.keys';
+    this.append(this.keysHint);
+    this.table.addEventListener('keydown', (e) => {
+      if (!this.editing || e.target !== this.table.list || e.altKey || e.ctrlKey || e.metaKey) return;
+      const row = this.table.shownRows?.[this.table.list.selectedIndex];
+      if (!row || row.state === 'deleted') return;
+      if (e.key === 'F2') this.#textDialog(row);
+      else if (e.key === 'Delete') this.#delete(row);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
     this.table.addEventListener('select', (e) => e.detail.row.pageNumber && this.dispatchEvent(new CustomEvent('pageselect', { detail: { page: e.detail.row.pageNumber } })));
     this.table.addEventListener('activate', (e) => e.detail.row.pageNumber && this.dispatchEvent(new CustomEvent('openpage', { detail: { page: e.detail.row.pageNumber } })));
     applyTranslations(this);
@@ -162,8 +179,17 @@ export class NopBrowser extends HTMLElement {
     if (active === this.editing) return;
     this.editing = active;
     this.addButton.hidden = !active;
+    this.#describeKeys();
     // The worker gives the list with the pending edits only in edit mode.
     if (this.loadedFor) this.reload(); else if (this.rows) this.#show();
+  }
+
+  /** Tells screen readers the edit keys of the list while editing (T046). */
+  #describeKeys() {
+    const list = this.table.list;
+    if (!list) return;
+    if (this.editing) list.setAttribute('aria-describedby', this.keysHint.id);
+    else if (list.getAttribute('aria-describedby') === this.keysHint.id) list.removeAttribute('aria-describedby');
   }
 
   /**
@@ -178,6 +204,8 @@ export class NopBrowser extends HTMLElement {
       if (row.state === 'deleted') return;
       const button = iconButton('trash', 'nopEdit.deleteRow', { iconOnly: true, className: 'row-delete' });
       applyTranslations(button);
+      button.tabIndex = -1;
+      button.title = `${button.getAttribute('aria-label') ?? ''} (${t('nopEdit.deleteKey')})`;
       // Neither selects the row nor starts a double click on it.
       button.addEventListener('mousedown', (e) => e.stopPropagation());
       button.addEventListener('click', (e) => {
@@ -320,6 +348,7 @@ export class NopBrowser extends HTMLElement {
 
   /** Builds the columns and rows. */
   #show() {
+    this.#describeKeys();
     this.isisButton.setAttribute('aria-pressed', String(this.hideIsis));
     const has = Boolean(this.rows?.length);
     this.empty.hidden = has;

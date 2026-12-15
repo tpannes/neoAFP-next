@@ -846,6 +846,8 @@
     "nopEdit.add": "NOP を追加",
     "nopEdit.escapeNote": "制御文字は \\0 (バイト X'00') または \\xNN、バックスラッシュは \\\\ と表示され、そのまま保持されます。",
     "nopEdit.deleteRow": "NOP を削除",
+    "nopEdit.deleteKey": "Delete",
+    "nopEdit.keys": "編集モード: F2 で選択した行のテキストを編集、Delete で NOP を削除、Enter でそのページを開きます。",
     "nopEdit.added": "追加",
     "nopEdit.was": "変更前: {value}",
     "nopEdit.state.changed": "変更",

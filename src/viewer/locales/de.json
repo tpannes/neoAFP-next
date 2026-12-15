@@ -846,6 +846,8 @@
     "nopEdit.add": "NOP hinzufügen",
     "nopEdit.escapeNote": "Steuerzeichen erscheinen als \\0 (Byte X'00') oder \\xNN, ein Backslash als \\\\; sie bleiben so erhalten.",
     "nopEdit.deleteRow": "NOP löschen",
+    "nopEdit.deleteKey": "Entf",
+    "nopEdit.keys": "Im Bearbeiten-Modus: F2 bearbeitet den Text der gewählten Zeile, Entf löscht den NOP, Enter öffnet seine Seite.",
     "nopEdit.added": "Hinzugefügt",
     "nopEdit.was": "Vorher: {value}",
     "nopEdit.state.changed": "geändert",

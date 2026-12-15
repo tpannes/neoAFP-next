@@ -244,6 +244,8 @@ export class DetailsPanel extends HTMLElement {
     for (const e of c.elements) {
       const li = el('li', undefined, `content-row${e.parent !== null ? ' child' : ''}${e.state ? ` edit-${e.state}` : ''}${e.id === this.selectedContent ? ' selected' : ''}`);
       li.tabIndex = 0;
+      li.dataset.id = String(e.id);
+      if (e.id === this.selectedContent) li.setAttribute('aria-current', 'true');
       const head = el('div', undefined, 'content-head');
       head.append(el('span', t(`contentEdit.type.${e.type}`), 'content-type'));
       if (e.name) head.append(el('span', e.name, 'mono'));
@@ -262,6 +264,13 @@ export class DetailsPanel extends HTMLElement {
         applyTranslations(del);
         applyTranslations(off);
         const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
+        // Screen readers hear which element a button acts on (T046).
+        del.setAttribute('aria-label', `${t('contentEdit.delete')}: ${what}`);
+        off.setAttribute('aria-label', `${t('contentEdit.deactivate')}: ${what}`);
+        del.title = t('contentEdit.delete');
+        off.title = t('contentEdit.deactivate');
+        delete del.dataset.i18nAttr;
+        delete off.dataset.i18nAttr;
         del.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this.#edit('deleteContent', e, t('contentEdit.deleteLabel', { what, page: c.page }));
@@ -275,7 +284,10 @@ export class DetailsPanel extends HTMLElement {
       }
       const select = () => {
         this.selectedContent = e.id;
-        for (const other of list.children) other.classList.toggle('selected', other === li);
+        for (const other of list.children) {
+          other.classList.toggle('selected', other === li);
+          if (other === li) other.setAttribute('aria-current', 'true'); else other.removeAttribute('aria-current');
+        }
         this.#mark(e);
       };
       li.addEventListener('click', select);
@@ -283,7 +295,10 @@ export class DetailsPanel extends HTMLElement {
       list.append(li);
     }
     box.append(list);
+    // After an edit the list is drawn anew: the focus stays on the element's row (T046).
+    const hadFocus = pane.contains(document.activeElement);
     pane.replaceChildren(box);
+    if (hadFocus) list.querySelector(`[data-id="${CSS.escape(String(this.selectedContent))}"]`)?.focus({ preventScroll: true });
   }
 
   /**

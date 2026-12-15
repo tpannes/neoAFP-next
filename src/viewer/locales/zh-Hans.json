@@ -846,6 +846,8 @@
     "nopEdit.add": "添加 NOP",
     "nopEdit.escapeNote": "控制字符显示为 \\0（字节 X'00'）或 \\xNN，反斜杠显示为 \\\\；它们保持不变。",
     "nopEdit.deleteRow": "删除 NOP",
+    "nopEdit.deleteKey": "Delete",
+    "nopEdit.keys": "编辑模式下：F2 编辑所选行的文本，Delete 删除该 NOP，Enter 打开其所在页。",
     "nopEdit.added": "已添加",
     "nopEdit.was": "之前：{value}",
     "nopEdit.state.changed": "已更改",

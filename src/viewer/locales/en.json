@@ -846,6 +846,8 @@
     "nopEdit.add": "Add NOP",
     "nopEdit.escapeNote": "Control characters appear as \\0 (byte X'00') or \\xNN, a backslash as \\\\; they are kept as they are.",
     "nopEdit.deleteRow": "Delete NOP",
+    "nopEdit.deleteKey": "Delete",
+    "nopEdit.keys": "In edit mode: F2 edits the text of the selected row, Delete deletes the NOP, Enter opens its page.",
     "nopEdit.added": "Added",
     "nopEdit.was": "Before: {value}",
     "nopEdit.state.changed": "changed",

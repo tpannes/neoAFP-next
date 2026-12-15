@@ -846,6 +846,8 @@
     "nopEdit.add": "Aggiungi NOP",
     "nopEdit.escapeNote": "I caratteri di controllo appaiono come \\0 (byte X'00') o \\xNN, una barra rovesciata come \\\\; vengono mantenuti così come sono.",
     "nopEdit.deleteRow": "Elimina NOP",
+    "nopEdit.deleteKey": "Canc",
+    "nopEdit.keys": "In modalità modifica: F2 modifica il testo della riga selezionata, Canc elimina il NOP, Invio apre la sua pagina.",
     "nopEdit.added": "Aggiunto",
     "nopEdit.was": "Prima: {value}",
     "nopEdit.state.changed": "modificato",
