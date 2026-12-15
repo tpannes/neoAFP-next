@@ -19,11 +19,12 @@ const LLE = 'D3B490';
 /**
  * An AFPT Metadata Object with one DOMNode per tag.
  * @param {string[]} tags AFPTag contents (BeginIndex/EndIndex or IndexElement/Offset).
+ * @param {number} [page] The tags' page attribute.
  * @returns {Uint8Array} Begin Object Container … End Object Container.
  */
-function taggingObject(tags) {
+function taggingObject(tags, page = 1) {
   const xml = `<DocumentObjectModel xmlns="${NS}" version="1.0" method="Index">${tags
-    .map((t, i) => `<DOMNode did="${i + 1}"><SemanticProperties><NodeType>P</NodeType></SemanticProperties><AFPTag tid="${i + 1}" page="1">${t}</AFPTag></DOMNode>`)
+    .map((t, i) => `<DOMNode did="${i + 1}"><SemanticProperties><NodeType>P</NodeType></SemanticProperties><AFPTag tid="${i + 1}" page="${page}">${t}</AFPTag></DOMNode>`)
     .join('')}</DocumentObjectModel>`;
   const oid = triplet(0x10, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x2b, 0x12, 0x00, 0x04, 0x01, 0x01, 67, ...Array(7).fill(0));
   return bytes(field(ID.BOC, bytes(ebcdic('MO000001', 8), oid)), field(ID.OCD, metadataObject(xml, { format: 'AFPT' })), field(ID.EOC, ebcdic('MO000001', 8)));
@@ -158,4 +159,49 @@ test('without an index of its own, edits that move bytes note a separate index',
   assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs, [], 'same length: nothing moves');
   await setValue(ws, id, 'PAGE0001', 'CHANNEL', 'PRINT AND MAIL');
   assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs, [{ kind: 'separateIndex' }]);
+});
+
+// Version 3.0 (T043): removed pages, deleted or deactivated content, changed text.
+
+/**
+ * The test file with a third group whose page an LLE names, for page removal.
+ * @param {string[]} tags AFPTags.
+ * @param {number} [tagPage] Their page attribute.
+ * @returns {Uint8Array} File.
+ */
+function buildWithLinkToPage(tags = [], tagPage = 1) {
+  const toPage = (name) => {
+    const source = bytes(triplet(0x02, 0x87, 0x00, ebcdic('PAGE0001', 8)));
+    const target = bytes(triplet(0x02, 0x87, 0x00, ebcdic(name, 8)));
+    return field(LLE, bytes(0x01, 0x00, uint(source.length + 3, 2), 0x02, source, uint(target.length + 3, 2), 0x03, target));
+  };
+  const text = group(ID.BPT, 'TXT1', field(ID.PTX, bytes(0x2b, 0xd3, 0x04, 0xd3, uint(500, 2), 0x07, 0xda, ebcdic('HELLO'))));
+  const page1 = group(ID.BPG, 'PAGE0001', environmentGroup(), tle(ebcdic('ACCOUNT'), ebcdic('A-100')), text);
+  return documentOf('DOC00001',
+    pageGroup('GROUP001', ...(tags.length ? [taggingObject(tags, tagPage)] : []), page('PAGE000A'), page1),
+    pageGroup('GROUP002', page('PAGE0002')),
+    toPage('PAGE0002'), toPage('PAGE0001'));
+}
+
+test('3.0: a link naming a removed page is listed; one naming a kept page is not', async () => {
+  const { ws, id } = await open(buildWithLinkToPage());
+  await ws.removePages(id, [3]);
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'link').map((r) => r.name), ['PAGE0002']);
+});
+
+const ON_TEXT = '<IndexElement AFPId="PTX" count="1"/><Offset bytes="14" length="5"/>';
+const COUNTS_BPT = '<BeginIndex AFPId="BPT" count="1"/><EndIndex AFPId="EPT" count="1"/>';
+
+test('3.0: a page removed before the tagged page is listed', async () => {
+  const { ws, id } = await open(buildWithLinkToPage([ON_TEXT], 2));
+  assert.deepEqual(await refs(ws, id), [], 'no changes');
+  await ws.removePages(id, [1]);
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['page']);
+});
+
+test('3.0: deactivated content a tag points to or counts is listed', async () => {
+  const { ws, id } = await open(buildWithLinkToPage([ON_TEXT, COUNTS_BPT], 2));
+  const text = (await ws.getPageContent(id, 2)).elements.find((e) => e.type === 'text');
+  await ws.deactivateContent(id, 2, [text.id], 'x');
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['target', 'target']);
 });

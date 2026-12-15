@@ -22,7 +22,7 @@ import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, documentRows, objectsNamed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
-import { tagScope } from '../meta/afp-tagging.js';
+import { tagScope, fieldId, PTOCA_CONTROLS } from '../meta/afp-tagging.js';
 import { inheritedCodePage, codePageOf } from '../meta/owner.js';
 import { uncheckedCharacterSets } from './check.js';
 import { loadCodePage, decode } from '../codepages/index.js';
@@ -33,6 +33,7 @@ const LLE = 0xd3b490;
 const BDI = 0xd3a8a7;
 const BOC = 0xd3a892;
 const BDT = 0xd3a8a8;
+const PTX = 0xd3ee9b;
 
 /**
  * @typedef {object} Reference
@@ -53,7 +54,8 @@ const BDT = 0xd3a8a8;
 const idOf = (bytes) => (bytes[3] << 16) | (bytes[4] << 8) | bytes[5];
 
 /**
- * AFPTags the TLE changes affect.
+ * AFPTags the changes affect: TLE changes (2.0), and removed pages and documents, deleted or
+ * deactivated content and changed text (3.0, T043; rewriting the pointers is T094).
  * @param {object} file File record.
  * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
  * @param {() => Promise<object[]>} packets Reads the file's XMP packets (metadata.js), of
@@ -63,14 +65,16 @@ const idOf = (bytes) => (bytes[3] << 16) | (bytes[4] << 8) | bytes[5];
 async function taggingRefs(file, state, packets) {
   const { index } = file;
   const removed = new Set();
-  const changed = new Set();
+  /** Replaced rows → the id they get (a deactivated field becomes a NOP). */
+  const changed = new Map();
   for (const [row, c] of state.rows) {
-    if (index.id[row] !== TLE) continue;
-    (c.op === 'remove' ? removed : changed).add(row);
+    if (c.op === 'remove') removed.add(row);
+    else changed.set(row, c.bytes ? idOf(c.bytes) : index.id[row]);
   }
-  const insertedAfter = [];
-  for (const [after, list] of state.inserts) if (list.some((a) => idOf(a.bytes) === TLE)) insertedAfter.push(after);
-  if (!removed.size && !changed.size && !insertedAfter.length) return [];
+  /** Rows new fields follow → their ids. */
+  const inserted = new Map();
+  for (const [after, list] of state.inserts) inserted.set(after, list.map((x) => idOf(x.bytes)));
+  if (!removed.size && !changed.size && !inserted.size) return [];
   let hasContainer = false;
   for (let r = 0; r < index.count && !hasContainer; r++) hasContainer = index.id[r] === BOC;
   if (!hasContainer) return [];
@@ -79,10 +83,12 @@ async function taggingRefs(file, state, packets) {
   for (const packet of await packets()) {
     if (!packet.tagging) continue;
     const moRow = packet.index;
+    // A Metadata Object that is itself left out takes its tags with it.
+    if (removed.has(moRow)) continue;
     const visit = (nodes) => {
       for (const n of nodes) {
         for (const tag of n.tags) {
-          const reason = tagReason(file, moRow, tag, { removed, changed, insertedAfter });
+          const reason = tagReason(file, moRow, tag, { removed, changed, inserted });
           if (reason) out.push({ kind: 'afpTag', row: moRow, pageNumber: tag.target?.pageNumber ?? null, reason });
         }
         visit(n.children);
@@ -94,28 +100,46 @@ async function taggingRefs(file, state, packets) {
 }
 
 /**
- * Why a TLE change affects an AFPTag, if it does.
+ * Why the changes affect an AFPTag, if they do: its target is gone or no longer of its kind
+ * ('target'), bytes inside it changed ('bytes'), a field or control of a kind it counts comes or
+ * goes before it ('count'), or a page before its page is removed ('page').
  * @param {object} file File record.
  * @param {number} moRow Row of the Metadata Object.
  * @param {object} tag AFPTag with `target` (afp-tagging.js).
- * @param {{removed: Set<number>, changed: Set<number>, insertedAfter: number[]}} tles Deleted
- *   and changed TLE rows, rows new TLEs follow.
- * @returns {'count'|'target'|'bytes'|null} Reason, or null.
+ * @param {{removed: Set<number>, changed: Map<number, number>, inserted: Map<number, number[]>}} ch
+ *   Removed rows, replaced rows with their new ids, rows new fields follow with their ids.
+ * @returns {'count'|'target'|'bytes'|'page'|null} Reason, or null.
  */
-function tagReason(file, moRow, tag, tles) {
+function tagReason(file, moRow, tag, ch) {
+  const { index } = file;
   const t = tag.target ?? {};
   const rows = [t.row, t.fromRow, t.toRow].filter((r) => r !== undefined);
-  if (rows.some((r) => tles.removed.has(r))) return 'target';
-  if (t.row !== undefined && tles.changed.has(t.row)) return 'bytes';
-  const countsTles = [tag.begin, tag.end, tag.index].some((x) => x?.id === 'TLE');
-  if (!countsTles) return null;
+  if (rows.some((r) => ch.removed.has(r))) return 'target';
+  for (const r of rows) {
+    if (!ch.changed.has(r)) continue;
+    return ch.changed.get(r) !== index.id[r] ? 'target' : 'bytes';
+  }
   const range = tagScope(file, moRow, tag.page);
   if (!range) return null;
-  // Counting runs from the scope's start to the (last) target: a TLE deleted before it, or a
-  // new one placed before it, changes the count. Without a resolved target: the whole scope.
+  // The page attribute counts pages from the Metadata Object on.
+  for (let r = moRow + 1; r < range.from; r++) if (index.id[r] === BPG && ch.removed.has(r)) return 'page';
+  // Counting runs from the scope's start to the (last) target. Without a resolved target: the
+  // whole scope.
   const last = rows.length ? Math.max(...rows) : range.to + 1;
-  if ([...tles.removed].some((r) => r >= range.from && r < last)) return 'count';
-  if (tles.insertedAfter.some((r) => r >= range.from - 1 && r < last)) return 'count';
+  const kinds = [tag.begin, tag.end, tag.index].map((x) => x?.id).filter(Boolean);
+  for (const kind of new Set(kinds)) {
+    if (PTOCA_CONTROLS[kind]) {
+      // Controls in text: any removed or changed text before the target may change their count.
+      for (const r of ch.removed) if (r >= range.from && r < last && index.id[r] === PTX) return 'count';
+      for (const r of ch.changed.keys()) if (r >= range.from && r < last && index.id[r] === PTX) return 'count';
+      continue;
+    }
+    const id = fieldId(kind);
+    if (id === null) continue;
+    for (const r of ch.removed) if (r >= range.from && r < last && index.id[r] === id) return 'count';
+    for (const [r, now] of ch.changed) if (r >= range.from && r < last && (index.id[r] === id) !== (now === id)) return 'count';
+    for (const [r, ids] of ch.inserted) if (r >= range.from - 1 && r < last && ids.includes(id)) return 'count';
+  }
   return null;
 }
 
@@ -250,7 +274,11 @@ async function linkRefs(file, state, tleOwner) {
     }
     deleted.push({ doc: await documentOfField(file, row), owners, names });
   }
-  if (!deleted.length) return [];
+  // Removed pages, page groups and documents a link may name (3.0, T043).
+  const gone = (row) => state.rows.get(row)?.op === 'remove';
+  let objectsGone = false;
+  for (const [row, c] of state.rows) if (c.op === 'remove' && [BPG, BNG, BDT].includes(index.id[row])) { objectsGone = true; break; }
+  if (!deleted.length && !objectsGone) return [];
   const out = [];
   for (let row = 0; row < index.count; row++) {
     if (index.id[row] !== LLE) continue;
@@ -273,7 +301,7 @@ async function linkRefs(file, state, tleOwner) {
     for (const g of groups) {
       if (g.fn !== 0x02 && g.fn !== 0x03) continue;
       const q = await groupNames(d, g.from, g.to, start);
-      if (!q.names.length) continue;
+      if (!q.names.length && q.doc === null && q.group === null && q.page === null) continue;
       // null: the group names something this file does not resolve, or more than one object;
       // then any matches (the warning errs on the safe side).
       const doc = q.doc === null ? own : await documentNamed(file, q.doc);
@@ -297,6 +325,12 @@ async function linkRefs(file, state, tleOwner) {
       // the LLE is in (MO:DCA LLE; report 6 finding 8).
       if (q.doc === null && q.page === null && q.group === null) {
         for (let p = index.parent[row]; p >= 0 && page === null; p = index.parent[p]) if (index.id[p] === BPG) page = p;
+      }
+      // The link names a page, page group or document the copy no longer has.
+      if (objectsGone) {
+        const named = q.page !== null ? page : q.group !== null ? group : q.doc !== null ? doc : null;
+        const what = q.page ?? q.group ?? q.doc;
+        if (named !== null && named >= 0 && gone(named) && !gone(row)) found.add(what);
       }
       for (const x of deleted) {
         if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;

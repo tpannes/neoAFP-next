@@ -28,7 +28,7 @@ const EPG = 0xd3a9af;
 const PTX = 0xd3ee9b;
 
 /** PTOCA controls allowed as AFPId (AFPC-0018 Table 11): function types (unchained and chained). */
-const PTOCA_CONTROLS = { AMB: [0xd2, 0xd3], SCFL: [0xf0, 0xf1] };
+export const PTOCA_CONTROLS = { AMB: [0xd2, 0xd3], SCFL: [0xf0, 0xf1] };
 
 /** Acronyms used in the Guide's examples for image objects (MO:DCA calls them BIM and EIM). */
 const ALIASES = { BIO: 'BIM', EIO: 'EIM' };
@@ -41,7 +41,7 @@ let byAcronym = null;
  * @param {string} acronym E.g. "BPT".
  * @returns {number|null} Field id, or null if unknown.
  */
-function fieldId(acronym) {
+export function fieldId(acronym) {
   if (!byAcronym) {
     byAcronym = new Map();
     for (const e of fieldRegistry.list()) if (e.shortName && !byAcronym.has(e.shortName)) byAcronym.set(e.shortName, e.id);

@@ -200,7 +200,9 @@ export async function planIndexUpdates(file, state) {
       updates.push({ row, bytes: out, values: values.map(({ triplet, before, after }) => ({ triplet, before, after })) });
     }
   }
-  return { updates, kept };
+  // An IEL (or a whole index) that leaves the copy with its page, group or document (removal,
+  // 3.0): nothing to report about it.
+  return { updates, kept: kept.filter((k) => state.rows.get(k.row)?.op !== 'remove') };
 }
 
 /**
