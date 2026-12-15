@@ -249,7 +249,14 @@ export class StructureView extends HTMLElement {
     const replaces = Boolean(node.tle || (node.nop !== undefined && node.nop !== null));
     if (!(preview && replaces)) parts.push(full);
     if (preview) parts.push(previewBadge(preview));
-    label.className = `node-label kind-${node.kind}${group ? ' node-group' : ''}`;
+    // Pending changes (US5, FR-043): deleted, deactivated (becomes a NOP) or changed.
+    if (node.edit) {
+      const mark = document.createElement('span');
+      mark.className = 'node-edit';
+      mark.textContent = t(`structure.edit.${node.edit}`);
+      parts.push(mark);
+    }
+    label.className = `node-label kind-${node.kind}${group ? ' node-group' : ''}${node.edit ? ` edit-${node.edit}` : ''}`;
     label.replaceChildren(...parts);
     const said = preview ? `: ${preview.key ? `${preview.key} = ` : ''}${preview.value}` : '';
     label.title = group

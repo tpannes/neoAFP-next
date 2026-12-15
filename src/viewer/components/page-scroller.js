@@ -911,10 +911,16 @@ export class PageScroller extends HTMLElement {
     const { data } = row;
     const count = this.source.pageCount;
     if (this.source.kind === 'page') {
-      row.sides[0].frame.setAttribute('aria-label', t('nav.pageLabel', { page: row.index + 1, count }));
+      const gone = this.removedPages?.has(row.index + 1);
+      this.#markRemoved(row.sides[0], gone);
+      row.sides[0].frame.setAttribute('aria-label', `${t('nav.pageLabel', { page: row.index + 1, count })}${gone ? ` (${t('thumbs.removed')})` : ''}`);
       return;
     }
     if (!data) return;
+    for (const s of row.sides) {
+      const pages = (s.side === 'front' ? data.front : data.back)?.pages ?? [];
+      this.#markRemoved(s, pages.length > 0 && pages.every((p) => this.removedPages?.has(p)));
+    }
     const { sheet, front, back, single } = data;
     for (const s of row.sides) {
       const model = s.side === 'front' ? front : back;
@@ -925,6 +931,28 @@ export class PageScroller extends HTMLElement {
       s.caption.textContent = text;
       s.frame.setAttribute('aria-label', text);
     }
+  }
+
+  /**
+   * Marks a side as removed by pending changes (US4): dimmed, with a label.
+   * @param {{figure: HTMLElement, frame: HTMLElement}} side Side.
+   * @param {boolean} gone Removed.
+   * @returns {void}
+   */
+  #markRemoved(side, gone) {
+    side.figure.classList.toggle('removed', Boolean(gone));
+    if (gone) side.frame.dataset.removedLabel = t('thumbs.removed');
+    else delete side.frame.dataset.removedLabel;
+  }
+
+  /**
+   * Shows which pages pending changes remove (US4, research E9: they stay in the sequence, marked).
+   * @param {number[]} pages Page numbers.
+   * @returns {void}
+   */
+  setRemovedPages(pages) {
+    this.removedPages = new Set(pages);
+    for (const row of this.rows.values()) this.#labels(row);
   }
 
   /**

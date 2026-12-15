@@ -58,6 +58,9 @@ import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges } from './edit/remove.js';
 import { applyRanges } from './edit/session.js';
+import { pageContent, deleteContent, deactivateContent, hiddenRows } from './edit/content.js';
+import { marked as markedItem } from './render/highlight.js';
+import { itemBox } from './render/hit-test.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
@@ -492,17 +495,21 @@ export class Workspace {
    * @param {object} r Render context.
    * @param {object} file Document file record.
    * @param {number} pageNumber Page number.
-   * @param {{textOnly?: boolean}} [options] `textOnly`: only the page text is needed (see
-   *   renderPage); the glyph runs are the same.
+   * @param {{textOnly?: boolean, withEdits?: boolean}} [options] `textOnly`: only the page text is
+   *   needed (see renderPage); the glyph runs are the same. `withEdits` (default): leave out
+   *   content pending changes delete or deactivate.
    * @returns {Promise<object>} Render model (text code page override applied).
    */
-  async #renderPageAsPrinted(r, file, pageNumber, { textOnly = false } = {}) {
+  async #renderPageAsPrinted(r, file, pageNumber, { textOnly = false, withEdits = true } = {}) {
     const sheets = await this.#sheetModel(file, false);
     const sheet = sheets.sheet(sheets.sheetOfPage[pageNumber]);
     const side = sheet?.back?.placements.some((p) => p.pageNumber === pageNumber) ? 'back' : 'front';
     const placed = sheet?.[side]?.placements.find((p) => p.pageNumber === pageNumber) ?? null;
     const ids = sheet?.suppressions?.[side] ?? [];
     const page = await this.#applyTextOverride(await renderPage(r, file, this.#pageRow(file, pageNumber), { suppressed: ids.length ? new Set(ids) : null, textOnly }));
+    // Content pending changes delete or deactivate is not drawn (US5, research E9).
+    const hidden = withEdits ? hiddenRows(this.editSessions?.get(file.id)) : null;
+    if (hidden) page.items = page.items.filter((item) => !markedItem(item, hidden, file.id));
     const map = sheets.maps[sheets.mapOfPage[pageNumber]];
     const nUp = (sheet?.nUp ?? 1) > 1;
     const flags = nUp ? (placed?.flags ?? 0) : 0;
@@ -1203,7 +1210,23 @@ export class Workspace {
    */
   async getTree(fileId, parentNodeId) {
     const { tle = null, nop = null } = this.codePageOverrides;
-    return treeOf(this.getFileRecord(fileId), parentNodeId, { tle, nop });
+    const nodes = await treeOf(this.getFileRecord(fileId), parentNodeId, { tle, nop });
+    // Fields pending changes delete or deactivate are marked (US5, FR-043).
+    const session = this.editSessions?.get(fileId);
+    if (!session) return nodes;
+    const { rows } = session.fold();
+    const file = this.getFileRecord(fileId);
+    for (const node of nodes) {
+      if (node.type !== 'field') continue;
+      const { row } = node;
+      const change = rows.get(row);
+      if (change?.op === 'remove') node.edit = 'deleted';
+      else if (change?.op === 'replace') {
+        const b = change.bytes;
+        node.edit = file.index.id[row] !== 0xd3eeee && b[3] === 0xd3 && b[4] === 0xee && b[5] === 0xee ? 'deactivated' : 'changed';
+      }
+    }
+    return nodes;
   }
 
   /**
@@ -1923,6 +1946,74 @@ export class Workspace {
     const file = this.getFileRecord(fileId);
     const state = session.fold();
     return { pages: removedPages(file, state), documents: removedDocuments(file, state) };
+  }
+
+  /**
+   * Lists the elements of a page that produce output (FR-040), with where they are drawn and a
+   * text preview, and what pending changes do with them.
+   * @param {string} fileId Document file id.
+   * @param {number} pageNumber Page number.
+   * @returns {Promise<{unitsPerInch: {x: number, y: number}, elements: object[]}>} edit/content.js ContentElement
+   *   with `box` (page units, null when nothing is drawn) and `text` (first characters of text).
+   */
+  async getPageContent(fileId, pageNumber) {
+    const file = this.#document(fileId);
+    const elements = await pageContent(file, pageNumber, this.editSessions?.get(fileId) ?? null);
+    const model = await this.#renderPageAsPrinted(await this.#renderContext(file), file, pageNumber, { withEdits: false });
+    for (const e of elements) {
+      const rows = new Set();
+      for (let r = e.from; r <= e.to; r++) rows.add(r);
+      let box = null;
+      let text = '';
+      for (const item of model.items) {
+        if (!markedItem(item, rows, file.id)) continue;
+        const b = itemBox(item);
+        if (b) {
+          box = box ? {
+            x: Math.min(box.x, b.x), y: Math.min(box.y, b.y),
+            width: Math.max(box.x + box.width, b.x + b.width) - Math.min(box.x, b.x),
+            height: Math.max(box.y + box.height, b.y + b.height) - Math.min(box.y, b.y),
+          } : b;
+        }
+        if (item.type === 'glyphRun' && text.length < 60) text += `${text ? ' ' : ''}${item.text ?? ''}`;
+      }
+      e.box = box;
+      e.text = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    }
+    // Page units per inch (x and y may differ).
+    const units = model.unitsPerInch;
+    return { unitsPerInch: typeof units === 'number' ? { x: units, y: units } : units ?? { x: 1440, y: 1440 }, elements };
+  }
+
+  /**
+   * Deletes elements of a page (FR-041) as one change.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids (getPageContent).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deleteContent(fileId, pageNumber, ids, label = 'Delete') {
+    return this.#serial(fileId, async () => {
+      const touched = await deleteContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Deactivates elements of a page (FR-042) as one change: their fields become NOPs of the same
+   * length.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deactivateContent(fileId, pageNumber, ids, label = 'Deactivate') {
+    return this.#serial(fileId, async () => {
+      const touched = await deactivateContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**

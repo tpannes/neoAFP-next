@@ -21,8 +21,11 @@
  *   Viewer showing only them.
  * The page tab follows the current page with a short delay while scrolling.
  * In edit mode the file tab lists the documents, each with a button that removes it (US4,
- * FR-031); documents pending changes remove are struck through.
- * Events: `formdefchange`, `openlog`, `removedocument` (detail: { document, name }).
+ * FR-031); documents pending changes remove are struck through. A third tab, Content (US5,
+ * FR-040), lists the elements of the current page that produce output, each with Delete and
+ * Deactivate; pointing at an entry marks the element on the page.
+ * Events: `formdefchange`, `openlog`, `removedocument` (detail: { document, name }),
+ * `contentedit` (detail: { method, page, ids, label }), `contentmark` (detail: { page, rows }).
  */
 
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
@@ -127,7 +130,7 @@ export class DetailsPanel extends HTMLElement {
     this.header.append(header);
     this.tabs = new Map();
     this.panes = new Map();
-    for (const tab of ['file', 'page']) {
+    for (const tab of ['file', 'page', 'content']) {
       const b = el('button');
       b.type = 'button';
       b.setAttribute('role', 'tab');
@@ -140,6 +143,8 @@ export class DetailsPanel extends HTMLElement {
       this.panes.set(tab, pane);
     }
     this.append(this.header, ...this.panes.values());
+    // The Content tab exists in edit mode only.
+    this.tabs.get('content').hidden = true;
     applyTranslations(this);
     this.showTab('file');
     onLanguageChange(() => this.#render());
@@ -168,9 +173,129 @@ export class DetailsPanel extends HTMLElement {
    * @returns {void}
    */
   showTab(tab) {
+    if (tab === 'content' && !this.editing) tab = 'page';
     this.tab = tab;
     markSelectedTab(this.tabs, tab);
     for (const [name, pane] of this.panes) pane.hidden = name !== tab;
+    if (tab === 'content') this.#loadContent();
+  }
+
+  /**
+   * Reads the elements of the current page (Content tab).
+   * @returns {Promise<void>} Resolves when shown.
+   */
+  async #loadContent() {
+    const { documentId, page } = this;
+    if (!documentId || !page || !this.editing) return;
+    const result = await this.client.request({ method: 'getPageContent', args: [documentId, page], priority: 'high' }).catch(() => null);
+    if (documentId !== this.documentId || page !== this.page) return;
+    this.content = result ? { page, ...result } : null;
+    this.#renderContent();
+  }
+
+  /** Reads the Content tab again (after an edit, undo or redo). */
+  reloadContent() {
+    if (this.tab === 'content') this.#loadContent();
+  }
+
+  /**
+   * Selects the element that holds a field (a click on the page in Inspect mode).
+   * @param {number} row Field row of the document.
+   * @returns {boolean} True when an element holds it.
+   */
+  selectContentRow(row) {
+    const list = this.content?.elements ?? [];
+    // The innermost: a PTX field of a text object before the object.
+    const hit = list.filter((e) => row >= e.from && row <= e.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0];
+    if (!hit) return false;
+    this.selectedContent = hit.id;
+    this.showTab('content');
+    this.#renderContent();
+    this.panes.get('content').querySelector('.content-row.selected')?.scrollIntoView({ block: 'nearest' });
+    this.#mark(hit);
+    return true;
+  }
+
+  /**
+   * Marks an element on the page.
+   * @param {object|null} e Element, or null to clear.
+   * @returns {void}
+   */
+  #mark(e) {
+    const rows = e ? Array.from({ length: e.to - e.from + 1 }, (_, k) => e.from + k) : null;
+    this.dispatchEvent(new CustomEvent('contentmark', { detail: { page: this.content?.page ?? this.page, rows } }));
+  }
+
+  /** Draws the Content tab. */
+  #renderContent() {
+    const pane = this.panes.get('content');
+    const c = this.content;
+    if (!c) {
+      pane.replaceChildren(el('p', t(this.documentId ? 'details.loading' : 'details.noFile'), 'empty-state'));
+      return;
+    }
+    const box = el('section', undefined, 'detail-card');
+    box.append(el('h3', `${t('contentEdit.title', { page: c.page })} (${c.elements.length})`));
+    box.append(el('p', t('contentEdit.intro'), 'detail-note'));
+    if (!c.elements.length) box.append(el('p', t('contentEdit.none'), 'detail-none'));
+    const list = el('ul', undefined, 'content-list');
+    list.setAttribute('role', 'list');
+    const mm = (v, axis) => num((v / c.unitsPerInch[axis]) * 25.4, 0);
+    for (const e of c.elements) {
+      const li = el('li', undefined, `content-row${e.parent !== null ? ' child' : ''}${e.state ? ` edit-${e.state}` : ''}${e.id === this.selectedContent ? ' selected' : ''}`);
+      li.tabIndex = 0;
+      const head = el('div', undefined, 'content-head');
+      head.append(el('span', t(`contentEdit.type.${e.type}`), 'content-type'));
+      if (e.name) head.append(el('span', e.name, 'mono'));
+      if (e.state) head.append(el('span', t(`contentEdit.state.${e.state}`), 'detail-removed-note'));
+      li.append(head);
+      const facts = [];
+      if (e.box) facts.push(t('contentEdit.position', { x: mm(e.box.x, 'x'), y: mm(e.box.y, 'y') }));
+      else facts.push(t('contentEdit.notDrawn'));
+      li.append(el('div', facts.join(' · '), 'content-facts'));
+      if (e.text) li.append(el('div', e.text, 'content-text mono'));
+      if (!e.state) {
+        const actions = el('div', undefined, 'content-actions');
+        const del = iconButton('trash', 'contentEdit.delete');
+        const off = iconButton('notApplicable', 'contentEdit.deactivate');
+        applyTranslations(actions);
+        applyTranslations(del);
+        applyTranslations(off);
+        const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
+        del.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this.#edit('deleteContent', e, t('contentEdit.deleteLabel', { what, page: c.page }));
+        });
+        off.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this.#edit('deactivateContent', e, t('contentEdit.deactivateLabel', { what, page: c.page }));
+        });
+        actions.append(del, off);
+        li.append(actions);
+      }
+      const select = () => {
+        this.selectedContent = e.id;
+        for (const other of list.children) other.classList.toggle('selected', other === li);
+        this.#mark(e);
+      };
+      li.addEventListener('click', select);
+      li.addEventListener('focus', select);
+      list.append(li);
+    }
+    box.append(list);
+    pane.replaceChildren(box);
+  }
+
+  /**
+   * Asks the viewer to delete or deactivate an element.
+   * @param {'deleteContent'|'deactivateContent'} method Method.
+   * @param {object} e Element.
+   * @param {string} label Text for the change list.
+   * @returns {void}
+   */
+  #edit(method, e, label) {
+    this.#mark(null);
+    this.dispatchEvent(new CustomEvent('contentedit', { detail: { method, page: this.content.page, ids: [e.id], label } }));
   }
 
   /**
@@ -181,6 +306,8 @@ export class DetailsPanel extends HTMLElement {
   async setDocument(documentId) {
     this.documentId = documentId;
     this.removedDocuments = new Set();
+    this.content = null;
+    this.selectedContent = null;
     this.file = null;
     this.stats = null;
     this.xmp = null;
@@ -200,7 +327,10 @@ export class DetailsPanel extends HTMLElement {
     if (this.editing === active) return;
     this.editing = active;
     if (!active) this.removedDocuments = new Set();
-    if (this.panes) this.#renderFile();
+    if (!this.panes) return;
+    this.tabs.get('content').hidden = !active;
+    if (!active && this.tab === 'content') this.showTab('page');
+    this.#renderFile();
   }
 
   /**
@@ -291,6 +421,7 @@ export class DetailsPanel extends HTMLElement {
       if (documentId !== this.documentId || page !== this.page) return;
       this.pageInfo = info;
       this.#renderPage();
+      if (this.tab === 'content') this.#loadContent();
     }, FOLLOW_DELAY);
   }
 
@@ -299,6 +430,7 @@ export class DetailsPanel extends HTMLElement {
     if (!this.panes) return;
     this.#renderFile();
     this.#renderPage();
+    if (this.tab === 'content' && this.content) this.#renderContent();
   }
 
   /** Draws the file tab. */

@@ -172,6 +172,7 @@ export class AfpViewer extends HTMLElement {
     if (key === this.removedKey) return;
     this.removedKey = key;
     this.thumbs.setRemoved(removed.pages);
+    this.pages.scroller?.setRemovedPages(removed.pages);
     this.details.setRemovedDocuments?.(removed.documents);
   }
 
@@ -207,6 +208,31 @@ export class AfpViewer extends HTMLElement {
   }
 
   /**
+   * Deletes or deactivates page content (FR-041, FR-042).
+   * @param {{method: string, page: number, ids: number[], label: string}} detail From the Content tab.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #editContent({ method, page, ids, label }) {
+    try {
+      const result = await this.client.call(method, this.doc.id, page, ids, label);
+      await this.app.editBar.refresh();
+      this.#redrawContent();
+      this.app.setStatus(t(method === 'deleteContent' ? 'contentEdit.deleted' : 'contentEdit.deactivated', { count: result.touched }));
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+    }
+  }
+
+  /** Draws pages, thumbnails, the structure and the Content tab again after content edits. */
+  #redrawContent() {
+    if (!this.doc) return;
+    this.pages.reload();
+    this.thumbs.invalidate();
+    this.structure.rebuild?.();
+    this.details.reloadContent?.();
+  }
+
+  /**
    * Updates the views after a removal and tells what happened.
    * @param {{sheetLayoutChanges: boolean}} result Result of the removal.
    * @param {string} message Message.
@@ -233,6 +259,13 @@ export class AfpViewer extends HTMLElement {
     bar.addEventListener('editsreset', () => {
       this.tle.reload();
       this.nop.reload();
+      // Undo, redo or discard may bring back page content (US5).
+      this.#redrawContent();
+    });
+    this.details.addEventListener('contentedit', (e) => this.#editContent(e.detail));
+    this.details.addEventListener('contentmark', (e) => {
+      if (e.detail.rows) this.pages.goTo(e.detail.page, new Set(e.detail.rows));
+      else this.pages.scroller?.setHighlight(e.detail.page, null);
     });
     // After every change, undo or redo: which pages and documents are removed (US4).
     bar.addEventListener('statechange', () => this.#showRemoved());
@@ -410,6 +443,16 @@ export class AfpViewer extends HTMLElement {
     }
     if (row === null || row === undefined) {
       this.app.setStatus(t('inspect.notInFile', { name: item.mediumOverlay ?? '' }));
+      return;
+    }
+    // In edit mode with the Content tab open: the click selects the element there (FR-040);
+    // content of a resource selects its include field (FR-044).
+    if (this.app.editBar.active && this.details.tab === 'content') {
+      // Drawn through an include (also of an inline resource of this file): its include field.
+      const include = item.via?.[0]?.fileId === docId ? item.via[0] : null;
+      if (this.details.selectContentRow(include ? include.row : row) && include) {
+        this.app.setStatus(t('contentEdit.inResource', { name: include.name ?? '' }));
+      }
       return;
     }
     this.thumbs.setCurrent(page);
