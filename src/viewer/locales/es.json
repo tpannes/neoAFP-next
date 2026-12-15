@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "El TLE declara la página de códigos {codePage}, que neoAFP no puede escribir.",
     "edit.error.codePageChoice": "Este TLE está escrito en otra página de códigos distinta de la elegida para mostrar los TLE. Elija «Según el archivo» como página de códigos de los TLE para editarlo.",
     "edit.indexAdjusted": "Entradas del índice de documento ajustadas a la copia: {count}.",
+    "edit.taggingAdjusted": "Punteros de AFP Tagging adaptados a la copia: {count}.",
     "edit.orphanIntro": "Recursos del archivo que solo usaban páginas o documentos eliminados o contenido borrado: {count}. Marca los que deben omitirse en la copia.",
     "edit.orphanResource": "Omitir {type} {name}",
     "edit.refsKept": "Referencias sin cambios que pueden no coincidir con la copia: {count}.",

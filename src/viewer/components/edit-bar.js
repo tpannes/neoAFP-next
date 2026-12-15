@@ -199,7 +199,7 @@ export class EditBar extends HTMLElement {
   /**
    * What saving does besides the changes (FR-006, FR-006a): document index entries adjusted to
    * the copy, and references that stay unchanged and may not match the copy.
-   * @param {{indexUpdates: object[], unsatisfiedRefs: object[]}} prepared Result of prepareCopy.
+   * @param {{indexUpdates: object[], taggingUpdates?: number, unsatisfiedRefs: object[]}} prepared Result of prepareCopy.
    * @returns {HTMLElement|undefined} Notes for the save dialog, or nothing to say.
    */
   #referenceNotes(prepared) {
@@ -207,7 +207,7 @@ export class EditBar extends HTMLElement {
     const separate = prepared.unsatisfiedRefs.some((r) => r.kind === 'separateIndex');
     const problems = prepared.problems ?? [];
     const orphans = prepared.orphanResources ?? [];
-    if (!prepared.indexUpdates.length && !refs.length && !separate && !problems.length && !orphans.length) return undefined;
+    if (!prepared.indexUpdates.length && !prepared.taggingUpdates && !refs.length && !separate && !problems.length && !orphans.length) return undefined;
     const box = document.createElement('div');
     box.className = 'edit-dialog-notes';
     const line = (text, className = 'edit-dialog-intro') => {
@@ -228,6 +228,7 @@ export class EditBar extends HTMLElement {
       box.append(list);
     }
     if (prepared.indexUpdates.length) line(t('edit.indexAdjusted', { count: prepared.indexUpdates.length }));
+    if (prepared.taggingUpdates) line(t('edit.taggingAdjusted', { count: prepared.taggingUpdates }));
     if (refs.length) {
       line(t('edit.refsKept', { count: refs.length }));
       const list = document.createElement('ul');

@@ -274,7 +274,7 @@ test('an entry whose page is not in the document is reported', async () => {
 test('without changes nothing is rewritten, and the copy is the original', async () => {
   const data = build();
   const { ws, id } = await open(data);
-  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], unsatisfiedRefs: [], problems: [], orphanResources: [] });
+  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], taggingUpdates: 0, unsatisfiedRefs: [], problems: [], orphanResources: [] });
   assert.equal(Buffer.compare(Buffer.from(await copyOf(ws, id)), Buffer.from(data)), 0);
 });
 

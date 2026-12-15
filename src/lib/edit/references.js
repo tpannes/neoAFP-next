@@ -22,7 +22,7 @@ import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, documentRows, objectsNamed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
 import { fieldData } from '../modca/access.js';
-import { tagScope, fieldId, PTOCA_CONTROLS } from '../meta/afp-tagging.js';
+import { planTaggingUpdates } from './afp-tagging.js';
 import { inheritedCodePage, codePageOf } from '../meta/owner.js';
 import { uncheckedCharacterSets } from './check.js';
 import { loadCodePage, decode } from '../codepages/index.js';
@@ -33,7 +33,6 @@ const LLE = 0xd3b490;
 const BDI = 0xd3a8a7;
 const BOC = 0xd3a892;
 const BDT = 0xd3a8a8;
-const PTX = 0xd3ee9b;
 
 /**
  * @typedef {object} Reference
@@ -54,93 +53,16 @@ const PTX = 0xd3ee9b;
 const idOf = (bytes) => (bytes[3] << 16) | (bytes[4] << 8) | bytes[5];
 
 /**
- * AFPTags the changes affect: TLE changes (2.0), and removed pages and documents, deleted or
- * deactivated content and changed text (3.0, T043; rewriting the pointers is T094).
+ * AFPTags the changes affect and the copy does not rewrite (edit/afp-tagging.js, T094): their
+ * target is removed or deactivated, an Offset may point into changed bytes, or their Metadata
+ * Object cannot be rewritten (compressed, not UTF-8).
  * @param {object} file File record.
  * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded changes.
- * @param {() => Promise<object[]>} packets Reads the file's XMP packets (metadata.js), of
- *   which the AFP Tagging ones carry `tagging` with resolved targets.
+ * @param {() => Promise<object[]>} packets Reads the file's XMP packets.
  * @returns {Promise<Reference[]>} One entry per affected tag.
  */
 async function taggingRefs(file, state, packets) {
-  const { index } = file;
-  const removed = new Set();
-  /** Replaced rows → the id they get (a deactivated field becomes a NOP). */
-  const changed = new Map();
-  for (const [row, c] of state.rows) {
-    if (c.op === 'remove') removed.add(row);
-    else changed.set(row, c.bytes ? idOf(c.bytes) : index.id[row]);
-  }
-  /** Rows new fields follow → their ids. */
-  const inserted = new Map();
-  for (const [after, list] of state.inserts) inserted.set(after, list.map((x) => idOf(x.bytes)));
-  if (!removed.size && !changed.size && !inserted.size) return [];
-  let hasContainer = false;
-  for (let r = 0; r < index.count && !hasContainer; r++) hasContainer = index.id[r] === BOC;
-  if (!hasContainer) return [];
-
-  const out = [];
-  for (const packet of await packets()) {
-    if (!packet.tagging) continue;
-    const moRow = packet.index;
-    // A Metadata Object that is itself left out takes its tags with it.
-    if (removed.has(moRow)) continue;
-    const visit = (nodes) => {
-      for (const n of nodes) {
-        for (const tag of n.tags) {
-          const reason = tagReason(file, moRow, tag, { removed, changed, inserted });
-          if (reason) out.push({ kind: 'afpTag', row: moRow, pageNumber: tag.target?.pageNumber ?? null, reason });
-        }
-        visit(n.children);
-      }
-    };
-    visit(packet.tagging.nodes);
-  }
-  return out;
-}
-
-/**
- * Why the changes affect an AFPTag, if they do: its target is gone or no longer of its kind
- * ('target'), bytes inside it changed ('bytes'), a field or control of a kind it counts comes or
- * goes before it ('count'), or a page before its page is removed ('page').
- * @param {object} file File record.
- * @param {number} moRow Row of the Metadata Object.
- * @param {object} tag AFPTag with `target` (afp-tagging.js).
- * @param {{removed: Set<number>, changed: Map<number, number>, inserted: Map<number, number[]>}} ch
- *   Removed rows, replaced rows with their new ids, rows new fields follow with their ids.
- * @returns {'count'|'target'|'bytes'|'page'|null} Reason, or null.
- */
-function tagReason(file, moRow, tag, ch) {
-  const { index } = file;
-  const t = tag.target ?? {};
-  const rows = [t.row, t.fromRow, t.toRow].filter((r) => r !== undefined);
-  if (rows.some((r) => ch.removed.has(r))) return 'target';
-  for (const r of rows) {
-    if (!ch.changed.has(r)) continue;
-    return ch.changed.get(r) !== index.id[r] ? 'target' : 'bytes';
-  }
-  const range = tagScope(file, moRow, tag.page);
-  if (!range) return null;
-  // The page attribute counts pages from the Metadata Object on.
-  for (let r = moRow + 1; r < range.from; r++) if (index.id[r] === BPG && ch.removed.has(r)) return 'page';
-  // Counting runs from the scope's start to the (last) target. Without a resolved target: the
-  // whole scope.
-  const last = rows.length ? Math.max(...rows) : range.to + 1;
-  const kinds = [tag.begin, tag.end, tag.index].map((x) => x?.id).filter(Boolean);
-  for (const kind of new Set(kinds)) {
-    if (PTOCA_CONTROLS[kind]) {
-      // Controls in text: any removed or changed text before the target may change their count.
-      for (const r of ch.removed) if (r >= range.from && r < last && index.id[r] === PTX) return 'count';
-      for (const r of ch.changed.keys()) if (r >= range.from && r < last && index.id[r] === PTX) return 'count';
-      continue;
-    }
-    const id = fieldId(kind);
-    if (id === null) continue;
-    for (const r of ch.removed) if (r >= range.from && r < last && index.id[r] === id) return 'count';
-    for (const [r, now] of ch.changed) if (r >= range.from && r < last && (index.id[r] === id) !== (now === id)) return 'count';
-    for (const [r, ids] of ch.inserted) if (r >= range.from - 1 && r < last && ids.includes(id)) return 'count';
-  }
-  return null;
+  return (await planTaggingUpdates(file, state, packets)).kept;
 }
 
 /**

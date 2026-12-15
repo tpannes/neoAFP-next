@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "Il TLE dichiara la tabella codici {codePage}, che neoAFP non può scrivere.",
     "edit.error.codePageChoice": "Questo TLE è scritto in una tabella codici diversa da quella scelta per mostrare i TLE. Scegli «Dal file» come tabella codici dei TLE per modificarlo.",
     "edit.indexAdjusted": "Voci dell’indice del documento adattate alla copia: {count}.",
+    "edit.taggingAdjusted": "Puntatori AFP Tagging adattati alla copia: {count}.",
     "edit.orphanIntro": "Risorse del file usate solo da pagine o documenti rimossi o da contenuti eliminati: {count}. Spunta quelle da omettere nella copia.",
     "edit.orphanResource": "Ometti {type} {name}",
     "edit.refsKept": "Riferimenti invariati che potrebbero non corrispondere alla copia: {count}.",

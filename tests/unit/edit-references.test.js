@@ -106,6 +106,48 @@ async function refs(ws, id) {
   return (await ws.prepareCopy(id)).unsatisfiedRefs.filter((r) => r.kind !== 'separateIndex');
 }
 
+
+/**
+ * The data of what each AFPTag points to, in a file (open in a workspace).
+ * @param {object} ws Workspace.
+ * @param {string} id File id.
+ * @returns {Promise<(string|null)[]>} Per tag: hex of its target fields' data, or null.
+ */
+async function targetsOf(ws, id) {
+  const file = ws.getFileRecord(id);
+  const out = [];
+  const { fieldData } = await import('../../src/lib/modca/access.js');
+  for (const packet of await ws.getXmp(id)) {
+    if (!packet.tagging) continue;
+    const visit = async (nodes) => {
+      for (const n of nodes) {
+        for (const tag of n.tags) {
+          const t = tag.target ?? {};
+          const rows = t.row !== undefined ? [t.row] : t.fromRow !== undefined ? [t.fromRow, t.toRow] : [];
+          out.push(rows.length ? (await Promise.all(rows.map(async (r) => Buffer.from(await fieldData(file, r)).toString('hex')))).join('|') : null);
+        }
+        await visit(n.children);
+      }
+    };
+    await visit(packet.tagging.nodes);
+  }
+  return out;
+}
+
+/**
+ * Builds the copy and opens it.
+ * @param {object} ws Workspace.
+ * @param {string} id File id.
+ * @returns {Promise<{ws: object, id: string, xml: string}>} The copy and its tagging XML.
+ */
+async function openCopy(ws, id) {
+  const { blob } = await ws.buildCopy(id);
+  const copy = createWorkspace();
+  const [f] = await copy.addFiles([createBufferSource(new Uint8Array(await blob.arrayBuffer()), 'copy.afp')], 'file');
+  const xml = (await copy.getXmp(f.id)).find((p) => p.tagging)?.rawText ?? '';
+  return { ws: copy, id: f.id, xml };
+}
+
 const SECOND_TLE = '<IndexElement AFPId="TLE" count="2"/><Offset bytes="9" length="3"/>';
 const FIRST_TLE = '<IndexElement AFPId="TLE" count="1"/><Offset bytes="9" length="3"/>';
 const TEXT = '<IndexElement AFPId="PTX" count="1"/><Offset bytes="14" length="5"/>';
@@ -125,17 +167,28 @@ test('a changed TLE an AFPTag points into is listed', async () => {
   assert.deepEqual((await refs(ws, id)).map((r) => [r.kind, r.reason, r.pageNumber]), [['afpTag', 'bytes', 1]]);
 });
 
-test('a deleted TLE: the tag pointing to it and a tag counting past it are listed', async () => {
+test('a deleted TLE: the tag pointing to it is listed, a tag counting past it is rewritten (T094)', async () => {
   const { ws, id } = await open(build({ tags: [FIRST_TLE, SECOND_TLE, TEXT] }));
+  const before = await targetsOf(ws, id);
   await ws.deleteTleColumn(id, { rows: [await rowOf(ws, id, 'PAGE0001')] }, 'ACCOUNT');
-  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['target', 'count']);
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['target']);
+  assert.equal((await ws.prepareCopy(id)).taggingUpdates, 1);
+  const copy = await openCopy(ws, id);
+  const after = await targetsOf(copy.ws, copy.id);
+  assert.deepEqual(after.slice(1), before.slice(1), 'CHANNEL and the text found again');
+  assert.match(copy.xml, /<IndexElement AFPId="TLE" count="1"\/><Offset bytes="9" length="3"\/><\/AFPTag><\/DOMNode><DOMNode did="2">/);
 });
 
-test('a TLE added before the target changes the count; one after it does not', async () => {
+test('a TLE added after the TLE targets changes no count; tags still find their data', async () => {
   // New TLEs go after the owner's last TLE: after CHANNEL, so before the text, after both TLEs.
+  // The range TLE 1 … PTX 1 counts its end from its begin: the new TLE is no PTX.
   const { ws, id } = await open(build({ tags: [FIRST_TLE, SECOND_TLE, '<BeginIndex AFPId="TLE" count="1"/><EndIndex AFPId="PTX" count="1"/>'] }));
+  const before = await targetsOf(ws, id);
   await ws.addTle(id, { rows: [await rowOf(ws, id, 'PAGE0001')] }, 'NEWTAG', 'X');
-  assert.deepEqual((await refs(ws, id)).map((r) => [r.kind, r.reason]), [['afpTag', 'count']], 'only the range up to the text');
+  assert.deepEqual(await refs(ws, id), []);
+  assert.equal((await ws.prepareCopy(id)).taggingUpdates, 0);
+  const copy = await openCopy(ws, id);
+  assert.deepEqual(await targetsOf(copy.ws, copy.id), before);
 });
 
 test('TLE changes elsewhere and tags that do not count TLEs are not listed', async () => {
@@ -192,11 +245,15 @@ test('3.0: a link naming a removed page is listed; one naming a kept page is not
 const ON_TEXT = '<IndexElement AFPId="PTX" count="1"/><Offset bytes="14" length="5"/>';
 const COUNTS_BPT = '<BeginIndex AFPId="BPT" count="1"/><EndIndex AFPId="EPT" count="1"/>';
 
-test('3.0: a page removed before the tagged page is listed', async () => {
+test('3.0: a page removed before the tagged page: its page attribute is rewritten (T094)', async () => {
   const { ws, id } = await open(buildWithLinkToPage([ON_TEXT], 2));
+  const before = await targetsOf(ws, id);
   assert.deepEqual(await refs(ws, id), [], 'no changes');
   await ws.removePages(id, [1]);
-  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag').map((r) => r.reason), ['page']);
+  assert.deepEqual((await refs(ws, id)).filter((r) => r.kind === 'afpTag'), []);
+  const copy = await openCopy(ws, id);
+  assert.match(copy.xml, /<AFPTag tid="1" page="1">/);
+  assert.deepEqual(await targetsOf(copy.ws, copy.id), before);
 });
 
 test('3.0: deactivated content a tag points to or counts is listed', async () => {

@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "De TLE geeft codetabel {codePage} op, die neoAFP niet kan schrijven.",
     "edit.error.codePageChoice": "Deze TLE is in een andere codetabel geschreven dan de codetabel die voor het tonen van TLE's is gekozen. Kies ‘Uit het bestand’ als codetabel voor TLE's om hem te bewerken.",
     "edit.indexAdjusted": "Vermeldingen in de documentindex aangepast aan de kopie: {count}.",
+    "edit.taggingAdjusted": "AFP Tagging-pointers aangepast aan de kopie: {count}.",
     "edit.orphanIntro": "Resources in het bestand die alleen verwijderde pagina’s, documenten of verwijderde inhoud gebruikten: {count}. Vink aan welke in de kopie wegvallen.",
     "edit.orphanResource": "{type} {name} weglaten",
     "edit.refsKept": "Ongewijzigde verwijzingen die mogelijk niet meer bij de kopie passen: {count}.",

@@ -51,6 +51,7 @@ import { EditSession } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
+import { planTaggingUpdates, withTaggingUpdates } from './edit/afp-tagging.js';
 import { checkCopy, verifyIndex } from './edit/check.js';
 import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
@@ -1486,9 +1487,12 @@ export class Workspace {
   async prepareCopy(fileId) {
     return this.#serial(fileId, async () => {
       const file = this.getFileRecord(fileId);
-      const state = this.#session(fileId).fold();
+      const folded = this.#session(fileId).fold();
+      // AFP Tagging pointers rewritten (T094), then the document index over the result.
+      const tagging = await planTaggingUpdates(file, folded, () => this.getXmp(fileId));
+      const state = withTaggingUpdates(folded, tagging.updates);
       const { updates, kept } = await planIndexUpdates(file, state);
-      const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId), (row) => this.#tleOwnerOf(file, row));
+      const others = await findUnsatisfiedRefs(file, folded, () => this.getXmp(fileId), (row) => this.#tleOwnerOf(file, row));
       const final = withIndexUpdates(state, updates);
       const problems = await checkCopy(file, final);
       // The end check reads the built copy (a Blob of slices of the original and the new fields).
@@ -1496,6 +1500,7 @@ export class Workspace {
       return {
         name: this.#copyName(file),
         indexUpdates: updates.map(({ row, values }) => ({ row, values })),
+        taggingUpdates: tagging.updates.reduce((n, u) => n + u.tags, 0),
         unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
         problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
         orphanResources: (await this.#orphans(file, state)).map(({ id, type, name }) => ({ id, type, name })),
@@ -1525,6 +1530,8 @@ export class Workspace {
           state = next;
         }
       }
+      const tagging = await planTaggingUpdates(file, state, () => this.getXmp(fileId));
+      state = withTaggingUpdates(state, tagging.updates);
       const { updates } = await planIndexUpdates(file, state);
       const final = withIndexUpdates(state, updates);
       // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).

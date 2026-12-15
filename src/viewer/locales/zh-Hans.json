@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "此 TLE 声明了代码页 {codePage}，neoAFP 无法写入。",
     "edit.error.codePageChoice": "此 TLE 使用的代码页与为显示 TLE 所选的代码页不同。请将 TLE 的代码页设为“按文件”后再编辑。",
     "edit.indexAdjusted": "已按副本调整的文档索引条目：{count}。",
+    "edit.taggingAdjusted": "已按副本调整的 AFP 标记指针：{count}。",
     "edit.orphanIntro": "文件中仅被删除的页面、文档或已删除内容使用的资源：{count}。勾选要在副本中省略的资源。",
     "edit.orphanResource": "省略 {type} {name}",
     "edit.refsKept": "保持不变、可能与副本不再一致的引用：{count}。",

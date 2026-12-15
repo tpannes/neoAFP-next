@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "Der TLE deklariert die Codepage {codePage}, die neoAFP nicht schreiben kann.",
     "edit.error.codePageChoice": "Dieser TLE ist in einer anderen Codepage geschrieben als der für die Anzeige gewählten. Wähle als Codepage für TLEs „Aus der Datei“, um ihn zu bearbeiten.",
     "edit.indexAdjusted": "An die Kopie angepasste Einträge im Dokumentindex: {count}.",
+    "edit.taggingAdjusted": "An die Kopie angepasste AFP-Tagging-Zeiger: {count}.",
     "edit.orphanIntro": "Ressourcen der Datei, die nur entfernte Seiten, Dokumente oder gelöschte Inhalte nutzten: {count}. Hake an, welche in der Kopie entfallen sollen.",
     "edit.orphanResource": "{type} {name} weglassen",
     "edit.refsKept": "Unverändert bleibende Verweise, die nicht mehr zur Kopie passen könnten: {count}.",

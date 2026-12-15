@@ -238,7 +238,7 @@ async function find(file, range, what) {
  * @param {number[]} types Function types.
  * @returns {number[]} Byte positions.
  */
-function controlPositions(d, types) {
+export function controlPositions(d, types) {
   const out = [];
   let chained = false;
   let prefixAt = null;

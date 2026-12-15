@@ -788,6 +788,7 @@
     "edit.error.unknownCodePage": "The TLE declares code page {codePage}, which neoAFP cannot write.",
     "edit.error.codePageChoice": "This TLE is written in another code page than the one chosen for showing TLEs. Choose “From file” as the code page for TLEs to edit it.",
     "edit.indexAdjusted": "Document index entries adjusted to the copy: {count}.",
+    "edit.taggingAdjusted": "AFP Tagging pointers adjusted to the copy: {count}.",
     "edit.orphanIntro": "Resources in the file that only removed pages, documents or deleted content used: {count}. Tick those to leave out of the copy.",
     "edit.orphanResource": "Leave out {type} {name}",
     "edit.refsKept": "References that stay unchanged and may not match the copy: {count}.",
