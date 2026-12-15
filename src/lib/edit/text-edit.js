@@ -260,17 +260,72 @@ export async function setText(ctx, target, text, font, label) {
   }
   const data = replacePiece(d, piece, bytes);
   const room = MAX_FIELD_LENGTH - (index.header[target.field] - 1);
-  if (data.length > room) throw new TooLongError('Presentation Text Data', data.length, room);
+  // Longer than one field: split into Presentation Text Data fields that follow each other
+  // (FR-048), at places where no control sequence chain runs.
+  const chunks = data.length > room ? splitText(data, room, doubleByte(font)) : [data];
   const head = await file.byteSource.read(index.offset[target.field], index.header[target.field]);
-  const out = new Uint8Array(head.length + data.length);
-  out.set(head);
-  out.set(data, head.length);
-  out[1] = (out.length - 1) >> 8;
-  out[2] = (out.length - 1) & 0xff;
-  out[6] &= ~0x28;
+  const fields = chunks.map((chunk) => {
+    const out = new Uint8Array(head.length + chunk.length);
+    out.set(head);
+    out.set(chunk, head.length);
+    out[1] = (out.length - 1) >> 8;
+    out[2] = (out.length - 1) & 0xff;
+    out[6] &= ~0x28;
+    return out;
+  });
   if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
   const range = { start: piece.start, end: piece.end + data.length - d.length };
-  ctx.session.apply({ kind: 'text.set', label, ops: [{ op: 'replace', row: target.field, bytes: out }],
-    data: { text: [{ field: target.field, data, start: range.start, end: range.end, oldEnd: piece.end }] } });
+  // Fields an earlier change of this text inserted give way to the new ones.
+  const ops = [{ op: 'replace', row: target.field, bytes: fields[0] }];
+  for (const key of splitKeys(ctx.session, target.field)) ops.push({ op: 'removeInsert', key });
+  const keys = [];
+  for (const bytes of fields.slice(1)) {
+    const key = ctx.session.newKey();
+    ops.push({ op: 'insert', after: target.field, key, bytes, ...(keys.length ? { afterKey: keys.at(-1) } : { first: true }) });
+    keys.push(key);
+  }
+  ctx.session.apply({ kind: 'text.set', label, ops,
+    data: { text: [{ field: target.field, data, start: range.start, end: range.end, oldEnd: piece.end, keys }] } });
   return range;
+}
+
+/**
+ * The keys of the fields the latest pending text change of a field inserted (its split parts).
+ * @param {import('./session.js').EditSession} session Session.
+ * @param {number} field PTX row.
+ * @returns {string[]} Keys.
+ */
+function splitKeys(session, field) {
+  for (let k = session.changes.length - 1; k >= 0; k--) {
+    const t = session.changes[k].data?.text?.find((x) => x.field === field);
+    if (t) return t.keys ?? [];
+  }
+  return [];
+}
+
+/**
+ * Splits Presentation Text Data into parts of at most `room` bytes at places where no control
+ * sequence chain runs: before an escape sequence (X'2BD3') that starts a chain, or between
+ * free-standing code points (whole characters).
+ * @param {Uint8Array} d Data.
+ * @param {number} room Largest part.
+ * @param {boolean} twoBytes Characters of two bytes.
+ * @returns {Uint8Array[]} Parts.
+ * @throws {TooLongError} If a chain is longer than one field holds.
+ */
+export function splitText(d, room, twoBytes = false) {
+  const cuts = new Set([d.length]);
+  for (const p of textPieces(d)) {
+    if (p.kind === 'other' && d[p.start] === 0x2b && d[p.start + 1] === 0xd3) cuts.add(p.start);
+    if (p.kind === 'codePoints') for (let k = p.start; k < p.end; k += twoBytes ? 2 : 1) cuts.add(k);
+  }
+  const places = [...cuts].sort((a, b) => a - b);
+  const parts = [];
+  for (let start = 0; start < d.length;) {
+    const end = places.findLast((c) => c > start && c - start <= room);
+    if (end === undefined) throw new TooLongError('Presentation Text Data', d.length, room);
+    parts.push(d.subarray(start, end));
+    start = end;
+  }
+  return parts;
 }

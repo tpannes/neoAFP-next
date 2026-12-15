@@ -149,3 +149,53 @@ test('text of resources, glyph runs and unknown fonts is not editable', async ()
   await assert.rejects(ws.getTextPiece(id, { ...own, font: { ref: 'nope' } }, 0), (e) => e.reason === 'missingFont');
   await assert.rejects(ws.getTextPiece(id, { ...own, at: own.at.map(() => -1) }, 0), (e) => e.reason === 'repeatString');
 });
+
+test('a text that no longer fits its field is split into PTX fields between chains (FR-048)', async () => {
+  const { bytes: join, field, group, documentOf, page, environmentGroup, ID, ebcdic: e } = await import('../helpers/afp-builder.js');
+  const { setText, splitText, textPieces: pieces } = await import('../../src/lib/edit/text-edit.js');
+  const { fieldData } = await import('../../src/lib/modca/access.js');
+  // 3,600 unchained chains of one TRN each ("ABCDE"): 32,400 bytes, close to the field's limit.
+  const chain = [0x2b, 0xd3, 0x07, 0xda, ...e('ABCDE')];
+  const ptx = new Uint8Array(chain.length * 3600);
+  for (let k = 0; k < 3600; k++) ptx.set(chain, k * chain.length);
+  const data = documentOf('DOC00001', page('PAGE0001', environmentGroup(), group(ID.BPT, 'TXT1', field(ID.PTX, ptx))));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(data, 'long.afp')], 'file');
+  ws.startEdit(f.id);
+  const file = ws.getFileRecord(f.id);
+  const row = [...file.index.id].findIndex((x) => x === 0xd3ee9b);
+  const font = { encode: (ch) => e(ch)[0], split: (b) => [...b].map((code) => ({ code, length: 1 })), descriptor: { name: 'T' } };
+  const ctx = { file, session: ws.editSessions.get(f.id) };
+  // The last TRN gets 600 characters: three chained TRNs, the field 600 bytes longer.
+  const last = pieces(ptx).filter((p) => p.kind === 'trn').at(-1);
+  await setText(ctx, { field: row, start: last.start, end: last.end }, 'X'.repeat(600), font, 'long');
+  const { blob } = await ws.buildCopy(f.id);
+  const copy = new Uint8Array(await blob.arrayBuffer());
+  const fields = listFields(copy).filter((x) => x.id === 'D3EE9B');
+  assert.equal(fields.length, 2, 'two PTX fields');
+  assert.ok(fields.every((x) => x.length <= 32768));
+  const copyWs = createWorkspace();
+  const [c] = await copyWs.addFiles([createBufferSource(copy, 'copy.afp')], 'file');
+  const cFile = copyWs.getFileRecord(c.id);
+  const rows = [...cFile.index.id].map((x, i) => (x === 0xd3ee9b ? i : -1)).filter((i) => i >= 0);
+  const joined = Buffer.concat(await Promise.all(rows.map(async (r) => Buffer.from(await fieldData(cFile, r)))));
+  assert.equal(joined.length, ptx.length - 5 + 600 + 2 * 2, 'the new text and two more TRN heads');
+  assert.ok(pieces(new Uint8Array(await fieldData(cFile, rows[1])))[0].kind === 'other', 'the second field starts with a chain');
+  // Editing it again replaces the split parts instead of adding more.
+  await setText(ctx, { field: row, start: last.start, end: last.start + 253 }, 'Y', font, 'short');
+  const again = new Uint8Array(await (await ws.buildCopy(f.id)).blob.arrayBuffer());
+  assert.equal(listFields(again).filter((x) => x.id === 'D3EE9B').length, 1, 'fits one field again');
+  // A chain longer than a field cannot be split.
+  assert.throws(() => splitText(new Uint8Array([0x2b, 0xd3, ...new Array(40000).fill(0x03, 0, 1).fill(0xdb), 0]), 32000), (x) => x.code === 'tooLong');
+});
+
+test('a double-byte font writes two bytes per character; free-standing code points split on whole characters', async () => {
+  const { encodeWithFont, splitText } = await import('../../src/lib/edit/text-edit.js');
+  const codes = new Map([['日', 0x4562], ['本', 0x4b5c]]);
+  const font = { encode: (ch) => codes.get(ch) ?? null, split: (b) => Array.from({ length: b.length / 2 }, (_, k) => ({ code: (b[2 * k] << 8) | b[2 * k + 1], length: 2 })), descriptor: { name: 'DBCS' } };
+  assert.deepEqual([...encodeWithFont(font, '日本')], [0x45, 0x62, 0x4b, 0x5c]);
+  assert.throws(() => encodeWithFont(font, '日X本'), (e) => e.code === 'notEncodable' && e.char === 'X');
+  // 7 bytes of room: three whole characters per part, never half of one.
+  const parts = splitText(new Uint8Array(10).fill(0x45), 7, true);
+  assert.deepEqual(parts.map((p) => p.length), [6, 4]);
+});
