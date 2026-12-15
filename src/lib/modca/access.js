@@ -39,6 +39,9 @@ export function childRows(index, beginRow) {
  */
 export async function fieldData(file, row) {
   const { index } = file;
+  // Pending text changes (feature 002 US6): the renderer reads the new data of the field.
+  const pending = file.dataOverlay?.(row);
+  if (pending) return pending;
   return file.byteSource.read(index.offset[row] + index.header[row], index.dataLength[row]);
 }
 

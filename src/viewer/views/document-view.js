@@ -154,6 +154,10 @@ export class DocumentView extends HTMLElement {
     this.scroller.addEventListener('pickmove', (e) => { if (e.detail.pointerType !== 'touch') this.picker.move(e.detail.clientX, e.detail.clientY, e.detail.pointerType); });
     this.scroller.addEventListener('pickclick', (e) => this.picker.click(e.detail.clientX, e.detail.clientY, e.detail));
     this.scroller.addEventListener('blankclick', () => this.#endMarking());
+    // Edit mode: a double click on text (US6) goes to the viewer, with the page it lies on.
+    this.scroller.addEventListener('textedit', (e) => {
+      this.dispatchEvent(new CustomEvent('textedit', { bubbles: true, detail: { ...e.detail, page: e.detail.hit.area?.pageNumber ?? this.page } }));
+    });
     this.scroller.addEventListener('inspectselect', (e) => {
       this.dispatchEvent(new CustomEvent('inspectfield', { bubbles: true, detail: { item: e.detail.item, page: e.detail.area?.pageNumber ?? this.page } }));
     });

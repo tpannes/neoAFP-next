@@ -157,6 +157,7 @@ export class CanvasRenderer {
         ctx.drawImage(layer, 0, 0);
         ctx.restore();
         for (let k = index; k <= end; k++) {
+          for (const range of items[k].edited ?? []) this.#highlight(ctx, items[k], [range[0], range[1], 'edit']);
           if (highlight && marked(items[k], highlight, highlightFile)) this.#highlight(ctx, items[k]);
           for (const range of highlightRuns?.get(k) ?? []) this.#highlight(ctx, items[k], range);
         }
@@ -164,6 +165,8 @@ export class CanvasRenderer {
         continue;
       }
       await this.#drawItem(ctx, item);
+      // Text changed in edit mode (feature 002 US6): its characters are marked.
+      for (const range of item.edited ?? []) this.#highlight(ctx, item, [range[0], range[1], 'edit']);
       if (highlight && marked(item, highlight, highlightFile)) this.#highlight(ctx, item);
       for (const range of highlightRuns?.get(index) ?? []) this.#highlight(ctx, item, range);
     }
@@ -566,7 +569,8 @@ export class CanvasRenderer {
     ctx.save();
     // Search hits yellow, the current one orange; marked fields and marked characters ('mark',
     // AFP Tagging) blue.
-    ctx.fillStyle = range && range[2] !== 'mark' ? (range[2] === false ? 'rgba(250, 204, 21, 0.45)' : 'rgba(249, 115, 22, 0.45)') : 'rgba(37, 99, 235, 0.25)';
+    // Changed text (edit mode) in the edit color.
+    ctx.fillStyle = range?.[2] === 'edit' ? 'rgba(224, 177, 0, 0.35)' : range && range[2] !== 'mark' ? (range[2] === false ? 'rgba(250, 204, 21, 0.45)' : 'rgba(249, 115, 22, 0.45)') : 'rgba(37, 99, 235, 0.25)';
     if (item.type === 'glyphRun') {
       const size = item.font.size ?? 240;
       const [from, to] = range ?? [0, item.dx.length];

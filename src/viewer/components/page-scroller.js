@@ -130,6 +130,8 @@ export class PageScroller extends HTMLElement {
     });
     this.spacer.addEventListener('pointerdown', (e) => { this.lastPointerType = e.pointerType; });
     this.spacer.addEventListener('click', (e) => this.#onInspectClick(e));
+    // Edit mode: a double click on text asks to change it (US6).
+    this.spacer.addEventListener('dblclick', (e) => this.#onTextEdit(e));
     // The pointer position in millimetres while the grid is shown.
     this.readout = document.createElement('div');
     this.readout.className = 'mm-readout';
@@ -829,6 +831,86 @@ export class PageScroller extends HTMLElement {
     Object.assign(this.outlineEl.style, {
       left: `${x * scale}px`, top: `${y * scale}px`, width: `${Math.max(box.width * scale, 2)}px`, height: `${Math.max(box.height * scale, 2)}px`,
     });
+  }
+
+  /**
+   * A double click on text in edit mode: tells which glyph run and character it hit (`textedit`).
+   * @param {MouseEvent} e Event.
+   * @returns {void}
+   */
+  #onTextEdit(e) {
+    if (!this.editingText || this.inspecting || this.picking) return;
+    const hit = this.#inspectAt(e);
+    if (hit?.item?.type !== 'glyphRun') return;
+    const { item } = hit;
+    // Distance along the run's inline direction (rotation clockwise, y down).
+    const r = ((item.rotation ?? 0) * Math.PI) / 180;
+    const u = (hit.x - item.x) * Math.cos(r) + (hit.y - item.y) * Math.sin(r);
+    let charIndex = 0;
+    item.dx?.forEach((d, k) => { if (d <= u) charIndex = k; });
+    this.dispatchEvent(new CustomEvent('textedit', { detail: { hit, item, charIndex } }));
+  }
+
+  /**
+   * Opens an input over text of a page (US6): Enter confirms, Escape or leaving cancels.
+   * @param {{frame: HTMLElement, model: object, scale: number, tumble: boolean}} hit Where (from `textedit`).
+   * @param {{x: number, y: number, width: number, height: number}} box The text's box in page units.
+   * @param {string} text Text to start with.
+   * @param {(value: string) => Promise<boolean>} commit Called with the new text; true closes the input.
+   * @returns {HTMLInputElement} The input.
+   */
+  openTextInput(hit, box, text, commit) {
+    this.closeTextInput();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'text-edit-input';
+    input.value = text;
+    input.spellcheck = false;
+    input.dataset.i18nAttr = 'aria-label:textEdit.input';
+    input.setAttribute('aria-label', t('textEdit.input'));
+    const { scale, model } = hit;
+    const x = hit.tumble ? model.widthUnits - box.x - box.width : box.x;
+    const y = hit.tumble ? model.heightUnits - box.y - box.height : box.y;
+    Object.assign(input.style, {
+      left: `${x * scale - 3}px`, top: `${y * scale - 3}px`,
+      minWidth: `${Math.max(box.width * scale + 6, 60)}px`, height: `${Math.max(box.height * scale + 6, 22)}px`,
+      fontSize: `${Math.max(Math.min(box.height * scale * 0.75, 28), 12)}px`,
+    });
+    input.style.width = `${Math.max(box.width * scale + 6, 60, (text.length + 2) * 0.62 * parseFloat(input.style.fontSize))}px`;
+    let busy = false;
+    input.addEventListener('keydown', async (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeTextInput();
+      } else if (e.key === 'Enter' && !busy) {
+        e.preventDefault();
+        busy = true;
+        const done = await commit(input.value);
+        busy = false;
+        if (done) this.closeTextInput();
+        else input.focus();
+      }
+    });
+    input.addEventListener('input', () => {
+      input.style.width = `${Math.max(parseFloat(input.style.minWidth), (input.value.length + 2) * 0.62 * parseFloat(input.style.fontSize))}px`;
+    });
+    // Clicks in the input must not reach the page (selection, Inspect).
+    for (const type of ['mousedown', 'click', 'dblclick']) input.addEventListener(type, (e) => e.stopPropagation());
+    input.addEventListener('blur', () => { if (!busy) setTimeout(() => { if (this.textInput === input && document.activeElement !== input) this.closeTextInput(); }, 0); });
+    hit.frame.append(input);
+    this.textInput = input;
+    this.selection.clear?.();
+    input.focus();
+    input.select();
+    return input;
+  }
+
+  /** Closes the text input, if one is open. */
+  closeTextInput() {
+    const input = this.textInput;
+    this.textInput = null;
+    input?.remove();
   }
 
   /** Removes the outline and reports that the pointer left the pages. */

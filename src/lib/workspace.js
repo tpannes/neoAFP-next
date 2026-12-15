@@ -59,6 +59,7 @@ import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges } from './edit/remove.js';
 import { applyRanges } from './edit/session.js';
 import { pageContent, deleteContent, deactivateContent, hiddenRows } from './edit/content.js';
+import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
 import { marked as markedItem } from './render/highlight.js';
 import { itemBox } from './render/hit-test.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
@@ -508,8 +509,24 @@ export class Workspace {
     const ids = sheet?.suppressions?.[side] ?? [];
     const page = await this.#applyTextOverride(await renderPage(r, file, this.#pageRow(file, pageNumber), { suppressed: ids.length ? new Set(ids) : null, textOnly }));
     // Content pending changes delete or deactivate is not drawn (US5, research E9).
-    const hidden = withEdits ? hiddenRows(this.editSessions?.get(file.id)) : null;
+    const session = withEdits ? this.editSessions?.get(file.id) : null;
+    const hidden = hiddenRows(session);
     if (hidden) page.items = page.items.filter((item) => !markedItem(item, hidden, file.id));
+    // Changed texts are marked until saving or undo (FR-049).
+    const changedText = session ? textOverlay(session) : null;
+    if (changedText?.size) {
+      for (const item of page.items) {
+        const ranges = item.type === 'glyphRun' && item.fileId === file.id && !item.via && !item.textSegments ? changedText.get(item.textField)?.ranges : null;
+        if (!ranges) continue;
+        // Character ranges [from, to) of the run that show changed text.
+        const marks = [];
+        item.at.forEach((a, k) => {
+          if (!ranges.some(([s, e]) => a >= s && a < e)) return;
+          if (marks.at(-1)?.[1] === k) marks.at(-1)[1] = k + 1; else marks.push([k, k + 1]);
+        });
+        if (marks.length) item.edited = marks;
+      }
+    }
     const map = sheets.maps[sheets.mapOfPage[pageNumber]];
     const nUp = (sheet?.nUp ?? 1) > 1;
     const flags = nUp ? (placed?.flags ?? 0) : 0;
@@ -1349,6 +1366,11 @@ export class Workspace {
       this.editSessions.delete(id);
     }
     if (!this.editSessions.has(fileId)) this.editSessions.set(fileId, new EditSession(fileId));
+    // Pending text changes are drawn: the renderer reads changed text fields through this (US6).
+    file.dataOverlay ??= (row) => {
+      const session = this.editSessions.get(fileId);
+      return session ? textOverlay(session).get(row)?.data : undefined;
+    };
     return this.getEditState(fileId);
   }
 
@@ -2014,6 +2036,82 @@ export class Workspace {
       const touched = await deactivateContent(await this.#removeContext(fileId), pageNumber, ids, label);
       return { ...this.getEditState(fileId), touched };
     });
+  }
+
+  /**
+   * The piece of text under a character of the page (US6, FR-045, FR-049), or why it cannot be
+   * changed.
+   * @param {string} fileId Document file id.
+   * @param {object} item The glyph run as the render model has it (getRenderModel, getSheet).
+   * @param {number} charIndex Character in the run.
+   * @returns {Promise<{field: number, start: number, end: number, text: string, chars: [number, number],
+   *   fontRef: string}>} Piece: its PTX field, byte range, text, the characters of the run that show
+   *   it, and its font.
+   * @throws {NotAllowedError} The reason (edit/text-edit.js findPiece).
+   */
+  async getTextPiece(fileId, item, charIndex) {
+    const file = this.#document(fileId);
+    const piece = await findPiece(file, item, charIndex, (ref) => this.fontHandles.get(ref));
+    return { ...piece, fontRef: item.font.ref };
+  }
+
+  /**
+   * Changes a piece of text (US6, FR-046–FR-048) as one change, and says whether the new text
+   * reaches into other text or beyond the page (FR-047: a warning, not a refusal).
+   * @param {string} fileId Document file id.
+   * @param {number} pageNumber Page number.
+   * @param {{field: number, start: number, end: number, fontRef: string}} piece From getTextPiece.
+   * @param {string} text New text.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` (0: unchanged), `overlap` and `outside`.
+   */
+  async setText(fileId, pageNumber, piece, text, label = 'Text') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const font = this.fontHandles.get(piece.fontRef);
+      if (!font || font.kind === 'substitute' || !font.encode) throw new NotAllowedError('font missing', 'missingFont');
+      const changed = await setPieceText(ctx, piece, text, font, label);
+      const warnings = changed ? await this.#textWarnings(fileId, pageNumber, piece.field, changed) : { overlap: false, outside: false };
+      return { ...this.getEditState(fileId), touched: changed ? 1 : 0, ...warnings };
+    });
+  }
+
+  /**
+   * Whether the text of a changed field overlaps other text or leaves the page (FR-047).
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page.
+   * @param {number} field Changed PTX field.
+   * @param {{start: number, end: number}} range Bytes of the new text in the field's data.
+   * @returns {Promise<{overlap: boolean, outside: boolean}>} Warnings.
+   */
+  async #textWarnings(fileId, pageNumber, field, range) {
+    const model = await this.getRenderModel(fileId, pageNumber);
+    const runs = model.items.filter((i) => i.type === 'glyphRun' && i.text?.trim());
+    const own = (i) => i.textField === field && i.fileId === fileId && !i.via;
+    const inRange = (a) => a >= range.start && a < range.end;
+    const others = runs.filter((i) => !own(i) || !i.at?.some(inRange));
+    const boxes = (list) => list.map((i) => itemBox(i)).filter(Boolean);
+    // The new text: the characters of its runs that come from its bytes.
+    const mine = [];
+    for (const i of runs) {
+      if (!own(i) || !i.at?.some(inRange)) continue;
+      const k = i.at.map((a, n) => (inRange(a) ? n : -1)).filter((n) => n >= 0);
+      const lastDx = i.dx[k.at(-1)];
+      const end = k.at(-1) === i.dx.length - 1 ? i.extent.inline : i.dx[k.at(-1) + 1];
+      const part = { ...i, x: i.x + i.dx[k[0]], dx: i.dx.slice(k[0], k.at(-1) + 1).map((v) => v - i.dx[k[0]]),
+        extent: { ...i.extent, inline: Math.max(end, lastDx) - i.dx[k[0]] }, ids: i.ids.slice(k[0], k.at(-1) + 1) };
+      const b = itemBox(part);
+      if (b) mine.push(b);
+    }
+    // Boxes touch at their edges on one line: only a real overlap counts (a quarter of the height).
+    const hits = (a, b) => {
+      const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      return w > 1 && h > Math.min(a.height, b.height) / 4;
+    };
+    const overlap = mine.some((a) => boxes(others).some((b) => hits(a, b)));
+    const outside = mine.some((b) => b.x < 0 || b.y < 0 || b.x + b.width > model.widthUnits || b.y + b.height > model.heightUnits);
+    return { overlap, outside };
   }
 
   /**

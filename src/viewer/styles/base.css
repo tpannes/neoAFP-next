@@ -2787,6 +2787,20 @@ page-scroller.with-grid .page-frame {
   color: var(--safe);
 }
 
+/* Text input over the page in edit mode (US6). */
+.text-edit-input {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  padding: 0 4px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--fg);
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+}
+
 .inspect-outline {
   position: absolute;
   pointer-events: none;

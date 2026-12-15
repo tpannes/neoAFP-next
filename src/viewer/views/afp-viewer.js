@@ -35,6 +35,7 @@ import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { enableTabKeys, markSelectedTab } from '../components/tablist.js';
 import { iconButton } from '../icons.js';
 import { errorText } from '../components/edit-dialog.js';
+import { itemBox } from '../../lib/render/hit-test.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 
 /** The views of the middle area with their icons. */
@@ -223,6 +224,63 @@ export class AfpViewer extends HTMLElement {
     }
   }
 
+  /**
+   * Turns text editing on the page on or off with edit mode (US6).
+   * @param {boolean} active Edit mode on.
+   * @returns {void}
+   */
+  #setTextEditing(active) {
+    const scroller = this.pages.scroller;
+    if (!scroller) return;
+    scroller.editingText = active;
+    if (!active) scroller.closeTextInput?.();
+  }
+
+  /**
+   * A double click on text in edit mode: opens an input over the piece of text, or says why it
+   * cannot be changed (US6, FR-045–FR-049).
+   * @param {{hit: object, item: object, charIndex: number, page: number}} detail From the page view.
+   * @returns {Promise<void>} Resolves when the input is open.
+   */
+  async #editText({ hit, item, charIndex, page }) {
+    if (!this.doc || !this.app.editBar.active) return;
+    const fileId = this.doc.id;
+    let piece;
+    try {
+      piece = await this.client.call('getTextPiece', fileId, item, charIndex);
+    } catch (e) {
+      this.app.setStatus(e?.reason ? t(`textEdit.reason.${e.reason}`) : errorText(e));
+      return;
+    }
+    // The box of the piece's characters (its part of the run); a turned run: the whole run.
+    const [first, last] = piece.chars;
+    const dx = item.dx ?? [];
+    const start = dx[first] ?? 0;
+    const end = last + 1 < dx.length ? dx[last + 1] : (item.extent?.inline ?? start);
+    const box = item.rotation
+      ? itemBox(item)
+      : { x: item.x + start, y: item.y - (item.extent?.ascent ?? 0), width: Math.max(end - start, 0), height: (item.extent?.ascent ?? 0) + (item.extent?.descent ?? 0) };
+    if (!box) return;
+    this.app.setStatus(t('textEdit.hint'));
+    this.pages.scroller.openTextInput(hit, box, piece.text, async (value) => {
+      try {
+        const label = t('textEdit.label', { from: shorten(piece.text), to: shorten(value), page });
+        const result = await this.client.call('setText', fileId, page, piece, value, label);
+        if (!result.touched) return true;
+        await this.app.editBar.refresh();
+        this.#redrawContent();
+        const notes = [t('textEdit.done')];
+        if (result.overlap) notes.push(t('textEdit.overlap'));
+        if (result.outside) notes.push(t('textEdit.outside'));
+        this.app.setStatus(notes.join(' '));
+        return true;
+      } catch (e) {
+        this.app.setStatus(e?.code === 'notEncodable' ? t('textEdit.missing', { chars: (e.chars ?? [e.char]).join(' ') }) : errorText(e));
+        return false;
+      }
+    });
+  }
+
   /** Draws pages, thumbnails, the structure and the Content tab again after content edits. */
   #redrawContent() {
     if (!this.doc) return;
@@ -254,6 +312,7 @@ export class AfpViewer extends HTMLElement {
       this.nop.setEditing(e.detail.active);
       this.thumbs.setEditing(e.detail.active);
       this.details.setEditing?.(e.detail.active);
+      this.#setTextEditing(e.detail.active);
       this.#showRemoved();
     });
     bar.addEventListener('editsreset', () => {
@@ -263,6 +322,7 @@ export class AfpViewer extends HTMLElement {
       this.#redrawContent();
     });
     this.details.addEventListener('contentedit', (e) => this.#editContent(e.detail));
+    this.pages.addEventListener('textedit', (e) => this.#editText(e.detail));
     this.details.addEventListener('contentmark', (e) => {
       if (e.detail.rows) this.pages.goTo(e.detail.page, new Set(e.detail.rows));
       else this.pages.scroller?.setHighlight(e.detail.page, null);
@@ -553,6 +613,7 @@ export class AfpViewer extends HTMLElement {
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
     this.details.setEditing?.(this.app.editBar.active);
+    this.#setTextEditing(this.app.editBar.active);
     this.#showRemoved();
     this.#update();
     await this.pages.openDocument(doc, Math.min(page, Math.max(1, doc.pageCount)));
@@ -561,3 +622,13 @@ export class AfpViewer extends HTMLElement {
 }
 
 customElements.define('afp-viewer', AfpViewer);
+
+/**
+ * Shortens a text for the change list.
+ * @param {string} text Text.
+ * @returns {string} At most 24 characters.
+ */
+function shorten(text) {
+  const chars = [...text];
+  return chars.length > 24 ? `${chars.slice(0, 23).join('')}…` : text;
+}
