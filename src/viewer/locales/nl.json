@@ -790,6 +790,7 @@
     "edit.indexAdjusted": "Vermeldingen in de documentindex aangepast aan de kopie: {count}.",
     "edit.taggingAdjusted": "AFP Tagging-pointers aangepast aan de kopie: {count}.",
     "edit.orphanIntro": "Resources in het bestand die alleen verwijderde pagina’s, documenten of verwijderde inhoud gebruikten: {count}. Vink aan welke in de kopie wegvallen.",
+    "edit.orphanAll": "Alle {count} weglaten",
     "edit.orphanResource": "{type} {name} weglaten",
     "edit.refsKept": "Ongewijzigde verwijzingen die mogelijk niet meer bij de kopie passen: {count}.",
     "edit.ref.indexEntry": "Documentindex, {name}: {reason}",

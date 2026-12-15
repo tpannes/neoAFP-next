@@ -790,6 +790,7 @@
     "edit.indexAdjusted": "Voci dell’indice del documento adattate alla copia: {count}.",
     "edit.taggingAdjusted": "Puntatori AFP Tagging adattati alla copia: {count}.",
     "edit.orphanIntro": "Risorse del file usate solo da pagine o documenti rimossi o da contenuti eliminati: {count}. Spunta quelle da omettere nella copia.",
+    "edit.orphanAll": "Ometti tutte e {count}",
     "edit.orphanResource": "Ometti {type} {name}",
     "edit.refsKept": "Riferimenti invariati che potrebbero non corrispondere alla copia: {count}.",
     "edit.ref.indexEntry": "Indice del documento, {name}: {reason}",

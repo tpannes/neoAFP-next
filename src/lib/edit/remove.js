@@ -330,18 +330,37 @@ function tlesIn(ctx, ranges) {
     if (edits.values.get(i) === null) continue;
     if (sorted.some(([a, b]) => row >= a && row <= b)) out.push({ i, value: null });
   }
+  // TLEs added in the removed parts go with them (the copy drops inserts there, session.js
+  // applyRanges): the table shows them deleted instead of keeping them until saving.
+  const after = addedTlePlaces(ctx.session);
+  for (const [key, a] of edits.added) {
+    const row = after.get(key);
+    if (a.value !== null && row !== undefined && sorted.some(([from, to]) => row >= from && row < to)) out.push({ key, value: null });
+  }
+  return out;
+}
+
+/**
+ * The field rows the pending added TLEs follow.
+ * @param {import('./session.js').EditSession} session Session.
+ * @returns {Map<string, number>} Key → row.
+ */
+export function addedTlePlaces(session) {
+  const out = new Map();
+  for (const change of session.changes) for (const o of change.ops ?? []) if (o.op === 'insert' && o.key) out.set(o.key, o.after);
   return out;
 }
 
 /**
  * Updates the TLE table shown for deleted TLEs.
  * @param {object} ctx Context (with `table` when the TLE table is built).
- * @param {{i: number}[]} tles Deleted TLEs.
+ * @param {{i?: number, key?: string}[]} tles Deleted TLEs (of the file, or added ones by key).
  * @returns {void}
  */
 function showTles(ctx, tles) {
   if (!ctx.table || !tles.length) return;
-  ctx.table.applyEdits(tleEdits(ctx.session), new Set(tles.map((t) => ctx.table.rowOfTle[t.i])));
+  const edits = tleEdits(ctx.session);
+  ctx.table.applyEdits(edits, new Set(tles.map((t) => (t.key ? edits.added.get(t.key)?.row : ctx.table.rowOfTle[t.i])).filter((r) => r !== undefined)));
 }
 
 /**
@@ -493,4 +512,34 @@ export async function orphanResources(file, state, entries) {
   return resources
     .filter((r, k) => before.has(k) && !after.has(k) && !r.formdef && !removed(r.from))
     .map((r) => ({ id: r.entry.id, type: r.entry.type, name: r.entry.displayName ?? r.entry.name, from: r.from, to: r.to }));
+}
+
+/**
+ * Resource groups that would be left empty in the copy: every resource in them is removed
+ * (unused resources left out on saving, FR-033). Only NOPs may remain in such a group.
+ * @param {object} file File record.
+ * @param {number[][]} ranges Removed rows [from, to] (inclusive).
+ * @returns {number[][]} Ranges of those groups, Begin through End Resource Group.
+ */
+export function emptiedResourceGroups(file, ranges) {
+  const { index } = file;
+  const gone = (r) => ranges.some(([a, b]) => r >= a && r <= b);
+  const out = [];
+  for (let g = 0; g < index.count; g++) {
+    if (index.id[g] !== BRG || gone(g)) continue;
+    const end = endOf(index, g);
+    let resources = 0;
+    let kept = false;
+    // The group's members: a Begin field with everything through its End, or a single field.
+    for (let r = g + 1; r < end && !kept; r = endOf(index, r) + 1) {
+      if (index.id[r] === BRS) {
+        resources++;
+        kept = !gone(r);
+      } else if (index.id[r] !== NOP) {
+        kept = true;
+      }
+    }
+    if (resources && !kept) out.push([g, end]);
+  }
+  return out;
 }

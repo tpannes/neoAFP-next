@@ -15,6 +15,9 @@ import { t } from '../i18n/i18n.js';
  * @property {string|boolean} [value] Initial value.
  * @property {{value: string, label: string}[]} [options] Choices (select, radio).
  * @property {string[]} [suggestions] Suggested texts (text: a datalist).
+ * @property {string} [group] Checkboxes of one group (checkbox).
+ * @property {boolean} [groupAll] This checkbox ticks or clears every other one of its group and
+ *   shows whether all, some or none are ticked.
  */
 
 let lists = 0;
@@ -50,6 +53,7 @@ export function formDialog(spec) {
     }
     if (spec.body) form.append(spec.body);
     const inputs = new Map();
+    const groups = new Map();
     const changed = new Set();
     for (const f of spec.fields) {
       const row = document.createElement('div');
@@ -94,6 +98,10 @@ export function formDialog(spec) {
           }
           input.spellcheck = false;
         }
+        if (f.type === 'checkbox' && f.group) {
+          if (!groups.has(f.group)) groups.set(f.group, { all: null, members: [] });
+          if (f.groupAll) groups.get(f.group).all = input; else groups.get(f.group).members.push(input);
+        }
         if (f.type === 'checkbox') label.append(input, text); else label.append(text, input);
         inputs.set(f.key, () => (f.type === 'checkbox' ? input.checked : input.value));
         // Fields the user changed: a field left alone keeps its value exactly, even if the
@@ -102,6 +110,25 @@ export function formDialog(spec) {
         row.append(label);
       }
       form.append(row);
+    }
+    // "All" checkboxes of a group (e.g. every unused resource in the save dialog).
+    for (const { all, members } of groups.values()) {
+      if (!all || !members.length) continue;
+      const show = () => {
+        const n = members.filter((m) => m.checked).length;
+        all.checked = n === members.length;
+        all.indeterminate = n > 0 && n < members.length;
+      };
+      all.addEventListener('change', () => {
+        // Read first: each member's change event updates the "all" box again.
+        const on = all.checked;
+        for (const m of members) {
+          m.checked = on;
+          m.dispatchEvent(new Event('change'));
+        }
+      });
+      for (const m of members) m.addEventListener('change', show);
+      show();
     }
     const out = document.createElement('div');
     out.className = 'edit-dialog-output';

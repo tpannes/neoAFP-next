@@ -273,3 +273,36 @@ test('an overlay a form definition in the file uses is not offered; a font only 
   assert.ok(!names.includes('O1MEDIUM') && !names.includes('F1FORM'), names.join());
   assert.deepEqual(names, ['O1PAGE2', 'X0ONLY2']);
 });
+
+test('TLEs added to a group that is then removed are shown deleted; the group takes no new ones', async () => {
+  const { ws, id } = await open(sample());
+  const row = (await ws.queryTleTable(id, { count: 10 })).rows.find((r) => r.ownerName === 'GROUP002').row;
+  await ws.addTle(id, { rows: [row] }, 'CHANNEL', 'MAIL');
+  assert.deepEqual((await ws.getTleCell(id, row, 'CHANNEL')).map((t) => t.value), ['MAIL']);
+  await ws.removePages(id, [4]);
+  assert.deepEqual(await ws.getTleCell(id, row, 'CHANNEL'), [], 'gone with its group, not kept until saving');
+  await assert.rejects(ws.addTle(id, { rows: [row] }, 'OTHER', 'X'), (e) => e.reason === 'removedPlace');
+  // Setting a column over all rows leaves the removed group out instead of refusing.
+  const all = (await ws.queryTleTable(id, { count: 10 })).rows.map((r) => r.row);
+  await ws.setTleColumn(id, { rows: all }, 'CHANNEL', 'PRINT');
+  assert.deepEqual(await ws.getTleCell(id, row, 'CHANNEL'), []);
+  await ws.undo(id);
+  await ws.undo(id);
+  assert.deepEqual((await ws.getTleCell(id, row, 'CHANNEL')).map((t) => t.value), ['MAIL'], 'undo brings it back');
+});
+
+test('a resource group left empty by the resources left out goes as well', async () => {
+  const data = bytes(
+    resourceGroup(segment('S1ONLY2')),
+    resourceGroup(segment('S1KEEP')),
+    documentOf('DOC00001', page('PAGE0001', ips('S1KEEP')), page('PAGE0002', ips('S1ONLY2'))));
+  const { ws, id } = await open(data);
+  await ws.removePages(id, [2]);
+  const prep = await ws.prepareCopy(id);
+  assert.deepEqual(prep.orphanResources.map((r) => r.name), ['S1ONLY2']);
+  const copy = await reopen(ws, id, { removeResources: prep.orphanResources.map((r) => r.id) });
+  const list = ids(copy.bytes);
+  assert.equal(list.filter((x) => x === ID.BRG).length, 1, 'the emptied group is gone');
+  assert.equal(list.filter((x) => x === ID.BRS).length, 1, 'S1KEEP stays in its group');
+  assert.equal(list.filter((x) => x === 'D3A9C6').length, 1, 'with one End Resource Group');
+});

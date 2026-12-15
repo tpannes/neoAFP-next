@@ -790,6 +790,7 @@
     "edit.indexAdjusted": "An die Kopie angepasste Einträge im Dokumentindex: {count}.",
     "edit.taggingAdjusted": "An die Kopie angepasste AFP-Tagging-Zeiger: {count}.",
     "edit.orphanIntro": "Ressourcen der Datei, die nur entfernte Seiten, Dokumente oder gelöschte Inhalte nutzten: {count}. Hake an, welche in der Kopie entfallen sollen.",
+    "edit.orphanAll": "Alle {count} entfallen lassen",
     "edit.orphanResource": "{type} {name} weglassen",
     "edit.refsKept": "Unverändert bleibende Verweise, die nicht mehr zur Kopie passen könnten: {count}.",
     "edit.ref.indexEntry": "Dokumentindex, {name}: {reason}",

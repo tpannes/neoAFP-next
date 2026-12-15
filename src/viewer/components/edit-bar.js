@@ -303,11 +303,14 @@ export class EditBar extends HTMLElement {
       fields: [
         { key: 'name', label: t('edit.saveName'), type: 'text', value: prepared.name },
         // Inline resources only removed pages or documents used (FR-033): kept unless ticked.
-        ...orphans.map((r, k) => ({ key: `orphan${k}`, type: 'checkbox', value: false,
+        // With two or more, one box ticks them all.
+        ...(orphans.length > 1 ? [{ key: 'orphanAll', type: 'checkbox', value: false, group: 'orphans', groupAll: true,
+          label: t('edit.orphanAll', { count: orphans.length }) }] : []),
+        ...orphans.map((r, k) => ({ key: `orphan${k}`, type: 'checkbox', value: false, group: 'orphans',
           label: t('edit.orphanResource', { name: r.name, type: t(`resource.type.${r.type}`) }) })),
       ],
       okLabel: t('edit.save'),
-      submit: async ({ name, ...ticked }) => {
+      submit: async ({ name, orphanAll, ...ticked }) => {
         const removeResources = orphans.filter((r, k) => ticked[`orphan${k}`]).map((r) => r.id);
         if (prepared.problems?.length) throw shownError(t('edit.saveBlocked'));
         const fileName = name.trim() || prepared.name;

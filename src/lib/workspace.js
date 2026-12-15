@@ -57,7 +57,7 @@ import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, ap
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
-import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges } from './edit/remove.js';
+import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups } from './edit/remove.js';
 import { applyRanges } from './edit/session.js';
 import { pageContent, deleteContent, deactivateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
@@ -1525,8 +1525,11 @@ export class Workspace {
         const chosen = (await this.#orphans(file, state)).filter((o) => removeResources.includes(o.id));
         if (chosen.length) {
           const inserts = new Map([...state.inserts].map(([k, v]) => [k, [...v]]));
-          const next = { rows: new Map(state.rows), inserts, ranges: [...state.ranges, ...chosen.map((o) => [o.from, o.to])] };
-          applyRanges(next, chosen.map((o) => [o.from, o.to]));
+          const left = chosen.map((o) => [o.from, o.to]);
+          // A resource group with nothing left in it goes as well.
+          left.push(...emptiedResourceGroups(file, [...state.ranges, ...left]));
+          const next = { rows: new Map(state.rows), inserts, ranges: [...state.ranges, ...left] };
+          applyRanges(next, left);
           state = next;
         }
       }

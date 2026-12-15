@@ -503,10 +503,12 @@ async function buildChange(ctx, sets, adds) {
     }
   }
   for (const a of adds) {
+    const after = await insertionRow(ctx, a.row);
+    // A page or page group removed in this session takes no new TLEs (the copy would drop them).
+    if (inRemoved(ctx, after)) throw new NotAllowedError('the place is removed', 'removedPlace');
     const key = ctx.session.newKey();
     rows.add(a.row);
     tles.push({ key, add: { row: a.row, name: a.name, value: a.value } });
-    const after = await insertionRow(ctx, a.row);
     ops.push({ op: 'insert', after, key, bytes: await newTle(ctx, a.row, a.name, a.value, after) });
   }
   return { tles, ops, rows };
@@ -598,7 +600,20 @@ export async function setTleColumn(ctx, rows, name, value) {
     if (cell.length) for (const t of cell) { if (t.value !== value) sets.push({ id: t.id, value }); }
     else adds.push({ row, name, value });
   }
-  return applyTleChange(ctx, 'tle.set', `${name} = ${value}`, sets, adds);
+  // Rows of removed pages and page groups are left out (their TLEs are deleted already).
+  const kept = [];
+  for (const a of adds) if (!inRemoved(ctx, await insertionRow(ctx, a.row))) kept.push(a);
+  return applyTleChange(ctx, 'tle.set', `${name} = ${value}`, sets, kept);
+}
+
+/**
+ * Whether a new field after a row would lie in a removed part (session.js applyRanges drops it).
+ * @param {object} ctx Context.
+ * @param {number} after Row the field would follow.
+ * @returns {boolean} True if it would.
+ */
+function inRemoved(ctx, after) {
+  return (ctx.session.fold().ranges ?? []).some(([from, to]) => after >= from && after < to);
 }
 
 /**

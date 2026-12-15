@@ -790,6 +790,7 @@
     "edit.indexAdjusted": "コピーに合わせて調整した文書索引のエントリ: {count}。",
     "edit.taggingAdjusted": "コピーに合わせて調整した AFP タギングのポインター: {count}。",
     "edit.orphanIntro": "削除したページや文書、または削除した内容だけが使っていたファイル内のリソース: {count}。コピーから省くものにチェックを付けてください。",
+    "edit.orphanAll": "{count} 件すべて省く",
     "edit.orphanResource": "{type} {name} を省く",
     "edit.refsKept": "変更せずに残した、コピーと一致しない可能性がある参照: {count}。",
     "edit.ref.indexEntry": "文書索引、{name}: {reason}",

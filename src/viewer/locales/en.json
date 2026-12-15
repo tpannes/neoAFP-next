@@ -790,6 +790,7 @@
     "edit.indexAdjusted": "Document index entries adjusted to the copy: {count}.",
     "edit.taggingAdjusted": "AFP Tagging pointers adjusted to the copy: {count}.",
     "edit.orphanIntro": "Resources in the file that only removed pages, documents or deleted content used: {count}. Tick those to leave out of the copy.",
+    "edit.orphanAll": "Leave out all {count}",
     "edit.orphanResource": "Leave out {type} {name}",
     "edit.refsKept": "References that stay unchanged and may not match the copy: {count}.",
     "edit.ref.indexEntry": "Document index, {name}: {reason}",
