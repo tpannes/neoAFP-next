@@ -1,0 +1,496 @@
+/**
+ * Removing pages and documents (feature 002-afp-editor, US4, FR-030–FR-035, research E8).
+ *
+ * A removed page leaves the copy from Begin Page to End Page, a removed document from Begin
+ * Document to End Document (session op `removeRange`). A page group whose pages are all removed
+ * goes too, with its TLEs, NOPs and other fields, except the Invoke Medium Map, Link Logical
+ * Element and Resource Environment Group fields in it, which stay where they are (then outside a group): they still apply to the
+ * pages after them (FR-032). Index Elements of a document index that name a removed page or page
+ * group leave the index (task T043, first part). The last page and the last document of the
+ * file cannot be removed (`lastPage`, `lastDocument`), nor a page an Include Page field still
+ * refers to (`includedPage`, FR-035).
+ *
+ * Resources (FR-033, E8): an inline resource of the file is offered for removal when the
+ * original used it and the copy no longer does. "Used" is decided conservatively by name: a
+ * resource counts as used when its name (EBCDIC, padded or not; ASCII; UTF-16BE) occurs in a
+ * field of the kept file that can refer to resources (all fields except Begin, End, data, NOP and
+ * TLE fields), or in such a field of another used resource (fonts of an overlay, objects of a page
+ * segment, overlays of a form definition). Form definitions are always kept and always count as
+ * users. A name that happens to occur elsewhere only keeps a resource: nothing in use is offered.
+ */
+
+import { fieldData } from '../modca/access.js';
+import { ebcdicName } from '../modca/bytes.js';
+import { lastSegment } from '../modca/field-index.js';
+import { isContinuation } from '../meta/owner.js';
+import { NotAllowedError, tleEdits } from './tle-edit.js';
+import { indexTargets } from './doc-index.js';
+import { decodeIncludePage } from '../render/include-page.js';
+import { encodeText } from '../codepages/encode.js';
+
+const BDT = 0xd3a8a8;
+const BNG = 0xd3a8ad;
+const BPG = 0xd3a8af;
+const BRG = 0xd3a8c6;
+const BRS = 0xd3a8ce;
+const IMM = 0xd3abcc;
+const LLE = 0xd3b490;
+/** Begin Resource Environment Group. */
+const BSG = 0xd3a8d9;
+const IPG = 0xd3afaf;
+const NOP = 0xd3eeee;
+const TLE = 0xd3a090;
+
+/**
+ * The End row of a Begin field (its last segment's End), or the field itself.
+ * @param {object} index Field index.
+ * @param {number} row Begin row.
+ * @returns {number} Row.
+ */
+function endOf(index, row) {
+  const end = index.end[row];
+  return end >= 0 ? end : lastSegment(index, row);
+}
+
+/**
+ * Tells whether a row lies in the file's resource groups.
+ * @param {object} index Field index.
+ * @param {number} row Row.
+ * @returns {boolean} True inside a Begin Resource Group.
+ */
+function inResourceGroup(index, row) {
+  for (let r = index.parent[row]; r >= 0; r = index.parent[r]) if (index.id[r] === BRG) return true;
+  return false;
+}
+
+/**
+ * The documents of the file in order, numbered as getFileDetails lists them (also those kept in
+ * resource groups for Include Page, which cannot be removed).
+ * @param {object} index Field index.
+ * @returns {number[]} Begin Document rows.
+ */
+function allDocumentRows(index) {
+  const out = [];
+  for (let r = 0; r < index.count; r++) if (index.id[r] === BDT && !isContinuation(index, r)) out.push(r);
+  return out;
+}
+
+/**
+ * The documents of the file's page sequence (not those kept in resource groups), in order.
+ * @param {object} index Field index.
+ * @returns {number[]} Begin Document rows.
+ */
+export function documentRows(index) {
+  return allDocumentRows(index).filter((r) => !inResourceGroup(index, r));
+}
+
+/**
+ * The ranges a session removes, as a test per row.
+ * @param {{ranges?: [number, number][]}} state Folded state.
+ * @returns {(row: number) => boolean} True for a removed row.
+ */
+function removedTest(state) {
+  const ranges = [...(state.ranges ?? [])].sort((a, b) => a[0] - b[0]);
+  return (row) => {
+    let lo = 0;
+    let hi = ranges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid][0] > row) hi = mid - 1;
+      else if (ranges[mid][1] < row) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * The pages (numbers, 1-based) the session removes, with those of removed documents.
+ * @param {object} file File record.
+ * @param {{ranges?: [number, number][]}} state Folded state.
+ * @returns {number[]} Page numbers, ascending.
+ */
+export function removedPages(file, state) {
+  if (!state.ranges?.length) return [];
+  const removed = removedTest(state);
+  const out = [];
+  file.index.pages.forEach((row, i) => { if (removed(row)) out.push(i + 1); });
+  return out;
+}
+
+/**
+ * The documents (numbers, 1-based, in file order) the session removes.
+ * @param {object} file File record.
+ * @param {{ranges?: [number, number][]}} state Folded state.
+ * @returns {number[]} Document numbers.
+ */
+export function removedDocuments(file, state) {
+  if (!state.ranges?.length) return [];
+  const removed = removedTest(state);
+  return allDocumentRows(file.index).flatMap((row, i) => (removed(row) ? [i + 1] : []));
+}
+
+/**
+ * The pages Include Page fields of the kept file refer to (FR-035): by name, or by document and
+ * position.
+ * @param {object} file File record.
+ * @param {(row: number) => boolean} removed Removed rows.
+ * @returns {Promise<Set<number>>} Begin Page rows.
+ */
+async function includedPages(file, removed) {
+  const { index } = file;
+  const targets = [];
+  for (let r = 0; r < index.count; r++) if (index.id[r] === IPG && !removed(r)) targets.push(decodeIncludePage(await fieldData(file, r)));
+  const out = new Set();
+  if (!targets.length) return out;
+  const docs = documentRows(index);
+  const nameOf = async (row) => ebcdicName(await fieldData(file, row), 0, 8);
+  for (const bdt of docs) {
+    const docName = await nameOf(bdt);
+    const end = endOf(index, bdt);
+    const pages = index.pages.filter((p) => p > bdt && p < end);
+    for (const [i, p] of pages.entries()) {
+      const name = await nameOf(p);
+      const hit = targets.some(({ document: inDoc, offset, name: target }) => (inDoc
+        ? inDoc.trim() === docName && (offset !== null ? offset === i : target?.trim() === name)
+        : target?.trim() === name));
+      if (hit) out.add(p);
+    }
+  }
+  return out;
+}
+
+/**
+ * The ranges a removal of pages adds: the pages, page groups left without pages (without their
+ * IMM and LLE fields), and the Index Elements naming them.
+ * @param {object} file File record.
+ * @param {number[]} pageRows Begin Page rows to remove.
+ * @param {(row: number) => boolean} removed Rows removed already.
+ * @returns {Promise<[number, number][]>} Ranges.
+ */
+async function pageRanges(file, pageRows, removed) {
+  const { index } = file;
+  const gone = new Set(pageRows);
+  const isGone = (row) => removed(row) || gone.has(row);
+  const ranges = pageRows.map((p) => [p, endOf(index, p)]);
+  // Page groups, innermost first: removed when no page in them stays.
+  const groups = new Set();
+  for (const p of pageRows) for (let r = index.parent[p]; r >= 0; r = index.parent[r]) if (index.id[r] === BNG) groups.add(r);
+  const goneGroups = new Set();
+  for (const g of [...groups].sort((a, b) => b - a)) {
+    const end = endOf(index, g);
+    const keeps = index.pages.some((p) => p > g && p < end && !isGone(p));
+    if (keeps) continue;
+    goneGroups.add(g);
+  }
+  // Outermost removed groups: each one range, except the IMM, LLE and REG fields directly or
+  // deeper in it outside pages, which stay.
+  for (const g of goneGroups) {
+    let outer = false;
+    for (let r = index.parent[g]; r >= 0; r = index.parent[r]) if (goneGroups.has(r)) outer = true;
+    if (outer) continue;
+    const end = endOf(index, g);
+    let from = g;
+    for (let r = g; r <= end; r++) {
+      const kept = index.id[r] === IMM || index.id[r] === LLE || index.id[r] === BSG;
+      if (kept && !inPage(index, r)) {
+        if (r > from) ranges.push([from, r - 1]);
+        from = (index.id[r] === BSG ? endOf(index, r) : lastSegment(index, r)) + 1;
+        r = from - 1;
+      }
+    }
+    if (from <= end) ranges.push([from, end]);
+  }
+  // Index Elements of removed pages and groups.
+  const objects = new Set([...pageRows, ...goneGroups]);
+  for (const t of await indexTargets(file)) if (objects.has(t.begin) && !removed(t.row)) ranges.push([t.row, lastSegment(index, t.row)]);
+  return ranges;
+}
+
+/**
+ * Tells whether a row lies inside a page.
+ * @param {object} index Field index.
+ * @param {number} row Row.
+ * @returns {boolean} True inside Begin Page … End Page.
+ */
+function inPage(index, row) {
+  for (let r = index.parent[row]; r >= 0; r = index.parent[r]) if (index.id[r] === BPG) return true;
+  return false;
+}
+
+/**
+ * Removes pages (FR-030, FR-032, FR-035) as one change.
+ * @param {object} ctx Context ({file, session, isCurrent}).
+ * @param {number[]} pageNumbers Pages (1-based).
+ * @param {string} [label] Text for the change list.
+ * @returns {Promise<number>} Number of pages removed.
+ * @throws {NotAllowedError} Reasons `unknownPage`, `lastPage`, `includedPage` (field `page`).
+ */
+export async function removePages(ctx, pageNumbers, label) {
+  const { file } = ctx;
+  const { index } = file;
+  const state = ctx.session.fold();
+  const removed = removedTest(state);
+  const rows = [];
+  for (const n of [...new Set(pageNumbers)].sort((a, b) => a - b)) {
+    const row = index.pages[n - 1];
+    if (!Number.isInteger(n) || row === undefined) throw Object.assign(new NotAllowedError(`no page ${n}`, 'unknownPage'), { page: n });
+    if (!removed(row)) rows.push(row);
+  }
+  if (!rows.length) return 0;
+  if (index.pages.every((p) => removed(p) || rows.includes(p))) throw new NotAllowedError('the last page cannot be removed', 'lastPage');
+  const included = await includedPages(file, removed);
+  const hit = rows.find((r) => included.has(r));
+  if (hit !== undefined) throw Object.assign(new NotAllowedError('an Include Page field refers to this page', 'includedPage'), { page: index.pages.indexOf(hit) + 1 });
+  const ranges = await pageRanges(file, rows, removed);
+  checkCurrent(ctx);
+  const pages = rows.map((r) => index.pages.indexOf(r) + 1);
+  const tles = tlesIn(ctx, ranges);
+  ctx.session.apply({ kind: 'pages.remove', label: label ?? `− ${pages.join(', ')}`, ops: ranges.map(([from, to]) => ({ op: 'removeRange', from, to })), data: { pages, tles } });
+  showTles(ctx, tles);
+  return rows.length;
+}
+
+/**
+ * Removes documents (FR-031) as one change, with the Index Elements of other documents' indexes
+ * that name their pages (an index inside a removed document goes with it).
+ * @param {object} ctx Context.
+ * @param {number[]} documentNumbers Documents (1-based, in the order getFileDetails lists them).
+ * @param {string} [label] Text for the change list.
+ * @returns {Promise<number>} Number of documents removed.
+ * @throws {NotAllowedError} Reasons `unknownDocument`, `lastDocument`, `includedPage`.
+ */
+export async function removeDocuments(ctx, documentNumbers, label) {
+  const { file } = ctx;
+  const { index } = file;
+  const state = ctx.session.fold();
+  const removed = removedTest(state);
+  const all = allDocumentRows(index);
+  const docs = documentRows(index);
+  const rows = [];
+  for (const n of [...new Set(documentNumbers)].sort((a, b) => a - b)) {
+    const row = all[n - 1];
+    if (!Number.isInteger(n) || row === undefined || !docs.includes(row)) throw new NotAllowedError(`no document ${n}`, 'unknownDocument');
+    if (!removed(row)) rows.push(row);
+  }
+  if (!rows.length) return 0;
+  if (docs.every((d) => removed(d) || rows.includes(d))) throw new NotAllowedError('the last document cannot be removed', 'lastDocument');
+  const ranges = rows.map((r) => [r, endOf(index, r)]);
+  const inRemoved = (row) => ranges.some(([a, b]) => row >= a && row <= b);
+  // No page left: refused as for pages.
+  if (index.pages.every((p) => removed(p) || inRemoved(p))) throw new NotAllowedError('the last page cannot be removed', 'lastPage');
+  const included = await includedPages(file, (r) => removed(r) || inRemoved(r));
+  const hit = index.pages.find((p) => inRemoved(p) && included.has(p));
+  if (hit !== undefined) throw Object.assign(new NotAllowedError('an Include Page field refers to a page of this document', 'includedPage'), { page: index.pages.indexOf(hit) + 1 });
+  for (const t of await indexTargets(file)) if (inRemoved(t.begin) && !inRemoved(t.row) && !removed(t.row)) ranges.push([t.row, lastSegment(index, t.row)]);
+  checkCurrent(ctx);
+  const documents = rows.map((r) => all.indexOf(r) + 1);
+  const tles = tlesIn(ctx, ranges);
+  ctx.session.apply({ kind: 'documents.remove', label: label ?? `− ${documents.join(', ')}`, ops: ranges.map(([from, to]) => ({ op: 'removeRange', from, to })), data: { documents, tles } });
+  showTles(ctx, tles);
+  return rows.length;
+}
+
+/**
+ * Whether removed pages change which pages share a sheet (FR-034): some sheet holds removed and
+ * kept pages.
+ * @param {{count: number, firstPage: Int32Array}} layout Sheet layout (workspace getSheetLayout).
+ * @param {number} pageCount Pages of the file.
+ * @param {Set<number>} removed Removed page numbers.
+ * @returns {boolean} True when the sheets of the copy differ.
+ */
+export function sheetLayoutChanges(layout, pageCount, removed) {
+  if (!removed.size) return false;
+  for (let s = 0; s < layout.count; s++) {
+    const first = layout.firstPage[s];
+    const next = s + 1 < layout.count ? layout.firstPage[s + 1] : pageCount + 1;
+    if (next - first < 2) continue;
+    let gone = 0;
+    for (let p = first; p < next; p++) if (removed.has(p)) gone++;
+    if (gone && gone < next - first) return true;
+  }
+  return false;
+}
+
+/**
+ * The TLEs of the file in removed ranges, as deletions (the TLE browser shows them deleted; undo
+ * brings them back with their values).
+ * @param {object} ctx Context (with `store`, the file's TLEs, when known).
+ * @param {[number, number][]} ranges Removed ranges.
+ * @returns {{i: number, value: null}[]} Deleted TLEs.
+ */
+function tlesIn(ctx, ranges) {
+  const { store } = ctx;
+  if (!store) return [];
+  const edits = tleEdits(ctx.session);
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (let i = 0; i < store.count; i++) {
+    const row = store.row[i];
+    if (edits.values.get(i) === null) continue;
+    if (sorted.some(([a, b]) => row >= a && row <= b)) out.push({ i, value: null });
+  }
+  return out;
+}
+
+/**
+ * Updates the TLE table shown for deleted TLEs.
+ * @param {object} ctx Context (with `table` when the TLE table is built).
+ * @param {{i: number}[]} tles Deleted TLEs.
+ * @returns {void}
+ */
+function showTles(ctx, tles) {
+  if (!ctx.table || !tles.length) return;
+  ctx.table.applyEdits(tleEdits(ctx.session), new Set(tles.map((t) => ctx.table.rowOfTle[t.i])));
+}
+
+/**
+ * Checks that the session is still the file's before a change is applied.
+ * @param {object} ctx Context.
+ * @returns {void}
+ */
+function checkCurrent(ctx) {
+  if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
+}
+
+// ------------------------------------------------------------------ resources (FR-033)
+
+/**
+ * Tells whether a field can refer to resources by name: not a Begin, End or data field, no NOP or TLE.
+ * @param {number} id Field identifier.
+ * @returns {boolean} True for descriptors, maps, includes and the like.
+ */
+function mayRefer(id) {
+  const type = (id >> 8) & 0xff;
+  return type !== 0xa8 && type !== 0xa9 && type !== 0xee && id !== NOP && id !== TLE;
+}
+
+/**
+ * The byte forms a resource name may be written in.
+ * @param {string[]} names Names (lookup name, shown name, Begin name).
+ * @returns {Promise<Uint8Array[]>} Encodings.
+ */
+async function nameForms(names) {
+  const out = [];
+  for (const raw of new Set(names.filter(Boolean))) {
+    const name = raw.trim();
+    if (!name) continue;
+    try {
+      const e = await encodeText('ebcdic-500', name);
+      out.push(e);
+      if (e.length < 8) out.push(Uint8Array.from([...e, ...new Array(8 - e.length).fill(0x40)]));
+    } catch { /* not EBCDIC */ }
+    out.push(new TextEncoder().encode(name));
+    const utf16 = new Uint8Array(name.length * 2);
+    for (let i = 0; i < name.length; i++) {
+      utf16[2 * i] = name.charCodeAt(i) >> 8;
+      utf16[2 * i + 1] = name.charCodeAt(i) & 0xff;
+    }
+    out.push(utf16);
+  }
+  return out;
+}
+
+/**
+ * Finds which of a set of name forms occur in bytes.
+ * @param {Uint8Array} data Bytes.
+ * @param {Map<string, {bytes: Uint8Array, owner: number}[]>} byPrefix Forms by their first two bytes.
+ * @param {(owner: number) => void} hit Called with the owner of each form found.
+ * @returns {void}
+ */
+function scan(data, byPrefix, hit) {
+  for (let i = 0; i + 1 < data.length; i++) {
+    const list = byPrefix.get((data[i] << 8) | data[i + 1]);
+    if (!list) continue;
+    for (const f of list) {
+      const b = f.bytes;
+      if (i + b.length > data.length) continue;
+      let k = 2;
+      while (k < b.length && data[i + k] === b[k]) k++;
+      if (k >= b.length) hit(f.owner);
+    }
+  }
+}
+
+/**
+ * The inline resources of a file used by its kept part.
+ * @param {object} file File record.
+ * @param {{beginRow: number, from: number, to: number, forms: Uint8Array[], formdef: boolean}[]} resources
+ *   Inline resources with their ranges and name forms.
+ * @param {(row: number) => boolean} removed Removed rows.
+ * @returns {Promise<Set<number>>} Positions in `resources` of the used ones.
+ */
+async function usedResources(file, resources, removed) {
+  const { index } = file;
+  const byPrefix = new Map();
+  resources.forEach((r, k) => {
+    for (const bytes of r.forms) {
+      if (bytes.length < 2) continue;
+      const key = (bytes[0] << 8) | bytes[1];
+      if (!byPrefix.has(key)) byPrefix.set(key, []);
+      byPrefix.get(key).push({ bytes, owner: k });
+    }
+  });
+  const sorted = resources.map((r, k) => [r.from, r.to, k]).sort((a, b) => a[0] - b[0]);
+  const ownerOf = (row) => {
+    for (const [from, to, k] of sorted) if (row >= from && row <= to) return k;
+    return -1;
+  };
+  const used = new Set();
+  const queue = [];
+  const mark = (k) => {
+    if (used.has(k)) return;
+    used.add(k);
+    queue.push(k);
+  };
+  // Form definitions always count as users.
+  resources.forEach((r, k) => { if (r.formdef) mark(k); });
+  const scanRows = async (from, to) => {
+    for (let row = from; row <= to; row++) {
+      if (!mayRefer(index.id[row]) || removed(row)) continue;
+      scan(await fieldData(file, row), byPrefix, (k) => { if (ownerOf(row) !== k) mark(k); });
+    }
+  };
+  // The kept file outside the inline resources.
+  let row = 0;
+  for (const [from, to] of sorted) {
+    if (from > row) await scanRows(row, from - 1);
+    row = Math.max(row, to + 1);
+  }
+  if (row < index.count) await scanRows(row, index.count - 1);
+  // Resources used by used resources.
+  while (queue.length) {
+    const k = queue.shift();
+    await scanRows(resources[k].from, resources[k].to);
+  }
+  return used;
+}
+
+/**
+ * The inline resources only removed parts used (FR-033): used by the original, not by the copy.
+ * @param {object} file File record.
+ * @param {{ranges?: [number, number][]}} state Folded state.
+ * @param {{id: string, type: string, name: string, displayName?: string|null, beginRow: number}[]} entries
+ *   Inline resources of the file (catalog entries).
+ * @returns {Promise<{id: string, type: string, name: string, from: number, to: number}[]>} Resources
+ *   that may be removed, with the rows they take (their Begin Resource … End Resource).
+ */
+export async function orphanResources(file, state, entries) {
+  if (!state.ranges?.length || !entries.length) return [];
+  const { index } = file;
+  const removed = removedTest(state);
+  const resources = [];
+  for (const e of entries) {
+    const parent = index.parent[e.beginRow];
+    const from = parent >= 0 && index.id[parent] === BRS ? parent : e.beginRow;
+    const to = endOf(index, from);
+    const names = [e.name, e.displayName, ebcdicName(await fieldData(file, e.beginRow), 0, 8)];
+    if (index.id[from] === BRS) names.push(ebcdicName(await fieldData(file, from), 0, 8));
+    resources.push({ entry: e, beginRow: e.beginRow, from, to, forms: await nameForms(names), formdef: e.type === 'formDefinition' });
+  }
+  const before = await usedResources(file, resources, () => false);
+  const after = await usedResources(file, resources, removed);
+  return resources
+    .filter((r, k) => before.has(k) && !after.has(k) && !r.formdef && !removed(r.from))
+    .map((r) => ({ id: r.entry.id, type: r.entry.type, name: r.entry.displayName ?? r.entry.name, from: r.from, to: r.to }));
+}

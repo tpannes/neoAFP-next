@@ -56,6 +56,8 @@ import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, ap
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
+import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges } from './edit/remove.js';
+import { applyRanges } from './edit/session.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
@@ -849,12 +851,19 @@ export class Workspace {
     const file = this.#document(documentId);
     const { index } = file;
     const documents = [];
-    for (let r = 0; r < index.count; r++) if (index.id[r] === BDT_ID && !isContinuation(index, r)) documents.push(ebcdicName(await fieldData(file, r), 0, 8));
+    // Documents kept in a resource group (for Include Page) are no part of the page sequence and
+    // cannot be removed (US4); their numbers (1-based).
+    const resourceDocuments = [];
+    for (let r = 0; r < index.count; r++) {
+      if (index.id[r] !== BDT_ID || isContinuation(index, r)) continue;
+      documents.push(ebcdicName(await fieldData(file, r), 0, 8));
+      for (let p = index.parent[r]; p >= 0; p = index.parent[p]) if (index.id[p] === 0xd3a8c6) { resourceDocuments.push(documents.length); break; }
+    }
     const nops = await countNops(file);
     const missing = this.diagnostics.list({ fileId: file.id }).filter((d) => d.code === 'missingResource').map((d) => d.params.name);
     return {
       name: file.name, path: file.path, size: file.size, recordFormat: index.recordFormat, fieldCount: index.count,
-      documents, pageGroupCount: countIds(index, BNG_ID), pageCount: index.pages.length, tleCount: countIds(index, TLE_ID),
+      documents, resourceDocuments, pageGroupCount: countIds(index, BNG_ID), pageCount: index.pages.length, tleCount: countIds(index, TLE_ID),
       nopCount: nops.nopCount, isisTagCount: nops.isisTagCount,
       inlineResourceCount: this.catalog.list().filter((e) => e.origin === 'inline' && e.documentFileId === file.id).length,
       formDefinitions: this.listFormDefinitions(documentId), missingResources: [...new Set(missing)].sort(),
@@ -1444,7 +1453,7 @@ export class Workspace {
         indexUpdates: updates.map(({ row, values }) => ({ row, values })),
         unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
         problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
-        orphanResources: [],
+        orphanResources: (await this.#orphans(file, state)).map(({ id, type, name }) => ({ id, type, name })),
       };
     });
   }
@@ -1453,12 +1462,24 @@ export class Workspace {
    * Builds the edited copy (FR-004, FR-005, FR-008), with its document index adjusted
    * (FR-006a); the original is only read.
    * @param {string} fileId File id.
+   * @param {{removeResources?: string[]}} [options] Ids of resources from prepareCopy's
+   *   `orphanResources` to leave out of the copy.
    * @returns {Promise<{blob: Blob, name: string}>} The copy and its suggested name.
    */
-  async buildCopy(fileId) {
+  async buildCopy(fileId, { removeResources = [] } = {}) {
     return this.#serial(fileId, async () => {
       const file = this.getFileRecord(fileId);
-      const state = this.#session(fileId).fold();
+      let state = this.#session(fileId).fold();
+      // Resources only removed parts used, which the user chose to leave out (FR-033).
+      if (removeResources.length) {
+        const chosen = (await this.#orphans(file, state)).filter((o) => removeResources.includes(o.id));
+        if (chosen.length) {
+          const inserts = new Map([...state.inserts].map(([k, v]) => [k, [...v]]));
+          const next = { rows: new Map(state.rows), inserts, ranges: [...state.ranges, ...chosen.map((o) => [o.from, o.to])] };
+          applyRanges(next, chosen.map((o) => [o.from, o.to]));
+          state = next;
+        }
+      }
       const { updates } = await planIndexUpdates(file, state);
       const final = withIndexUpdates(state, updates);
       // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
@@ -1835,6 +1856,84 @@ export class Workspace {
       const id = await addNop(this.#nopContext(fileId), place, text, codePage, label);
       return { ...this.getEditState(fileId), touched: 1, id };
     });
+  }
+
+  /**
+   * Context for removing pages and documents.
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} The TLE context: {file, session, isCurrent, store, table}.
+   */
+  async #removeContext(fileId) {
+    return this.#tleContext(fileId);
+  }
+
+  /**
+   * Whether the removed pages change which pages share a sheet (FR-034).
+   * @param {string} fileId File id.
+   * @returns {Promise<boolean>} True when the copy's sheets differ.
+   */
+  async #sheetChange(fileId) {
+    const file = this.getFileRecord(fileId);
+    const pages = new Set(removedPages(file, this.#session(fileId).fold()));
+    if (!pages.size) return false;
+    return sheetLayoutChanges(await this.getSheetLayout(fileId), file.index.pages.length, pages);
+  }
+
+  /**
+   * Removes pages (FR-030, FR-032, FR-035) as one change.
+   * @param {string} fileId File id.
+   * @param {number[]} pageNumbers Pages (1-based).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and `sheetLayoutChanges` (FR-034).
+   */
+  async removePages(fileId, pageNumbers, label) {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const touched = await removePages(ctx, pageNumbers, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched, sheetLayoutChanges: await this.#sheetChange(fileId) };
+    });
+  }
+
+  /**
+   * Removes documents (FR-031) as one change.
+   * @param {string} fileId File id.
+   * @param {number[]} documentNumbers Documents (1-based, in the order of getFileDetails `documents`).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and `sheetLayoutChanges`.
+   */
+  async removeDocuments(fileId, documentNumbers, label) {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const touched = await removeDocuments(ctx, documentNumbers, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched, sheetLayoutChanges: await this.#sheetChange(fileId) };
+    });
+  }
+
+  /**
+   * The pages and documents pending changes remove (marks in thumbnails, page view and the
+   * document list).
+   * @param {string} fileId File id.
+   * @returns {{pages: number[], documents: number[]}} Numbers (1-based); empty without edit mode.
+   */
+  getRemoved(fileId) {
+    const session = this.editSessions.get(fileId);
+    if (!session) return { pages: [], documents: [] };
+    const file = this.getFileRecord(fileId);
+    const state = session.fold();
+    return { pages: removedPages(file, state), documents: removedDocuments(file, state) };
+  }
+
+  /**
+   * Inline resources of a file only removed parts used (FR-033).
+   * @param {object} file File record.
+   * @param {object} state Folded state.
+   * @returns {Promise<object[]>} edit/remove.js orphanResources.
+   */
+  async #orphans(file, state) {
+    const entries = this.catalog.list().filter((e) => e.origin === 'inline' && e.fileId === file.id);
+    return orphanResources(file, state, entries);
   }
 
   /**

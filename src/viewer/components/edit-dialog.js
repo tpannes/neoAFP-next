@@ -206,6 +206,11 @@ export function errorText(e) {
   if (e?.reason === 'unknownNop') return t('edit.error.unknownNop');
   if (e?.reason === 'unknownPage') return t('edit.error.unknownPage');
   if (e?.reason === 'noDocument') return t('edit.error.noDocument');
+  if (e?.reason === 'removedPlace') return t('edit.error.removedPlace');
+  if (e?.reason === 'lastPage') return t('edit.error.lastPage');
+  if (e?.reason === 'lastDocument') return t('edit.error.lastDocument');
+  if (e?.reason === 'unknownDocument') return t('edit.error.unknownDocument');
+  if (e?.reason === 'includedPage') return t('edit.error.includedPage', { page: e.page ?? '' });
   if (e?.reason === 'unknownCodePage') return t('edit.error.unknownCodePage', { codePage: e.codePage ?? '' });
   if (e?.reason === 'codePageChoice') return t('edit.error.codePageChoice');
   if (e?.reason === 'copyInvalid') return t('edit.saveBlocked');

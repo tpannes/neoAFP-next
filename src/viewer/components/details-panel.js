@@ -20,7 +20,9 @@
  *   resources and the messages of this page (by byte offset) with a link that opens the Log
  *   Viewer showing only them.
  * The page tab follows the current page with a short delay while scrolling.
- * Events: `formdefchange`, `openlog`.
+ * In edit mode the file tab lists the documents, each with a button that removes it (US4,
+ * FR-031); documents pending changes remove are struck through.
+ * Events: `formdefchange`, `openlog`, `removedocument` (detail: { document, name }).
  */
 
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
@@ -178,6 +180,7 @@ export class DetailsPanel extends HTMLElement {
    */
   async setDocument(documentId) {
     this.documentId = documentId;
+    this.removedDocuments = new Set();
     this.file = null;
     this.stats = null;
     this.xmp = null;
@@ -186,6 +189,62 @@ export class DetailsPanel extends HTMLElement {
     this.page = null;
     this.#render();
     await this.refresh();
+  }
+
+  /**
+   * Turns edit mode on or off (the document list with remove buttons in the file tab).
+   * @param {boolean} active Edit mode.
+   * @returns {void}
+   */
+  setEditing(active) {
+    if (this.editing === active) return;
+    this.editing = active;
+    if (!active) this.removedDocuments = new Set();
+    if (this.panes) this.#renderFile();
+  }
+
+  /**
+   * Shows which documents pending changes remove.
+   * @param {number[]} documents Document numbers (1-based).
+   * @returns {void}
+   */
+  setRemovedDocuments(documents) {
+    this.removedDocuments = new Set(documents);
+    if (this.panes) this.#renderFile();
+  }
+
+  /**
+   * The documents of the file with a remove button each (edit mode).
+   * @param {string[]} names Document names.
+   * @param {number[]} [inResources] Documents kept in a resource group (for Include Page): not removable.
+   * @returns {HTMLElement} Section.
+   */
+  #documentSection(names, inResources = []) {
+    const box = el('section', undefined, 'detail-card');
+    box.append(el('h3', `${t('details.documentList')} (${names.length})`));
+    const ul = el('ul', undefined, 'detail-list detail-documents');
+    const kept = new Set(inResources);
+    // The last document of the page sequence stays (it cannot be removed).
+    const left = names.filter((n, i) => !kept.has(i + 1) && !this.removedDocuments?.has(i + 1)).length;
+    names.forEach((name, i) => {
+      const li = el('li');
+      const gone = this.removedDocuments?.has(i + 1);
+      const text = el('span', name || `#${i + 1}`, gone ? 'mono edit-removed' : 'mono');
+      if (gone) {
+        li.append(text, el('span', t('details.documentRemoved'), 'detail-removed-note'));
+      } else if (kept.has(i + 1) || left < 2) {
+        li.append(text);
+        if (kept.has(i + 1)) li.append(el('span', t('details.documentInResources'), 'detail-note'));
+      } else {
+        const remove = iconButton('trash', 'details.removeDocument', { iconOnly: true, className: 'row-delete' });
+        applyTranslations(remove);
+        remove.addEventListener('click', () => this.dispatchEvent(new CustomEvent('removedocument', { detail: { document: i + 1, name } })));
+        li.append(remove, text);
+      }
+      ul.append(li);
+    });
+    box.append(ul);
+    return box;
   }
 
   /** Reads the file details again (after files were added or problems were found). */
@@ -258,7 +317,8 @@ export class DetailsPanel extends HTMLElement {
       ['details.pageGroups', f.pageGroupCount], ['details.pages', f.pageCount], ['details.fields', f.fieldCount],
       ['details.tles', f.tleCount], ['details.nops', f.isisTagCount ? t('details.nopsWithIsis', { count: f.nopCount, isis: f.isisTagCount }) : f.nopCount],
       ['details.inlineResources', f.inlineResourceCount],
-    ]), section('details.section.formdef', [['details.formdef', this.#formdefChoice(f.formDefinitions)]]),
+    ]), ...(this.editing ? [this.#documentSection(f.documents, f.resourceDocuments)] : []),
+    section('details.section.formdef', [['details.formdef', this.#formdefChoice(f.formDefinitions)]]),
     ...this.#statisticsSections()];
     const missing = listSection('details.missing', f.missingResources);
     if (f.missingResources.length) {

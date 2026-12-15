@@ -12,7 +12,7 @@
 /** Notes by major version, e.g. { 2: ['…', '…'] }, for the card. Version 1 shows no card. */
 export const RELEASE_NOTES = {
   2: ['tleEditor', 'installApp', 'columnWidths', 'mmGrid', 'thumbZoom', 'structureSearch'],
-  3: ['textSelection', 'settingsMenu', 'openCopy', 'nopEditing'],
+  3: ['textSelection', 'settingsMenu', 'openCopy', 'nopEditing', 'removePages'],
 };
 
 /** The main features of version 1, only listed in the release notes. */

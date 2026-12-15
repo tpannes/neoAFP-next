@@ -34,10 +34,27 @@ import '../components/details-panel.js';
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { enableTabKeys, markSelectedTab } from '../components/tablist.js';
 import { iconButton } from '../icons.js';
+import { errorText } from '../components/edit-dialog.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 
 /** The views of the middle area with their icons. */
 const MODES = [['pages', 'pages'], ['tle', 'table'], ['nop', 'comment'], ['structure', 'tree']];
+
+/**
+ * Page numbers as a short list, e.g. "1–3, 7".
+ * @param {number[]} pages Page numbers, ascending.
+ * @returns {string} Text.
+ */
+function pageList(pages) {
+  const parts = [];
+  for (let i = 0; i < pages.length; i++) {
+    let j = i;
+    while (j + 1 < pages.length && pages[j + 1] === pages[j] + 1) j++;
+    parts.push(j > i ? `${pages[i]}–${pages[j]}` : String(pages[i]));
+    i = j;
+  }
+  return parts.join(', ');
+}
 
 export class AfpViewer extends HTMLElement {
   /**
@@ -140,17 +157,87 @@ export class AfpViewer extends HTMLElement {
     sync();
   }
 
+  /**
+   * Marks the pages and documents pending changes remove (thumbnails, File tab).
+   * @returns {Promise<void>} Resolves when shown.
+   */
+  async #showRemoved() {
+    const doc = this.doc;
+    if (!doc) return;
+    const removed = this.app.editBar.active
+      ? await this.client.call('getRemoved', doc.id).catch(() => ({ pages: [], documents: [] }))
+      : { pages: [], documents: [] };
+    if (doc !== this.doc) return;
+    const key = JSON.stringify(removed);
+    if (key === this.removedKey) return;
+    this.removedKey = key;
+    this.thumbs.setRemoved(removed.pages);
+    this.details.setRemovedDocuments?.(removed.documents);
+  }
+
+  /**
+   * Removes the pages ticked in the thumbnails (FR-030), with a warning when sheets change (FR-034).
+   * @param {number[]} pages Page numbers.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #removePages(pages) {
+    const label = t('removeEdit.pagesLabel', { pages: pageList(pages) });
+    try {
+      const result = await this.client.call('removePages', this.doc.id, pages, label);
+      this.thumbs.clearMarks();
+      await this.#afterRemove(result, t('removeEdit.pagesDone', { count: result.touched }));
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+    }
+  }
+
+  /**
+   * Removes a document of the file (FR-031).
+   * @param {number} document Document number (1-based).
+   * @param {string} name Its name.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #removeDocument(document, name) {
+    try {
+      const result = await this.client.call('removeDocuments', this.doc.id, [document], t('removeEdit.documentLabel', { name }));
+      await this.#afterRemove(result, t('removeEdit.documentDone', { name }));
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+    }
+  }
+
+  /**
+   * Updates the views after a removal and tells what happened.
+   * @param {{sheetLayoutChanges: boolean}} result Result of the removal.
+   * @param {string} message Message.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #afterRemove(result, message) {
+    await this.app.editBar.refresh();
+    this.tle.reload();
+    this.nop.reload();
+    await this.#showRemoved();
+    this.app.setStatus(result.sheetLayoutChanges ? `${message} ${t('removeEdit.sheetsChange')}` : message);
+  }
+
   /** Connects the views to the edit bar (edit mode, undo, saved copies). */
   #connectEditing() {
     const bar = this.app.editBar;
     bar.addEventListener('editmodechange', (e) => {
       this.tle.setEditing(e.detail.active);
       this.nop.setEditing(e.detail.active);
+      this.thumbs.setEditing(e.detail.active);
+      this.details.setEditing?.(e.detail.active);
+      this.#showRemoved();
     });
     bar.addEventListener('editsreset', () => {
       this.tle.reload();
       this.nop.reload();
     });
+    // After every change, undo or redo: which pages and documents are removed (US4).
+    bar.addEventListener('statechange', () => this.#showRemoved());
+    this.thumbs.addEventListener('removepages', (e) => this.#removePages(e.detail.pages));
+    this.details.addEventListener('removedocument', (e) => this.#removeDocument(e.detail.document, e.detail.name));
     // "At the start of the page" in the NOP browser: the page shown.
     this.nop.currentPage = () => this.pages.page ?? null;
     // The file with pending changes is marked in the dropdown in the edit switch's color.
@@ -412,14 +499,18 @@ export class AfpViewer extends HTMLElement {
     this.#markEditedFiles();
     this.app.setFileInfo({ documents: doc.documentCount, pages: doc.pageCount });
     this.thumbs.setDocument(this.client, this.pages.renderer, doc.id, doc.pageCount);
+    this.removedKey = null;
     this.tle.setDocument(doc.id, doc.name);
     await this.app.editBar.setDocument(doc.id, doc.name);
     if (this.doc !== doc) return;
+    this.thumbs.setEditing(this.app.editBar.active);
     this.tle.setEditing(this.app.editBar.active);
     this.nop.setDocument(doc.id, doc.name);
     this.nop.setEditing(this.app.editBar.active);
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
+    this.details.setEditing?.(this.app.editBar.active);
+    this.#showRemoved();
     this.#update();
     await this.pages.openDocument(doc, Math.min(page, Math.max(1, doc.pageCount)));
     if (this.mode !== 'pages') await this.setMode(this.mode);

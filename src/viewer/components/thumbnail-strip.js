@@ -15,12 +15,16 @@
  * width, by dragging or with the arrow keys, and the thumbnails follow it at once (the drawn
  * pictures are stretched); when the drag ends they are drawn again at the new size. Both choices
  * are kept as preferences (thumbWidth: thumbnail width in CSS pixels, thumbMode).
- * Emits `navigate` (detail: { page }).
+ * In edit mode (US4, FR-030) every row gets a checkbox: ticked pages (Shift+click ticks a run of
+ * them; a sheet ticks all its pages) are removed with the button in the toolbar. Pages that
+ * pending changes remove are dimmed and labelled "removed" until the changes are saved or undone.
+ *
+ * Emits `navigate` (detail: { page }) and `removepages` (detail: { pages }).
  */
 
 import './virtual-list.js';
 import { t, onLanguageChange } from '../i18n/i18n.js';
-import { icon } from '../icons.js';
+import { icon, iconButton } from '../icons.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 
 /** Thumbnail width limits in CSS pixels; pages are drawn at this width. */
@@ -84,6 +88,14 @@ export class ThumbnailStrip extends HTMLElement {
     /** @type {Map<number, HTMLCanvasElement>} page → drawn thumbnail */
     this.cache = new Map();
     this.pending = new Set();
+    /** Edit mode: rows have checkboxes. */
+    this.editing = false;
+    /** Ticked pages. @type {Set<number>} */
+    this.marked = new Set();
+    /** Pages pending changes remove. @type {Set<number>} */
+    this.removed = new Set();
+    /** Last item ticked or unticked (start of a Shift+click run). */
+    this.lastMarked = null;
   }
 
   /** Builds the list. */
@@ -96,7 +108,14 @@ export class ThumbnailStrip extends HTMLElement {
     this.header = document.createElement('div');
     this.header.className = 'thumb-header';
     this.modeButtons = this.#group([['pages', 'page'], ['sheets', 'sheetSides']], 'thumbs.mode', (v) => this.#setMode(v));
-    this.header.append(this.modeButtons.box);
+    // Edit mode: removes the ticked pages.
+    this.removeButton = iconButton('trash', 'thumbs.removePages', { iconOnly: true, className: 'thumb-remove' });
+    this.removeButton.hidden = true;
+    this.removeButton.addEventListener('click', () => {
+      if (!this.marked.size) return;
+      this.dispatchEvent(new CustomEvent('removepages', { detail: { pages: [...this.marked].sort((a, b) => a - b) } }));
+    });
+    this.header.append(this.modeButtons.box, this.removeButton);
     // The grip at the right edge: drag (or arrow keys) to zoom the thumbnails steplessly.
     this.grip = document.createElement('div');
     this.grip.className = 'thumb-resizer';
@@ -157,6 +176,7 @@ export class ThumbnailStrip extends HTMLElement {
 
   /** Writes labels and pressed states of the toolbar buttons. */
   #labelButtons() {
+    this.#showMarks();
     this.grip.title = t('thumbs.resize');
     this.grip.setAttribute('aria-label', t('thumbs.resize'));
     for (const [group, current] of [[this.modeButtons, this.mode]]) {
@@ -363,8 +383,115 @@ export class ThumbnailStrip extends HTMLElement {
     this.page = null;
     this.cache.clear();
     this.pending = new Set();
+    this.marked.clear();
+    this.removed.clear();
+    this.lastMarked = null;
+    this.#showMarks();
     this.hint.hidden = true;
     this.#fill();
+  }
+
+  /**
+   * Turns edit mode on or off: checkboxes in the rows and the remove button.
+   * @param {boolean} active Edit mode.
+   * @returns {void}
+   */
+  setEditing(active) {
+    this.editing = active;
+    if (!active) {
+      this.marked.clear();
+      this.removed.clear();
+    }
+    this.#showMarks();
+  }
+
+  /**
+   * Shows which pages pending changes remove; they can no longer be ticked.
+   * @param {number[]} pages Page numbers.
+   * @returns {void}
+   */
+  setRemoved(pages) {
+    this.removed = new Set(pages);
+    for (const p of this.removed) this.marked.delete(p);
+    this.#showMarks();
+  }
+
+  /** Clears the ticks (after the pages were removed). */
+  clearMarks() {
+    this.marked.clear();
+    this.lastMarked = null;
+    this.#showMarks();
+  }
+
+  /** Updates the remove button and redraws the rows. */
+  #showMarks() {
+    if (!this.removeButton) return;
+    this.removeButton.hidden = !this.editing;
+    this.removeButton.disabled = !this.marked.size;
+    this.removeButton.classList.toggle('has-marks', this.marked.size > 0);
+    const label = this.marked.size ? t('thumbs.removeMarked', { count: this.marked.size }) : t('thumbs.removePages');
+    this.removeButton.title = label;
+    this.removeButton.setAttribute('aria-label', label);
+    if (this.list?.items) this.list.items = this.list.items;
+  }
+
+  /**
+   * The pages of a row: the page, or the pages of a sheet.
+   * @param {number} item Page or sheet number.
+   * @returns {number[]} Page numbers.
+   */
+  #pagesOf(item) {
+    if (this.mode !== 'sheets' || !this.layout) return [item];
+    const first = this.layout.firstPage[item - 1];
+    const next = item < this.layout.count ? this.layout.firstPage[item] : this.pageCount + 1;
+    return Array.from({ length: next - first }, (_, i) => first + i);
+  }
+
+  /**
+   * Ticks or unticks a row, or with Shift the rows from the last one ticked to it.
+   * @param {number} item Page or sheet number.
+   * @param {boolean} on Tick.
+   * @param {boolean} range Shift was held.
+   * @returns {void}
+   */
+  #mark(item, on, range) {
+    const from = range && this.lastMarked !== null ? Math.min(this.lastMarked, item) : item;
+    const to = range && this.lastMarked !== null ? Math.max(this.lastMarked, item) : item;
+    for (let i = from; i <= to; i++) {
+      for (const p of this.#pagesOf(i)) {
+        if (on && !this.removed.has(p)) this.marked.add(p); else this.marked.delete(p);
+      }
+    }
+    this.lastMarked = item;
+    this.#showMarks();
+  }
+
+  /**
+   * The checkbox of a row in edit mode.
+   * @param {number} item Page or sheet number.
+   * @param {number[]} pages Its pages.
+   * @returns {HTMLElement} Checkbox, or the "removed" label.
+   */
+  #checkbox(item, pages) {
+    const live = pages.filter((p) => !this.removed.has(p));
+    if (!live.length) {
+      const gone = document.createElement('span');
+      gone.className = 'thumb-removed-label';
+      gone.textContent = t('thumbs.removed');
+      return gone;
+    }
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'thumb-check';
+    box.checked = live.every((p) => this.marked.has(p));
+    box.setAttribute('aria-label', t('thumbs.markPage', { page: pages.length === 1 ? pages[0] : `${pages[0]}–${pages.at(-1)}` }));
+    // The row's click navigates; the checkbox only ticks.
+    box.addEventListener('mousedown', (e) => e.stopPropagation());
+    box.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.#mark(item, box.checked, e.shiftKey);
+    });
+    return box;
   }
 
   /**
@@ -415,6 +542,11 @@ export class ThumbnailStrip extends HTMLElement {
       label.textContent = String(item);
       pics.append(this.#picture(`p${item}`, () => this.#drawPage(item)));
     }
+    const pages = this.#pagesOf(item);
+    const gone = pages.every((p) => this.removed.has(p));
+    el.classList.toggle('removed', gone);
+    el.classList.toggle('marked', this.editing && pages.some((p) => this.marked.has(p)));
+    if (this.editing) label.prepend(this.#checkbox(item, pages));
     el.append(pics, label);
   }
 

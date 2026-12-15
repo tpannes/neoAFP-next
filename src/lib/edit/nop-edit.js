@@ -84,12 +84,15 @@ function isSegmented(index, row) {
  */
 function nopOf(ctx, edits, id) {
   const { index } = ctx.file;
+  const { ranges = [] } = ctx.session.fold();
   if (typeof id === 'string') {
     const entry = edits.added.get(id);
-    if (!entry) throw new NotAllowedError(`no NOP ${id}`, 'unknownNop');
+    // Inside a removed page or document (US4), it is gone with it.
+    if (!entry || ranges.some(([a, b]) => entry.after >= a && entry.after < b)) throw new NotAllowedError(`no NOP ${id}`, 'unknownNop');
     return { key: id, entry };
   }
-  if (!Number.isInteger(id) || id < 0 || id >= index.count || index.id[id] !== NOP || edits.rows.get(id) === null) {
+  if (!Number.isInteger(id) || id < 0 || id >= index.count || index.id[id] !== NOP || edits.rows.get(id) === null
+    || ranges.some(([a, b]) => id >= a && id <= b)) {
     throw new NotAllowedError(`no NOP ${id}`, 'unknownNop');
   }
   if (isSegmented(index, id)) throw new NotAllowedError('a NOP over several fields cannot be changed', 'segmentedNop');
@@ -262,13 +265,23 @@ export async function nopEditText(ctx, id) {
  */
 
 /**
+ * Tells whether a row lies in a removed page or document (US4).
+ * @param {object} ctx Context.
+ * @param {number} row Row.
+ * @returns {boolean} True when removed.
+ */
+function removedRow(ctx, row) {
+  return (ctx.session.fold().ranges ?? []).some(([a, b]) => row >= a && row <= b);
+}
+
+/**
  * Where a new NOP goes.
  * @param {object} ctx Context.
  * @param {NopEdits} edits Folded edits.
  * @param {NopPlace} place Place.
  * @returns {{after: number, first?: boolean, afterKey?: string, pageNumber: number|null}} The
  *   insert position and the page the NOP is on.
- * @throws {NotAllowedError} Reasons `unknownNop`, `unknownPage`, `noDocument`, `segmented`.
+ * @throws {NotAllowedError} Reasons `unknownNop`, `unknownPage`, `noDocument`, `segmented`, `removedPlace`.
  */
 function placeOf(ctx, edits, place) {
   const { file } = ctx;
@@ -281,6 +294,7 @@ function placeOf(ctx, edits, place) {
   if (place && 'pageStart' in place) {
     const begin = index.pages[place.pageStart - 1];
     if (!Number.isInteger(place.pageStart) || begin === undefined) throw new NotAllowedError(`no page ${place.pageStart}`, 'unknownPage');
+    if (removedRow(ctx, begin)) throw new NotAllowedError(`page ${place.pageStart} is removed`, 'removedPlace');
     return { after: lastSegment(index, begin), first: true, pageNumber: place.pageStart };
   }
   if (place && 'documentStart' in place) {
@@ -293,6 +307,7 @@ function placeOf(ctx, edits, place) {
       for (let r = 0; r < index.count && begin < 0; r++) if (index.id[r] === BDT) begin = r;
     }
     if (begin < 0) throw new NotAllowedError('the file has no document', 'noDocument');
+    if (removedRow(ctx, begin)) throw new NotAllowedError('the document is removed', 'removedPlace');
     return { after: lastSegment(index, begin), first: true, pageNumber: null };
   }
   throw new NotAllowedError('no place for the NOP', 'unknownNop');
@@ -338,10 +353,11 @@ export async function addNop(ctx, place, text, codePage, label = '+ NOP') {
  */
 export async function editedNops(nops, session, override) {
   const edits = nopEdits(session);
-  const { inserts } = session.fold();
+  const { inserts, rows } = session.fold();
   const out = [];
   for (const n of nops) {
-    const e = edits.rows.get(n.index);
+    // A NOP in a removed page or document is deleted too.
+    const e = rows.get(n.index)?.op === 'remove' ? null : edits.rows.get(n.index);
     if (e === undefined) out.push({ ...n, id: n.index, sortKey: [n.index, 0] });
     else if (e === null) out.push({ ...n, id: n.index, state: 'deleted', before: n.text, sortKey: [n.index, 0] });
     else {

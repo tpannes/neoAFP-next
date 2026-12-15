@@ -893,6 +893,42 @@ thumbnail-strip.resizing {
   color: var(--text-muted);
 }
 
+/* Edit mode (US4): a checkbox per row; ticked rows and pages pending changes remove. */
+.thumb-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.thumb-check {
+  margin: 0;
+  accent-color: var(--edit-on);
+}
+
+.thumbnail-strip virtual-list .vl-row.marked {
+  background: var(--edit-mark);
+  box-shadow: inset 3px 0 0 var(--edit-mark-line);
+}
+
+.thumbnail-strip .vl-row.removed .thumb-sides {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+
+.thumb-removed-label {
+  font-weight: 600;
+  color: var(--edit-mark-line);
+}
+
+.thumb-header .thumb-remove {
+  margin-left: auto;
+}
+
+.thumb-header .thumb-remove.has-marks {
+  color: var(--error);
+}
+
 /* Page viewer */
 document-view {
   display: grid;
@@ -3673,6 +3709,24 @@ resources-view > .empty-state {
 .data-table-row > span.edit-deleted {
   color: var(--text-muted);
   text-decoration: line-through;
+}
+
+/* File tab in edit mode (US4): documents with a remove button; removed ones struck through. */
+.detail-documents li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.detail-documents .edit-removed {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.detail-removed-note {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--edit-mark-line);
 }
 
 /* NOP browser in edit mode: a small delete button at the start of each row. */

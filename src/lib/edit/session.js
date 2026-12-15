@@ -9,7 +9,10 @@
  *     `after` (several inserts after the same row keep their order; `first` puts it before the
  *     fields inserted there earlier, `afterKey` right after the inserted field with that key);
  *   - `{op: 'replaceInsert', key, bytes}` and `{op: 'removeInsert', key}`: change or drop a field
- *     an earlier change inserted.
+ *     an earlier change inserted;
+ *   - `{op: 'removeRange', from, to}`: the fields from row `from` to row `to` (a page, page group,
+ *     document or resource, Begin to End) are left out, whatever other changes say about them, and
+ *     so are the fields inserted inside it (after rows `from` to `to` − 1).
  * Later changes win over earlier ones for the same field. Undo moves the last change to the redo
  * list, Redo moves it back; a new change clears the redo list. The state is always folded again
  * from the pending changes.
@@ -139,7 +142,24 @@ export class EditSession {
         }
       }
     }
-    this.folded = { rows, inserts };
+    const ranges = [];
+    for (const change of this.changes) for (const o of change.ops) if (o.op === 'removeRange') ranges.push([o.from, o.to]);
+    applyRanges({ rows, inserts }, ranges);
+    this.folded = { rows, inserts, ranges };
     return this.folded;
+  }
+}
+
+/**
+ * Leaves out whole ranges of fields (op `removeRange`): every row in them is removed, also one an
+ * earlier or later change replaced, and fields inserted inside a range are dropped.
+ * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded state (changed in place).
+ * @param {[number, number][]} ranges Ranges [from, to] (rows, both included).
+ * @returns {void}
+ */
+export function applyRanges(state, ranges) {
+  for (const [from, to] of ranges) {
+    for (let r = from; r <= to; r++) state.rows.set(r, { op: 'remove' });
+    for (const after of [...state.inserts.keys()]) if (after >= from && after < to) state.inserts.delete(after);
   }
 }
