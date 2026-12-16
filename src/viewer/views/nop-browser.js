@@ -33,7 +33,8 @@ import { saveBlob, tableFileName } from '../download.js';
 import { tableCsv } from '../../lib/export/csv.js';
 import { words, wordFilter } from '../../lib/search/text-filter.js';
 import { formDialog, errorText } from '../components/edit-dialog.js';
-import { escapeControls, unescapeControls, printableLabel, hasControls } from '../control-escapes.js';
+import { printableLabel, unescapeControls } from '../control-escapes.js';
+import { nopTextDialog } from '../nop-text-dialog.js';
 
 const COLUMNS = [['offset', 110, 'num mono'], ['page', 70, 'num'], ['codePage', 130, 'mono'], ['text', 900, 'mono']];
 
@@ -268,28 +269,12 @@ export class NopBrowser extends HTMLElement {
    */
   async #textDialog(row) {
     if (!this.editing) return;
-    let current;
     try {
-      current = await this.client.call('getNopText', this.documentId, row.id);
+      await nopTextDialog(this.client, this.documentId, row.id,
+        (text) => this.#edit('setNopText', [row.id], text, `NOP ${this.#where(row)}: ${printableLabel(text)}`));
     } catch (e) {
       this.#tell(errorText(e));
-      return;
     }
-    const controls = hasControls(current.text);
-    const intro = [
-      t('nopEdit.oneIntro', { codePage: current.codePage }),
-      !current.exact ? t('nopEdit.placeholderNote') : controls ? t('nopEdit.escapeNote') : '',
-    ].filter(Boolean).join(' ');
-    await formDialog({
-      title: t('nopEdit.setTextTitle'),
-      intro,
-      fields: [{ key: 'text', label: t('nopEdit.text'), type: 'text', value: current.exact ? escapeControls(current.text) : '' }],
-      submit: async (v) => {
-        const text = unescapeControls(v.text);
-        if (current.exact && text === current.text) return;
-        await this.#edit('setNopText', [row.id], text, `NOP ${this.#where(row)}: ${printableLabel(text)}`);
-      },
-    });
   }
 
   /**

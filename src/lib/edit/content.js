@@ -11,7 +11,8 @@
  *
  * Deleting leaves the element's fields out of the copy (session op `removeRange`). Deactivating
  * keeps every field with its length and data and gives it the No Operation identifier X'D3EEEE'
- * (research E3), so all other bytes stay where they were. The render model leaves out what the
+ * (research E3), so all other bytes stay where they were. Activating undoes a deactivation on its
+ * own: each field gets back what it was before (a corrected text included). The render model leaves out what the
  * pending changes delete or deactivate (research E9).
  */
 
@@ -54,7 +55,11 @@ const INCLUDES = new Map([[0xd3af5f, 'pageSegment'], [0xd3afd8, 'overlay'], [0xd
 export function contentEdits(session) {
   const out = new Map();
   for (const change of session.changes) {
-    for (const c of change.data?.content ?? []) out.set(c.id, { state: c.state, from: c.from, to: c.to });
+    for (const c of change.data?.content ?? []) {
+      // Activated again: no longer changed.
+      if (c.state) out.set(c.id, { state: c.state, from: c.from, to: c.to });
+      else out.delete(c.id);
+    }
   }
   return out;
 }
@@ -238,6 +243,60 @@ function splitParts(ctx, elements) {
     }
   }
   return ops;
+}
+
+/**
+ * Activates deactivated elements of a page again as one change: every field gets back the bytes
+ * it had before the deactivation (the file's, or those of a text correction), and the parts a
+ * text correction split off come back.
+ * @param {object} ctx Context.
+ * @param {number} pageNumber Page.
+ * @param {number[]} ids Element ids (deactivated ones; others are skipped).
+ * @param {string} label Text for the change list.
+ * @returns {Promise<number>} Number of elements activated.
+ * @throws {NotAllowedError} Reason `unknownContent`.
+ */
+export async function activateContent(ctx, pageNumber, ids, label) {
+  const { file, session } = ctx;
+  const { index } = file;
+  const all = await pageContent(file, pageNumber, session);
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const elements = [];
+  for (const id of new Set(ids)) {
+    const e = byId.get(id);
+    if (!e) throw Object.assign(new NotAllowedError(`no content element ${id} on page ${pageNumber}`, 'unknownContent'), { id });
+    if (e.state === 'deactivated') elements.push(e);
+  }
+  if (!elements.length) return 0;
+  const ops = [];
+  for (const e of elements) {
+    const deactivations = new Set(session.changes.filter((c) => c.kind === 'content.deactivate' && c.data?.content?.some((x) => x.id === e.id)));
+    for (let r = e.from; r <= e.to; r++) {
+      if (index.id[r] === NOP) continue;
+      // What the field was before: the last replacement by any other change, else the file's bytes.
+      let bytes = null;
+      for (const c of session.changes) {
+        if (deactivations.has(c)) continue;
+        for (const o of c.ops) if (o.op === 'replace' && o.row === r) bytes = o.bytes;
+      }
+      bytes ??= Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r]));
+      ops.push({ op: 'replace', row: r, bytes, keepGap: bytes.length === index.length[r] });
+      // The parts its latest text correction split off, under their keys.
+      if (index.id[r] === PTX) {
+        const keys = new Set(splitKeys(session, r));
+        for (const c of session.changes) {
+          if (c.kind !== 'text.set' || !c.data?.text?.some((x) => x.field === r)) continue;
+          for (const o of c.ops) if (o.op === 'insert' && keys.has(o.key)) ops.push({ ...o });
+        }
+      }
+    }
+  }
+  checkCurrent(ctx);
+  session.apply({
+    kind: 'content.activate', label, ops,
+    data: { content: elements.map((e) => ({ id: e.id, state: null, from: e.from, to: e.to })), page: pageNumber },
+  });
+  return elements.length;
 }
 
 /**

@@ -86,6 +86,35 @@ export class VirtualList extends HTMLElement {
   }
 
   /**
+   * Replaces the tree with new nodes (the same file read again, e.g. after an edit): the open
+   * branches stay open, the selected node stays selected and the scroll position stays.
+   * @param {{id: string, hasChildren: boolean}[]} roots Root nodes.
+   * @returns {Promise<void>} Resolves when the tree is shown again.
+   */
+  async reloadTree(roots) {
+    const open = new Set(this.expanded);
+    const top = this.#viewTop();
+    const children = new Map();
+    const opened = new Set();
+    const load = async (nodes) => {
+      for (const node of nodes) {
+        if (!open.has(node.id) || !node.hasChildren) continue;
+        children.set(node.id, await this.loadChildren(node));
+        opened.add(node.id);
+        await load(children.get(node.id));
+      }
+    };
+    await load(roots);
+    this.tree = true;
+    this.rootNodes = roots;
+    this.childCache = children;
+    this.expanded = opened;
+    this.#rebuildTree();
+    this.#setTop(top);
+    this.#render();
+  }
+
+  /**
    * Recomputes the visible tree rows from roots and expanded nodes. The selection stays on the
    * same node; if that node is now inside a closed branch, its nearest visible ancestor is
    * selected instead (without a `select` event).

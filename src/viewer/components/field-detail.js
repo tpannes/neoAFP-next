@@ -29,7 +29,7 @@ const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).toUpperCase().pad
  * @param {number} n Offset.
  * @returns {string} E.g. "1277 (X'4FD')".
  */
-const offsetText = (n) => `${n} (X'${n.toString(16).toUpperCase()}')`;
+const offsetText = (n) => (n === null || n === undefined ? null : `${n} (X'${n.toString(16).toUpperCase()}')`);
 
 /**
  * Creates an element with text.
@@ -114,6 +114,8 @@ export class FieldDetail extends HTMLElement {
     head.append(title);
     if (node.label) head.append(el('span', node.label, 'detail-label mono'));
     if (!f.decoded) head.append(el('span', t('fields.raw'), 'raw-mark'));
+    // Edit mode: what pending changes do with it (the details are those of the copy).
+    if (node.edit) head.append(el('span', t(`structure.edit.${node.edit}`), 'detail-removed-note'));
     const parts = [head, facts([
       ['detail.id', `X'${f.idHex}'`], ['detail.offset', offsetText(f.offset)],
       ['detail.length', t('detail.lengthWithData', { length: f.length, data: f.rawBytes.length })],

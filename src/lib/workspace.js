@@ -58,7 +58,7 @@ import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources } from './edit/remove.js';
-import { pageContent, deleteContent, deactivateContent, hiddenRows } from './edit/content.js';
+import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
 import { marked as markedItem } from './render/highlight.js';
 import { itemBox } from './render/hit-test.js';
@@ -1149,11 +1149,40 @@ export class Workspace {
   /**
    * Decodes one structured field (data-model "StructuredField", see modca/fields.js).
    * @param {string} fileId File id.
-   * @param {number} fieldIndex Field index (row).
+   * @param {number|null} fieldIndex Field index (row).
+   * @param {string|null} [key] Key of a field pending changes add (then fieldIndex is null).
    * @returns {Promise<object>} The field with parameters, triplets, `decoded` and raw bytes.
    */
-  async getField(fileId, fieldIndex) {
-    return fieldOf(this.getFileRecord(fileId), fieldIndex, this.codePageOverrides.tle ?? null);
+  async getField(fileId, fieldIndex, key = null) {
+    const file = this.getFileRecord(fileId);
+    const pending = this.#pendingField(fileId, { row: fieldIndex, key });
+    const field = await fieldOf(file, key ? null : fieldIndex, this.codePageOverrides.tle ?? null, pending);
+    return pending ? { ...field, pending: true } : field;
+  }
+
+  /**
+   * The bytes pending changes give a field (feature 002): a changed field (not one deactivated,
+   * which keeps its data) or an added one.
+   * @param {string} fileId File id.
+   * @param {{row?: number|null, key?: string|null}} target Row, or key of an added field.
+   * @returns {{bytes: Uint8Array, near: number}|null} Bytes and the row they belong to or follow.
+   */
+  #pendingField(fileId, { row = null, key = null }) {
+    const session = this.editSessions?.get(fileId);
+    if (!session) return null;
+    const { rows, inserts } = session.fold();
+    if (key) {
+      for (const [after, list] of inserts) {
+        const ins = list.find((x) => x.key === key);
+        if (ins) return { bytes: ins.bytes, near: after };
+      }
+      throw Object.assign(new Error(`no added field ${key}`), { code: 'notFound' });
+    }
+    const c = rows.get(row);
+    if (c?.op !== 'replace') return null;
+    const id = this.getFileRecord(fileId).index.id[row];
+    if (id !== 0xd3eeee && c.bytes[3] === 0xd3 && c.bytes[4] === 0xee && c.bytes[5] === 0xee) return null;
+    return { bytes: c.bytes, near: row };
   }
 
   /**
@@ -1227,23 +1256,49 @@ export class Workspace {
    */
   async getTree(fileId, parentNodeId) {
     const { tle = null, nop = null } = this.codePageOverrides;
-    const nodes = await treeOf(this.getFileRecord(fileId), parentNodeId, { tle, nop });
-    // Fields pending changes delete or deactivate are marked (US5, FR-043).
-    const session = this.editSessions?.get(fileId);
-    if (!session) return nodes;
-    const { rows } = session.fold();
     const file = this.getFileRecord(fileId);
+    const session = this.editSessions?.get(fileId);
+    if (!session) return treeOf(file, parentNodeId, { tle, nop });
+    // Pending changes (US5, FR-043; feature 002): the tree shows what the copy will have. Changed
+    // fields show their new data (TLE values, NOP texts), added ones appear where they go, and
+    // deleted, deactivated (become NOPs) and changed fields are marked.
+    const { rows, inserts } = session.fold();
+    const { index } = file;
+    const isNopBytes = (b) => b[3] === 0xd3 && b[4] === 0xee && b[5] === 0xee;
+    const deactivated = (row, b) => index.id[row] !== 0xd3eeee && isNopBytes(b);
+    const pending = {
+      data: (row) => {
+        const c = rows.get(row);
+        if (c?.op !== 'replace' || deactivated(row, c.bytes)) return undefined;
+        return c.bytes.subarray(index.header[row] ?? 9);
+      },
+      inserts,
+    };
+    const nodes = await treeOf(file, parentNodeId, { tle, nop, pending });
     for (const node of nodes) {
-      if (node.type !== 'field') continue;
-      const { row } = node;
-      const change = rows.get(row);
+      if (node.type !== 'field' || node.row === null) continue;
+      const change = rows.get(node.row);
       if (change?.op === 'remove') node.edit = 'deleted';
       else if (change?.op === 'replace') {
-        const b = change.bytes;
-        node.edit = file.index.id[row] !== 0xd3eeee && b[3] === 0xd3 && b[4] === 0xee && b[5] === 0xee ? 'deactivated' : 'changed';
+        if (deactivated(node.row, change.bytes)) node.edit = 'deactivated';
+        // Bytes put back as they were (a deactivation undone by activating) are no change.
+        else if (!(await this.#sameAsFile(file, node.row, change.bytes))) node.edit = 'changed';
       }
     }
     return nodes;
+  }
+
+  /**
+   * Whether bytes are those a field has in the file.
+   * @param {object} file File record.
+   * @param {number} row Row.
+   * @param {Uint8Array} bytes Bytes (X'5A' and the whole field).
+   * @returns {Promise<boolean>} True if the same.
+   */
+  async #sameAsFile(file, row, bytes) {
+    if (bytes.length !== file.index.length[row]) return false;
+    const old = await file.byteSource.read(file.index.offset[row], file.index.length[row]);
+    return old.every((v, i) => v === bytes[i]);
   }
 
   /**
@@ -1276,10 +1331,15 @@ export class Workspace {
    * @param {number} length Number of bytes (at most 1 MiB per call).
    * @param {string} [codePage] Code page of the text column; default: the `text` override, else
    *   EBCDIC 273.
+   * @param {{row?: number|null, key?: string|null}|null} [target] A field: its bytes as pending
+   *   changes make them, when they change it or add it.
    * @returns {Promise<{rows: {offset: number, hex: string, text: string}[]}>} Rows.
    */
-  async getHex(fileId, offset, length, codePage) {
+  async getHex(fileId, offset, length, codePage, target = null) {
     const file = this.getFileRecord(fileId);
+    // A field as pending changes make it (feature 002).
+    const pending = target ? this.#pendingField(fileId, target) : null;
+    if (pending) return { rows: await hexRows(pending.bytes, offset ?? 0, codePage ?? this.codePageOverrides.text ?? DEFAULT_CODE_PAGE) };
     const start = Math.max(0, Math.min(offset, file.size));
     const n = Math.max(0, Math.min(length, file.size - start, 1 << 20));
     const bytes = n ? await file.byteSource.read(start, n) : new Uint8Array(0);
@@ -1682,6 +1742,38 @@ export class Workspace {
   }
 
   /**
+   * The TLE of a structured field, for editing it in the structure view: its id for
+   * setTleValues, its name and its value with pending changes.
+   * @param {string} fileId File id.
+   * @param {{row?: number|null, key?: string|null}} target TLE field row, or key of an added TLE.
+   * @returns {Promise<{id: string, name: string, value: string|null}|null>} TLE (value null:
+   *   deleted), or null when the field is no TLE (or a continuation segment).
+   */
+  async getTleOfField(fileId, { row = null, key = null }) {
+    const ctx = await this.#tleContext(fileId);
+    const edits = tleEdits(ctx.session);
+    if (key) {
+      const a = edits.added.get(key);
+      return a ? { id: key, name: a.name, value: a.value } : null;
+    }
+    const { store } = ctx;
+    // TLEs are kept in file order: binary search for the row.
+    let lo = 0;
+    let hi = store.count - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (store.row[mid] < row) lo = mid + 1;
+      else if (store.row[mid] > row) hi = mid - 1;
+      else {
+        const t = (ctx.table.rawAt ?? ctx.table.decodeAt)(store, mid);
+        const value = edits.values.has(mid) ? edits.values.get(mid) : t.value;
+        return { id: `t${mid}`, name: ctx.table.decodeAt(store, mid).name, value };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Changes or deletes single TLEs (FR-010, FR-012) as one change.
    * @param {string} fileId File id.
    * @param {{id: string, value: string|null}[]} sets TLE ids (from getTleCell) and new values (null = delete).
@@ -2023,6 +2115,23 @@ export class Workspace {
   }
 
   /**
+   * The page element a structured field starts (Begin of an object, PTX field, include field),
+   * for deleting, deactivating or activating it in the structure view.
+   * @param {string} fileId Document file id.
+   * @param {number} row Field row.
+   * @returns {Promise<{page: number, element: object}|null>} Its page and the element
+   *   (edit/content.js ContentElement), or null when the field starts none.
+   */
+  async getContentElement(fileId, row) {
+    const file = this.#document(fileId);
+    const page = locateField(file, row)?.pageNumber;
+    if (!page) return null;
+    const elements = await pageContent(file, page, this.editSessions?.get(fileId) ?? null);
+    const element = elements.find((e) => e.id === row);
+    return element ? { page, element } : null;
+  }
+
+  /**
    * Deletes elements of a page (FR-041) as one change.
    * @param {string} fileId File id.
    * @param {number} pageNumber Page number.
@@ -2049,6 +2158,21 @@ export class Workspace {
   async deactivateContent(fileId, pageNumber, ids, label = 'Deactivate') {
     return this.#serial(fileId, async () => {
       const touched = await deactivateContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Activates deactivated elements of a page again as one change.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async activateContent(fileId, pageNumber, ids, label = 'Activate') {
+    return this.#serial(fileId, async () => {
+      const touched = await activateContent(await this.#removeContext(fileId), pageNumber, ids, label);
       return { ...this.getEditState(fileId), touched };
     });
   }

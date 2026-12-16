@@ -281,6 +281,21 @@ export class DetailsPanel extends HTMLElement {
         });
         actions.append(del, off);
         li.append(actions);
+      } else if (e.state === 'deactivated') {
+        // Deactivated elements can be activated again (only that change, other edits stay).
+        const actions = el('div', undefined, 'content-actions');
+        const on = iconButton('undo', 'contentEdit.activate');
+        applyTranslations(on);
+        const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
+        on.setAttribute('aria-label', `${t('contentEdit.activate')}: ${what}`);
+        on.title = t('contentEdit.activate');
+        delete on.dataset.i18nAttr;
+        on.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this.#edit('activateContent', e, t('contentEdit.activateLabel', { what, page: c.page }));
+        });
+        actions.append(on);
+        li.append(actions);
       }
       const select = () => {
         this.selectedContent = e.id;
@@ -302,8 +317,8 @@ export class DetailsPanel extends HTMLElement {
   }
 
   /**
-   * Asks the viewer to delete or deactivate an element.
-   * @param {'deleteContent'|'deactivateContent'} method Method.
+   * Asks the viewer to delete, deactivate or activate an element.
+   * @param {'deleteContent'|'deactivateContent'|'activateContent'} method Method.
    * @param {object} e Element.
    * @param {string} label Text for the change list.
    * @returns {void}

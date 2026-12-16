@@ -1871,9 +1871,25 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
 
 .structure-detail {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto minmax(140px, 38%);
+  /* Edit bar (empty outside edit mode), details, hex head, hex. */
+  grid-template-rows: auto minmax(0, 1fr) auto minmax(140px, 38%);
   min-height: 0;
   min-width: 0;
+}
+
+.structure-detail > .structure-actions { grid-row: 1; }
+.structure-detail > .field-detail { grid-row: 2; }
+.structure-detail > .hex-head { grid-row: 3; }
+.structure-detail > .hex-view { grid-row: 4; }
+
+/* Edit mode: what can be done with the selected field. */
+.structure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--edit-mark);
 }
 
 .field-detail {
@@ -3766,6 +3782,11 @@ resources-view > .empty-state {
   box-shadow: inset 3px 0 0 var(--edit-mark-line);
   font-size: 11px;
   font-weight: 600;
+}
+
+/* Fields pending changes add. */
+.node-label.edit-added .node-short {
+  font-style: italic;
 }
 
 /* Content tab (US5): the elements of the page with Delete and Deactivate. */

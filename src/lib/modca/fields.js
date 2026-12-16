@@ -91,6 +91,8 @@ export function findFieldAtOffset(file, offset) {
  * @param {object} file File record.
  * @param {number} fieldIndex Row.
  * @param {string|null} [tleCodePage] Code page chosen for TLEs, or null.
+ * @param {{bytes: Uint8Array, near: number}|null} [pending] Bytes pending changes give the field
+ *   (X'5A' and the whole field) and the row they replace or follow (fieldIndex null: added).
  * @returns {Promise<{index: number, offset: number, length: number, id: number, idHex: string,
  *   shortName: string|null, fullName: string|null, specRef: string|null,
  *   parameters: {name: string, value: (string|number)}[],
@@ -98,10 +100,14 @@ export function findFieldAtOffset(file, offset) {
  *   start: number}[], decoded: boolean, rawBytes: Uint8Array, dataOffset: number}>} The field;
  *   `start` is a triplet's position in the field data, `dataOffset` the data's byte offset in the file.
  */
-export async function getField(file, fieldIndex, tleCodePage = null) {
-  const row = file.index.get(fieldIndex);
+export async function getField(file, fieldIndex, tleCodePage = null, pending = null) {
+  // Pending bytes (feature 002): a field as changes make it, or one they add (no row: `near` is
+  // the row it follows, for the code pages that apply).
+  const near = pending?.near ?? fieldIndex;
+  const at = file.index.get(near);
+  const row = pending ? fieldFromBytes(pending.bytes, fieldIndex === null ? null : at) : at;
   const entry = lookupField(row.id);
-  const data = await fieldData(file, fieldIndex);
+  const data = pending ? row.data : await fieldData(file, fieldIndex);
   let parameters = [];
   let triplets = [];
   let ok = false;
@@ -109,7 +115,7 @@ export async function getField(file, fieldIndex, tleCodePage = null) {
     try {
       // Some fields can only be read with an earlier field of the same group (entry.context).
       let context = null;
-      if (entry.context) {
+      if (entry.context && fieldIndex !== null) {
         const { index } = file;
         for (let r = fieldIndex - 1; r >= 0 && index.parent[r] === index.parent[fieldIndex]; r--) {
           if (index.id[r] === entry.context) { context = await fieldData(file, r); break; }
@@ -119,7 +125,7 @@ export async function getField(file, fieldIndex, tleCodePage = null) {
       parameters = out.parameters;
       triplets = out.tripletRanges.flatMap(([from, to]) => parseTriplets(data.subarray(from, to)))
         .map(({ id, name, decoded, raw, rawOnly }) => ({ id, name, decoded, rawOnly, raw, start: raw.byteOffset - data.byteOffset }));
-      await readTripletTexts(file, fieldIndex, row.id, triplets, tleCodePage);
+      await readTripletTexts(file, near, row.id, triplets, tleCodePage);
       ok = !entry.rawOnly;
     } catch {
       parameters = [];
@@ -139,6 +145,22 @@ export async function getField(file, fieldIndex, tleCodePage = null) {
     decoded: ok,
     rawBytes: data,
     dataOffset: row.dataOffset,
+  };
+}
+
+/**
+ * The summary of a field from its bytes.
+ * @param {Uint8Array} bytes X'5A' and the whole field.
+ * @param {object|null} at The row's summary when the bytes replace a field of the file, else null.
+ * @returns {object} id, idHex, offset, length, dataOffset, data.
+ */
+function fieldFromBytes(bytes, at) {
+  const id = (bytes[3] << 16) | (bytes[4] << 8) | bytes[5];
+  const header = 9 + (bytes[6] & 0x80 ? bytes[9] : 0);
+  const offset = at ? at.offset : null;
+  return {
+    id, idHex: id.toString(16).toUpperCase().padStart(6, '0'), offset, length: bytes.length,
+    dataOffset: offset === null ? null : offset + header, data: bytes.subarray(header),
   };
 }
 

@@ -18,6 +18,14 @@
  * tree-groups.js) that opens to the items. Selecting a group shows its first item. Finding,
  * offset jumps and selecting a page (thumbnail clicks) open the group around the item they select.
  *
+ * Edit mode (feature 002, 3.0; `setEditing(true)`): the tree shows what the copy will have
+ * (changed TLE values and NOP texts, added fields where they go, deleted, deactivated and changed
+ * fields marked; details and bytes of a changed or added field are its new ones), and a bar
+ * above the details offers what can be done with the selected field: edit or delete a TLE or a
+ * NOP, deactivate (make NOPs of), delete or activate again a page element it starts. F2 edits,
+ * Delete deletes the selected field. Each edit emits `structureedit` (detail: { message,
+ * content }) after it is done; `refresh()` reads the tree again keeping open branches.
+ *
  * Links (FR-034): `inspectPage(page)` selects a page (thumbnail clicks);
  * "Show on page" emits `showonpage` (detail: { page, highlight }); selecting an item on a page
  * emits `pageselect` (detail: { page }) so the thumbnails mark that page.
@@ -31,6 +39,9 @@ import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { icon, iconButton, kindIcon } from '../icons.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 import { groupNodes } from '../tree-groups.js';
+import { formDialog, errorText } from '../components/edit-dialog.js';
+import { printableLabel } from '../control-escapes.js';
+import { nopTextDialog } from '../nop-text-dialog.js';
 
 export class StructureView extends HTMLElement {
   /**
@@ -86,6 +97,21 @@ export class StructureView extends HTMLElement {
     this.tree.renderRow = (node, label) => this.#renderNode(node, label);
     this.tree.addEventListener('select', (e) => this.#onSelect(e.detail.item));
     this.tree.addEventListener('activate', (e) => this.tree.toggle(e.detail.item));
+    this.editing = false;
+    // Edit mode: F2 edits and Delete deletes the selected field (capture: before the tree's keys).
+    this.tree.addEventListener('keydown', (e) => {
+      if (!this.editing || e.altKey || e.ctrlKey || e.metaKey) return;
+      const action = e.key === 'F2' ? this.actionList?.edit : e.key === 'Delete' ? this.actionList?.remove : null;
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      action();
+    }, true);
+    this.actions = document.createElement('div');
+    this.actions.className = 'structure-actions';
+    this.actions.setAttribute('role', 'toolbar');
+    this.actions.dataset.i18nAttr = 'aria-label:structure.actions';
+    this.actions.hidden = true;
     this.detail = document.createElement('field-detail');
     this.detail.addEventListener('showonpage', (e) => this.#showOnPage(e.detail.fieldIndex));
     const hexHead = document.createElement('div');
@@ -105,7 +131,7 @@ export class StructureView extends HTMLElement {
     this.hex = document.createElement('hex-view');
     const right = document.createElement('aside');
     right.className = 'structure-detail';
-    right.append(this.detail, hexHead, this.hex);
+    right.append(this.actions, this.detail, hexHead, this.hex);
     const body = document.createElement('div');
     body.className = 'structure-body';
     body.append(this.tree, right);
@@ -130,7 +156,12 @@ export class StructureView extends HTMLElement {
    * @returns {Promise<void>} Resolves when the top level is shown.
    */
   async ensureLoaded() {
+    if (this.fileId && this.loadedFor === this.fileId && this.stale) {
+      await this.refresh();
+      return;
+    }
     if (!this.fileId || this.loadedFor === this.fileId) return;
+    this.stale = false;
     const id = this.fileId;
     this.loadedFor = id;
     this.detail.show(null, null, null);
@@ -153,6 +184,39 @@ export class StructureView extends HTMLElement {
     savePrefs({ groupStructure: on });
     this.groupButton.setAttribute('aria-pressed', String(on));
     await this.rebuild();
+  }
+
+  /**
+   * Reads the tree again after an edit, undo or redo: open branches stay open and the selected
+   * item stays selected with its details. While the view is hidden this waits until it is shown.
+   * @returns {Promise<void>} Resolves when shown again.
+   */
+  async refresh() {
+    if (!this.loadedFor || this.loadedFor !== this.fileId) return;
+    if (!this.offsetParent) {
+      this.stale = true;
+      return;
+    }
+    this.stale = false;
+    const id = this.fileId;
+    const group = (nodes) => (this.grouping ? groupNodes(nodes) : nodes);
+    const roots = group(await this.client.call('getTree', id));
+    if (id !== this.fileId) return;
+    await this.tree.reloadTree(roots);
+    const selected = this.tree.items[this.tree.selectedIndex]?.node;
+    if (selected) await this.#onSelect(selected, { keepScroll: true });
+  }
+
+  /**
+   * Turns edit mode on or off.
+   * @param {boolean} active Edit mode on.
+   * @returns {void}
+   */
+  setEditing(active) {
+    if (active === this.editing) return;
+    this.editing = active;
+    const selected = this.tree?.items[this.tree.selectedIndex]?.node;
+    this.#showActions(selected ? (selected.type === 'group' ? selected.members[0] : selected) : null);
   }
 
   /**
@@ -269,22 +333,155 @@ export class StructureView extends HTMLElement {
    * @param {object} node Tree node.
    * @returns {Promise<void>} Resolves when shown.
    */
-  async #onSelect(selected) {
+  async #onSelect(selected, { keepScroll = false } = {}) {
     // A group shows its first item.
     const node = selected.type === 'group' ? selected.members[0] : selected;
-    if (node.pageNumber) this.dispatchEvent(new CustomEvent('pageselect', { detail: { page: node.pageNumber } }));
+    if (node.pageNumber && !keepScroll) this.dispatchEvent(new CustomEvent('pageselect', { detail: { page: node.pageNumber } }));
     const token = (this.selectToken = (this.selectToken ?? 0) + 1);
     this.copyButton.disabled = true;
+    this.#showActions(node);
+    // A field pending changes add has no row of the file: its key instead (edit mode).
+    const added = node.row === null;
     const [field, location, path, xmp] = await Promise.all([
-      this.client.call('getField', this.fileId, node.row),
-      this.client.call('locate', this.fileId, node.row),
-      this.#pathNames(node),
-      node.type === 'field' ? this.client.call('getFieldXmp', this.fileId, node.row).catch(() => []) : [],
+      this.client.call('getField', this.fileId, node.row, node.key ?? null),
+      added ? null : this.client.call('locate', this.fileId, node.row),
+      added ? this.#parentNames(node.parentRow) : this.#pathNames(node),
+      node.type === 'field' && !added ? this.client.call('getFieldXmp', this.fileId, node.row).catch(() => []) : [],
     ]);
     if (token !== this.selectToken) return;
     this.detail.show(node, field, location, path, xmp);
-    await this.hex.show(this.client, this.fileId, node.offset, node.length);
+    // In edit mode the bytes are those of the copy.
+    const target = this.editing ? { row: node.row, key: node.key ?? null } : null;
+    await this.hex.show(this.client, this.fileId, node.offset ?? 0, node.length, target);
     if (token === this.selectToken) this.copyButton.disabled = false;
+  }
+
+  /**
+   * Names a Begin field and the items above it.
+   * @param {number} row Begin row (-1: the top level).
+   * @returns {Promise<string[]>} Names, outermost first.
+   */
+  async #parentNames(row) {
+    if (row === undefined || row < 0) return [];
+    return this.#pathNames({ type: 'begin', row });
+  }
+
+  /**
+   * Shows what can be done with the selected field in edit mode (the bar above the details).
+   * @param {object|null} node Tree node.
+   * @returns {Promise<void>} Resolves when shown.
+   */
+  async #showActions(node) {
+    const token = (this.actionToken = (this.actionToken ?? 0) + 1);
+    this.actionList = null;
+    const buttons = [];
+    const list = {};
+    const add = (iconName, key, run, what = '') => {
+      const button = iconButton(iconName, key);
+      applyTranslations(button);
+      if (what) button.setAttribute('aria-label', `${t(key)}: ${what}`);
+      button.addEventListener('click', () => run());
+      buttons.push(button);
+      return run;
+    };
+    if (this.editing && node?.type === 'field' && node.edit !== 'deleted') {
+      const id = this.fileId;
+      const target = { row: node.row, key: node.key ?? null };
+      if (node.tle) {
+        const tle = await this.client.call('getTleOfField', id, target).catch(() => null);
+        if (tle && tle.value !== null) {
+          list.edit = add('edit', 'structure.action.edit', () => this.#editTle(tle), `TLE ${tle.name}`);
+          list.remove = add('trash', 'structure.action.delete', () => this.#act('setTleValues', [[{ id: tle.id, value: null }], `TLE ${tle.name} ✕`]), `TLE ${tle.name}`);
+        }
+      } else if (node.nop !== undefined && node.nop !== null) {
+        const nopId = node.key ?? node.row;
+        list.edit = add('edit', 'structure.action.edit', () => this.#editNop(nopId), 'NOP');
+        list.remove = add('trash', 'structure.action.delete', () => this.#act('deleteNops', [[nopId], `NOP ${this.#where(node)} ✕`]), 'NOP');
+      } else if (node.row !== null) {
+        const found = await this.client.call('getContentElement', id, node.row).catch(() => null);
+        if (found) {
+          const { page, element: e } = found;
+          const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
+          if (!e.state) {
+            add('notApplicable', 'contentEdit.deactivate', () => this.#act('deactivateContent', [page, [e.id], t('contentEdit.deactivateLabel', { what, page })], 'contentEdit.deactivated'), what);
+            list.remove = add('trash', 'contentEdit.delete', () => this.#act('deleteContent', [page, [e.id], t('contentEdit.deleteLabel', { what, page })], 'contentEdit.deleted'), what);
+          } else if (e.state === 'deactivated') {
+            add('undo', 'contentEdit.activate', () => this.#act('activateContent', [page, [e.id], t('contentEdit.activateLabel', { what, page })], 'contentEdit.activated'), what);
+          }
+        }
+      }
+    }
+    if (token !== this.actionToken) return;
+    this.actionList = list;
+    this.actions.replaceChildren(...buttons);
+    this.actions.hidden = !buttons.length;
+  }
+
+  /**
+   * Where a field is, for the change list.
+   * @param {object} node Tree node.
+   * @returns {string} Offset, or the page of an added field.
+   */
+  #where(node) {
+    if (node.offset !== null && node.offset !== undefined) return t('nopEdit.atOffset', { offset: node.offset });
+    return node.pageNumber ? t('nopEdit.onPage', { page: node.pageNumber }) : t('nopEdit.new');
+  }
+
+  /**
+   * Runs an edit in the worker and tells the viewer (which updates every view, this one too).
+   * @param {string} method Worker method.
+   * @param {Array} args Arguments after the file id.
+   * @param {string|null} [done] Message key for content edits (count of elements), null for others.
+   * @returns {Promise<void>} Resolves when done; errors are shown in the status bar.
+   */
+  async #act(method, args, done = null) {
+    try {
+      await this.#edit(method, args, done);
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+    }
+  }
+
+  /**
+   * Runs an edit in the worker and tells the viewer; errors are thrown (dialogs show them).
+   * @param {string} method Worker method.
+   * @param {Array} args Arguments after the file id.
+   * @param {string|null} [done] Message key for content edits, null for others.
+   * @returns {Promise<void>} Resolves when done.
+   */
+  async #edit(method, args, done = null) {
+    const result = await this.client.call(method, this.fileId, ...args);
+    const message = done ? t(done, { count: result?.touched ?? 0 }) : t('structure.edited');
+    this.dispatchEvent(new CustomEvent('structureedit', { bubbles: true, detail: { message, content: Boolean(done) } }));
+  }
+
+  /**
+   * Changes the value of a TLE (FR-010).
+   * @param {{id: string, name: string, value: string}} tle TLE (getTleOfField).
+   * @returns {Promise<void>} Resolves when the dialog is closed.
+   */
+  async #editTle(tle) {
+    await formDialog({
+      title: t('structure.editTleTitle', { name: tle.name }),
+      fields: [{ key: 'value', label: t('tleEdit.value'), type: 'text', value: tle.value }],
+      submit: async (v) => {
+        if (v.value === tle.value) return;
+        await this.#edit('setTleValues', [[{ id: tle.id, value: v.value }], `TLE ${tle.name}: ${v.value}`]);
+      },
+    });
+  }
+
+  /**
+   * Changes the text of a NOP (FR-020).
+   * @param {number|string} id NOP (row, or key of an added NOP).
+   * @returns {Promise<void>} Resolves when the dialog is closed.
+   */
+  async #editNop(id) {
+    try {
+      await nopTextDialog(this.client, this.fileId, id, (text) => this.#edit('setNopText', [[id], text, `NOP: ${printableLabel(text)}`]));
+    } catch (e) {
+      this.app.setStatus(errorText(e));
+    }
   }
 
   /**

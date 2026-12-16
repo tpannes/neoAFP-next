@@ -145,3 +145,32 @@ test('the structure tree marks deleted and deactivated fields', async () => {
   assert.equal(byRow.get(b.id), 'deactivated');
   assert.equal(byRow.get(b.to + 1) ?? null, null);
 });
+
+test('activate: a deactivated element gets back its fields as they were, a text correction included', async () => {
+  const original = await fixture('us1-text.afp');
+  const { ws, id } = await open(original);
+  const runs = async () => (await ws.getRenderModel(id, 1)).items.filter((i) => i.type === 'glyphRun');
+  const bac = (await runs()).find((r) => r.text === 'BAC');
+  await ws.setText(id, 1, await ws.getTextPiece(id, bac, 0), 'CCA', 'fix');
+  const fixed = await copyOf(ws, id);
+  const elements = (await ws.getPageContent(id, 1)).elements;
+  const textEl = elements.find((e) => e.type === 'text') ?? elements[0];
+  await ws.deactivateContent(id, 1, [textEl.id], 'off');
+  assert.ok(!(await runs()).some((r) => r.text === 'CCA'), 'deactivated: not drawn');
+  // Activating again only undoes the deactivation: the correction stays.
+  const r = await ws.activateContent(id, 1, [textEl.id], 'on');
+  assert.equal(r.touched, 1);
+  assert.equal((await ws.getPageContent(id, 1)).elements.find((e) => e.id === textEl.id).state, null);
+  assert.ok((await runs()).some((x) => x.text === 'CCA'));
+  assert.deepEqual(await copyOf(ws, id), fixed);
+  assert.equal(r.count, 3, 'correction, deactivation and activation in the change list');
+  // Undo of the activation deactivates it again; elements not deactivated are skipped.
+  await ws.undo(id);
+  assert.equal((await ws.getPageContent(id, 1)).elements.find((e) => e.id === textEl.id).state, 'deactivated');
+  await ws.redo(id);
+  assert.equal((await ws.activateContent(id, 1, [textEl.id])).touched, 0);
+  // Deactivating after activating works again, and so does activating after that.
+  await ws.deactivateContent(id, 1, [textEl.id]);
+  await ws.activateContent(id, 1, [textEl.id]);
+  assert.deepEqual(await copyOf(ws, id), fixed);
+});

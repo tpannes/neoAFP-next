@@ -29,12 +29,14 @@ export class HexView extends HTMLElement {
    * @param {string} fileId File id.
    * @param {number} offset First byte.
    * @param {number} length Number of bytes.
+   * @param {{row: number|null, key: string|null}|null} [target] The field the bytes belong to:
+   *   then they are shown as pending changes make them (edit mode).
    * @returns {Promise<void>} Resolves when shown.
    */
-  async show(client, fileId, offset, length) {
-    this.args = [client, fileId, offset, length];
+  async show(client, fileId, offset, length, target = null) {
+    this.args = [client, fileId, offset, length, target];
     const token = (this.token = (this.token ?? 0) + 1);
-    const { rows } = await client.call('getHex', fileId, offset, length);
+    const { rows } = await client.call('getHex', fileId, offset, length, undefined, target);
     if (token !== this.token) return;
     this.list.items = rows;
     this.list.scrollTop = 0;

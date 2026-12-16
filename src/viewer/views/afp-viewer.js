@@ -218,7 +218,8 @@ export class AfpViewer extends HTMLElement {
       const result = await this.client.call(method, this.doc.id, page, ids, label);
       await this.app.editBar.refresh();
       this.#redrawContent();
-      this.app.setStatus(t(method === 'deleteContent' ? 'contentEdit.deleted' : 'contentEdit.deactivated', { count: result.touched }));
+      const done = { deleteContent: 'contentEdit.deleted', deactivateContent: 'contentEdit.deactivated', activateContent: 'contentEdit.activated' };
+      this.app.setStatus(t(done[method], { count: result.touched }));
     } catch (e) {
       this.app.setStatus(errorText(e));
     }
@@ -288,7 +289,7 @@ export class AfpViewer extends HTMLElement {
     if (!this.doc) return;
     this.pages.reload();
     this.thumbs.invalidate();
-    this.structure.rebuild?.();
+    this.structure.refresh();
     this.details.reloadContent?.();
   }
 
@@ -300,6 +301,7 @@ export class AfpViewer extends HTMLElement {
    */
   async #afterRemove(result, message) {
     await this.app.editBar.refresh();
+    this.structure.refresh();
     this.tle.reload();
     this.nop.reload();
     await this.#showRemoved();
@@ -314,8 +316,11 @@ export class AfpViewer extends HTMLElement {
       this.nop.setEditing(e.detail.active);
       this.thumbs.setEditing(e.detail.active);
       this.details.setEditing?.(e.detail.active);
+      this.structure.setEditing(e.detail.active);
       this.#setTextEditing(e.detail.active);
       this.#showRemoved();
+      // The tree shows pending changes in edit mode only.
+      this.structure.refresh();
     });
     bar.addEventListener('editsreset', () => {
       this.tle.reload();
@@ -342,7 +347,20 @@ export class AfpViewer extends HTMLElement {
       this.#markEditedFiles();
     });
     // Every edit updates the pending count; its message goes to the status bar.
+    // Edits in the structure view: every view shows them.
+    this.structure.addEventListener('structureedit', async (e) => {
+      await bar.refresh();
+      this.tle.reload();
+      this.nop.reload();
+      if (e.detail.content) {
+        this.#redrawContent();
+        await this.#showRemoved();
+      } else this.structure.refresh();
+      this.app.setStatus(e.detail.message);
+    });
     this.addEventListener('editchange', async (e) => {
+      // TLE and NOP edits in their browsers show in the structure too.
+      this.structure.refresh();
       await bar.refresh();
       if (e.detail?.message) this.app.setStatus(e.detail.message);
     });
@@ -616,6 +634,7 @@ export class AfpViewer extends HTMLElement {
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
     this.details.setEditing?.(this.app.editBar.active);
+    this.structure.setEditing(this.app.editBar.active);
     this.#setTextEditing(this.app.editBar.active);
     this.#showRemoved();
     this.#update();
