@@ -1924,7 +1924,7 @@ export class Workspace {
    * @returns {Promise<object>} The TLE context: {file, session, isCurrent, store, table}.
    */
   async #removeContext(fileId) {
-    return this.#tleContext(fileId);
+    return { ...(await this.#tleContext(fileId)), nopOverride: this.codePageOverrides.nop };
   }
 
   /**

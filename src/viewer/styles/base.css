@@ -3715,9 +3715,14 @@ resources-view > .empty-state {
 
 .data-table-row > span.edit-changed,
 .data-table-row > span.edit-added,
+.data-table-row > span.edit-moved,
 .data-table-row > span.edit-deleted {
   background: var(--edit-mark);
   box-shadow: inset 3px 0 0 var(--edit-mark-line);
+}
+
+.data-table-row > span.edit-moved {
+  font-style: italic;
 }
 
 .data-table-row > span.edit-deleted {

@@ -29,6 +29,7 @@ import { decodeIncludePage, findIncludedPage } from '../render/include-page.js';
 import { documentOfIndex } from '../modca/index-target.js';
 import { encodeText } from '../codepages/encode.js';
 import { insertGone } from './session.js';
+import { carriedNops } from './nop-edit.js';
 
 const BDT = 0xd3a8a8;
 const BNG = 0xd3a8ad;
@@ -311,10 +312,16 @@ export async function removeDocuments(ctx, documentNumbers, label) {
     if (index.id[bdi] !== BDI || removed(bdi) || inRemoved(bdi)) continue;
     if (rows.includes(await documentOfIndex(file, bdi))) ranges.push([bdi, endOf(index, bdi)]);
   }
+  // NOPs at the start of the document stay with the file (maintainer decision 2026-12-16).
+  const carried = await carriedNops(ctx, rows, (r) => removed(r) || inRemoved(r));
   checkCurrent(ctx);
   const documents = rows.map((r) => all.indexOf(r) + 1);
   const tles = tlesIn(ctx, ranges);
-  ctx.session.apply({ kind: 'documents.remove', label: label ?? `− ${documents.join(', ')}`, ops: ranges.map(([from, to]) => ({ op: 'removeRange', from, to })), data: { documents, tles } });
+  ctx.session.apply({
+    kind: 'documents.remove', label: label ?? `− ${documents.join(', ')}`,
+    ops: [...ranges.map(([from, to]) => ({ op: 'removeRange', from, to })), ...carried.ops],
+    data: { documents, tles, ...(carried.nops.length ? { nops: carried.nops } : {}) },
+  });
   showTles(ctx, tles);
   return rows.length;
 }

@@ -217,7 +217,7 @@ export class NopBrowser extends HTMLElement {
     }
     if (!row.state || (key !== 'text' && key !== 'offset')) return;
     span.classList.add(`edit-${row.state}`);
-    if (key === 'text') span.title = row.state === 'added' ? t('nopEdit.added') : t('nopEdit.was', { value: row.before ?? '' });
+    if (key === 'text') span.title = row.state === 'added' ? t('nopEdit.added') : row.state === 'moved' ? t('nopEdit.moved') : t('nopEdit.was', { value: row.before ?? '' });
   }
 
   /**
@@ -229,6 +229,7 @@ export class NopBrowser extends HTMLElement {
   #describe(row, key) {
     if (key !== 'text' || !row.state) return '';
     if (row.state === 'added') return t('nopEdit.added');
+    if (row.state === 'moved') return t('nopEdit.moved');
     return `${t(`nopEdit.state.${row.state}`)}, ${t('nopEdit.was', { value: row.before ?? '' })}`;
   }
 

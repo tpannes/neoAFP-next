@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Canc",
     "nopEdit.keys": "In modalità modifica: F2 modifica il testo della riga selezionata, Canc elimina il NOP, Invio apre la sua pagina.",
     "nopEdit.added": "Aggiunto",
+    "nopEdit.moved": "Spostato: era all’inizio di un documento rimosso",
     "nopEdit.was": "Prima: {value}",
     "nopEdit.state.changed": "modificato",
     "nopEdit.state.deleted": "eliminato",

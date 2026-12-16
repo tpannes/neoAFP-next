@@ -35,6 +35,8 @@ import { fieldData } from '../modca/access.js';
 
 const NOP = 0xd3eeee;
 const BDT = 0xd3a8a8;
+const BPG = 0xd3a8af;
+const BNG = 0xd3a8ad;
 /** Introducer size without X'5A'. */
 const INTRODUCER = 8;
 
@@ -347,7 +349,8 @@ export async function addNop(ctx, place, text, codePage, label = '+ NOP') {
 /**
  * The NOP list with the pending edits (NOP browser, FR-023): changed NOPs with their new text
  * and `state: 'changed'`, deleted ones with `state: 'deleted'` (still listed, with their text),
- * added ones (`state: 'added'`, no offset) where they go. Every row has `id` (field row or key),
+ * added ones (`state: 'added'`, no offset) where they go, NOPs moved from the start of a removed
+ * document (`state: 'moved'`) where they go instead of where they were. Every row has `id` (field row or key),
  * and `before` (the text in the file) when changed or deleted.
  * @param {object[]} nops NOPs of the file (meta/nop.js readNops).
  * @param {import('./session.js').EditSession} session Session.
@@ -357,8 +360,13 @@ export async function addNop(ctx, place, text, codePage, label = '+ NOP') {
 export async function editedNops(nops, session, override) {
   const edits = nopEdits(session);
   const { inserts, rows } = session.fold();
+  const present = (key, a) => (inserts.get(a.after)?.findIndex((x) => x.key === key) ?? -1);
+  // NOPs of removed documents that moved to a kept one are listed once, where they go now.
+  const moved = new Set();
+  for (const [key, a] of edits.added) if (a?.carried && present(key, a) >= 0) moved.add(a.from);
   const out = [];
   for (const n of nops) {
+    if (moved.has(n.index) && rows.get(n.index)?.op === 'remove') continue;
     // A NOP in a removed page or document is deleted too.
     const e = rows.get(n.index)?.op === 'remove' ? null : edits.rows.get(n.index);
     if (e === undefined) out.push({ ...n, id: n.index, sortKey: [n.index, 0] });
@@ -373,15 +381,86 @@ export async function editedNops(nops, session, override) {
   }
   for (const [key, a] of edits.added) {
     if (!a) continue;
-    const position = inserts.get(a.after)?.findIndex((x) => x.key === key) ?? -1;
+    const position = present(key, a);
     if (position < 0) continue;
     const codePage = override ?? a.codePage;
     out.push({
       id: key, index: null, offset: null, ownerRef: null, pageNumber: a.pageNumber, rawBytes: a.data, fileCodePage: null,
-      codePage, text: await decodePrintable(codePage, a.data), isisTag: isIsisTag(a.data), state: 'added', sortKey: [a.after, 1 + position],
+      codePage, text: await decodePrintable(codePage, a.data), isisTag: isIsisTag(a.data), state: a.carried ? 'moved' : 'added', sortKey: [a.after, 1 + position],
     });
   }
   out.sort((x, y) => x.sortKey[0] - y.sortKey[0] || x.sortKey[1] - y.sortKey[1]);
   for (const r of out) delete r.sortKey;
   return out;
+}
+
+/**
+ * The NOPs at the start of a document (its own fields before its first page or page group, such
+ * as the generator notes Papyrus DocEXEC writes there).
+ * @param {object} index Field index.
+ * @param {number} bdt BDT row.
+ * @returns {number[]} NOP rows.
+ */
+function leadingNops(index, bdt) {
+  const end = index.end[bdt] >= 0 ? index.end[bdt] : index.count;
+  const out = [];
+  for (let r = lastSegment(index, bdt) + 1; r < end; r++) {
+    if (index.parent[r] !== bdt) continue;
+    if (index.id[r] === BPG || index.id[r] === BNG) break;
+    if (index.id[r] === NOP) out.push(r);
+  }
+  return out;
+}
+
+/**
+ * The NOPs at the start of removed documents that move to the start of the next document the copy
+ * keeps (maintainer decision 2026-12-16: notes about the whole file, e.g. which program wrote it,
+ * stay with the file). Only the first removed document (in file order) gives its own NOPs, so
+ * several removed documents do not pile up copies; NOPs moved before into a document removed now
+ * move on. A NOP the target already starts with is not repeated, a deleted one not moved.
+ * @param {object} ctx Context ({file, session}; `nopOverride`: code page chosen for NOPs).
+ * @param {number[]} docs BDT rows removed now.
+ * @param {(row: number) => boolean} gone Rows removed before or now.
+ * @returns {Promise<{ops: object[], nops: object[]}>} Inserts and their NOP edit data.
+ */
+export async function carriedNops(ctx, docs, gone) {
+  const { file, session } = ctx;
+  const { index } = file;
+  const none = { ops: [], nops: [] };
+  if (!docs.length) return none;
+  const sorted = [...docs].sort((a, b) => a - b);
+  const source = sorted[0];
+  const all = documentRows(index);
+  const target = all.find((d) => d > source && !gone(d)) ?? all.findLast((d) => d < source && !gone(d));
+  if (target === undefined) return none;
+  const edits = nopEdits(session);
+  const { inserts } = session.fold();
+  // Each with the row of the NOP it was in the file (the NOP browser lists it as moved there).
+  const fields = [];
+  for (const r of leadingNops(index, source)) {
+    const e = edits.rows.get(r);
+    if (e === null) continue;
+    fields.push({ from: r, bytes: e ? structuredField(NOP, e.data) : Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r])) });
+  }
+  // Moved before into a document that goes now.
+  const starts = new Set(sorted.map((d) => lastSegment(index, d)));
+  for (const [key, a] of edits.added) {
+    if (!a?.carried || !starts.has(a.after) || !inserts.get(a.after)?.some((x) => x.key === key)) continue;
+    fields.push({ from: a.from, bytes: structuredField(NOP, a.data) });
+  }
+  const have = [];
+  for (const r of leadingNops(index, target)) have.push(await fieldData(file, r));
+  const same = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
+  const ops = [];
+  const nops = [];
+  const after = lastSegment(index, target);
+  const codePage = ctx.nopOverride || DEFAULT_CODE_PAGE;
+  for (const { from, bytes } of fields) {
+    const data = bytes.subarray(1 + INTRODUCER);
+    if (have.some((h) => same(h, data))) continue;
+    const key = session.newKey();
+    ops.push({ op: 'insert', after, key, bytes, ...(ops.length ? { afterKey: ops.at(-1).key } : { first: true }) });
+    nops.push({ key, text: await decodePrintable(codePage, data), codePage, data, add: { after, pageNumber: null, carried: true, from } });
+  }
+  return { ops, nops };
 }

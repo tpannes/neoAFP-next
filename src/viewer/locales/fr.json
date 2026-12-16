@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Suppr",
     "nopEdit.keys": "En mode édition : F2 modifie le texte de la ligne sélectionnée, Suppr supprime le NOP, Entrée ouvre sa page.",
     "nopEdit.added": "Ajouté",
+    "nopEdit.moved": "Déplacé : se trouvait au début d’un document supprimé",
     "nopEdit.was": "Avant : {value}",
     "nopEdit.state.changed": "modifié",
     "nopEdit.state.deleted": "supprimé",

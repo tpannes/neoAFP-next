@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Delete",
     "nopEdit.keys": "編集モード: F2 で選択した行のテキストを編集、Delete で NOP を削除、Enter でそのページを開きます。",
     "nopEdit.added": "追加",
+    "nopEdit.moved": "移動済み: 削除された文書の先頭にありました",
     "nopEdit.was": "変更前: {value}",
     "nopEdit.state.changed": "変更",
     "nopEdit.state.deleted": "削除",

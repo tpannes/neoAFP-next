@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Delete",
     "nopEdit.keys": "编辑模式下：F2 编辑所选行的文本，Delete 删除该 NOP，Enter 打开其所在页。",
     "nopEdit.added": "已添加",
+    "nopEdit.moved": "已移动：原位于已删除文档的开头",
     "nopEdit.was": "之前：{value}",
     "nopEdit.state.changed": "已更改",
     "nopEdit.state.deleted": "已删除",

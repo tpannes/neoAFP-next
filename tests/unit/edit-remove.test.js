@@ -306,3 +306,35 @@ test('a resource group left empty by the resources left out goes as well', async
   assert.equal(list.filter((x) => x === ID.BRS).length, 1, 'S1KEEP stays in its group');
   assert.equal(list.filter((x) => x === 'D3A9C6').length, 1, 'with one End Resource Group');
 });
+
+test('NOPs at the start of a removed document move to the next document the copy keeps', async () => {
+  const note = (text) => nop(text);
+  const nopTexts = async (w, fileId) => (await w.getNops(fileId)).filter((n) => n.state !== 'deleted').map((n) => n.text);
+  // Generator notes before the first page of DOC1 (as Papyrus DocEXEC writes them), one NOP in its page.
+  const data = bytes(
+    documentOf('DOC00001', note('DOCEXEC V5'), note('COMPILED'), imm('MAP1'), page('PAGE0001', note('IN PAGE'))),
+    documentOf('DOC00002', page('PAGE0002')),
+    documentOf('DOC00003', note('COMPILED'), page('PAGE0003')));
+  const { ws, id } = await open(data);
+  await ws.removeDocuments(id, [1]);
+  // The NOP browser lists them once, as moved, where they go; the NOP of the page as deleted.
+  const listed = (await ws.getNops(id)).map((n) => [n.text, n.state ?? '']);
+  assert.deepEqual(listed, [['IN PAGE', 'deleted'], ['DOCEXEC V5', 'moved'], ['COMPILED', 'moved'], ['COMPILED', '']]);
+  let copy = await reopen(ws, id);
+  assert.deepEqual(await nopTexts(copy.ws, copy.id), ['DOCEXEC V5', 'COMPILED', 'COMPILED']);
+  assert.deepEqual(ids(copy.bytes).slice(0, 3), [ID.BDT, ID.NOP, ID.NOP], 'right after Begin Document of DOC2');
+  // Removing DOC2 as well: they move on to DOC3, without repeating the note DOC3 has.
+  await ws.removeDocuments(id, [2]);
+  copy = await reopen(ws, id);
+  assert.deepEqual(await nopTexts(copy.ws, copy.id), ['DOCEXEC V5', 'COMPILED']);
+  // A moved NOP deleted: listed deleted where it was again.
+  const movedRow = (await ws.getNops(id)).find((n) => n.state === 'moved' && n.text === 'DOCEXEC V5');
+  await ws.deleteNops(id, [movedRow.id]);
+  assert.deepEqual((await ws.getNops(id)).filter((n) => n.text === 'DOCEXEC V5').map((n) => n.state), ['deleted']);
+  await ws.undo(id);
+  // Undo brings back where they were.
+  await ws.undo(id);
+  await ws.undo(id);
+  copy = await reopen(ws, id);
+  assert.deepEqual(await nopTexts(copy.ws, copy.id), ['DOCEXEC V5', 'COMPILED', 'IN PAGE', 'COMPILED']);
+});

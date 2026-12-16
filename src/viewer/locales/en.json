@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Delete",
     "nopEdit.keys": "In edit mode: F2 edits the text of the selected row, Delete deletes the NOP, Enter opens its page.",
     "nopEdit.added": "Added",
+    "nopEdit.moved": "Moved: was at the start of a removed document",
     "nopEdit.was": "Before: {value}",
     "nopEdit.state.changed": "changed",
     "nopEdit.state.deleted": "deleted",

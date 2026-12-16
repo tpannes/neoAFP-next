@@ -854,6 +854,7 @@
     "nopEdit.deleteKey": "Delete",
     "nopEdit.keys": "In de bewerkingsmodus: F2 bewerkt de tekst van de geselecteerde rij, Delete verwijdert de NOP, Enter opent de pagina.",
     "nopEdit.added": "Toegevoegd",
+    "nopEdit.moved": "Verplaatst: stond aan het begin van een verwijderd document",
     "nopEdit.was": "Eerder: {value}",
     "nopEdit.state.changed": "gewijzigd",
     "nopEdit.state.deleted": "verwijderd",
