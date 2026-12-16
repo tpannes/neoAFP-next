@@ -53,7 +53,7 @@ import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
 import { planTaggingUpdates, withTaggingUpdates } from './edit/afp-tagging.js';
 import { checkCopy, verifyIndex } from './edit/check.js';
-import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
+import { tleEdits, cellTles, applyTleChange, restoreTles, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
@@ -1771,6 +1771,22 @@ export class Workspace {
       }
     }
     return null;
+  }
+
+  /**
+   * Brings deleted TLEs back as one change, with their values in the file.
+   * @param {string} fileId File id.
+   * @param {string[]} ids TLE ids ("t<number>", getTleOfField or getTleCell).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async restoreTles(fileId, ids, label = 'TLE') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const touched = await restoreTles(ctx, ids, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**

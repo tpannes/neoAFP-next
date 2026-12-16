@@ -624,6 +624,8 @@
     "structure.actions": "Modifier le champ sélectionné",
     "structure.action.edit": "Modifier",
     "structure.action.delete": "Supprimer",
+    "structure.action.empty": "Vider",
+    "structure.action.restore": "Restaurer",
     "structure.editTleTitle": "Modifier le TLE {name}",
     "structure.edited": "Modifié.",
     "structure.edit.added": "ajouté",

@@ -22,7 +22,8 @@
  * (changed TLE values and NOP texts, added fields where they go, deleted, deactivated and changed
  * fields marked; details and bytes of a changed or added field are its new ones), and a bar
  * above the details offers what can be done with the selected field: edit or delete a TLE or a
- * NOP, deactivate (make NOPs of), delete or activate again a page element it starts. F2 edits,
+ * NOP (a TLE also emptied, and brought back after it was deleted), deactivate (make NOPs of),
+ * delete or activate again a page element it starts. F2 edits,
  * Delete deletes the selected field. Each edit emits `structureedit` (detail: { message,
  * content }) after it is done; `refresh()` reads the tree again keeping open branches.
  *
@@ -384,13 +385,18 @@ export class StructureView extends HTMLElement {
       buttons.push(button);
       return run;
     };
-    if (this.editing && node?.type === 'field' && node.edit !== 'deleted') {
+    // A TLE deleted on its own can be brought back; other deleted fields offer nothing.
+    if (this.editing && node?.type === 'field' && node.tle && node.edit === 'deleted') {
+      const tle = await this.client.call('getTleOfField', this.fileId, { row: node.row, key: node.key ?? null }).catch(() => null);
+      if (tle?.value === null) add('undo', 'structure.action.restore', () => this.#act('restoreTles', [[tle.id], `TLE ${tle.name} ↺`]), `TLE ${tle.name}`);
+    } else if (this.editing && node?.type === 'field' && node.edit !== 'deleted') {
       const id = this.fileId;
       const target = { row: node.row, key: node.key ?? null };
       if (node.tle) {
         const tle = await this.client.call('getTleOfField', id, target).catch(() => null);
         if (tle && tle.value !== null) {
           list.edit = add('edit', 'structure.action.edit', () => this.#editTle(tle), `TLE ${tle.name}`);
+          if (tle.value !== '') add('eraser', 'structure.action.empty', () => this.#act('setTleValues', [[{ id: tle.id, value: '' }], `TLE ${tle.name}: ""`]), `TLE ${tle.name}`);
           list.remove = add('trash', 'structure.action.delete', () => this.#act('setTleValues', [[{ id: tle.id, value: null }], `TLE ${tle.name} ✕`]), `TLE ${tle.name}`);
         }
       } else if (node.nop !== undefined && node.nop !== null) {

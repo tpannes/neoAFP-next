@@ -440,13 +440,15 @@ export async function carriedNops(ctx, docs, gone) {
   for (const r of leadingNops(index, source)) {
     const e = edits.rows.get(r);
     if (e === null) continue;
-    fields.push({ from: r, bytes: e ? structuredField(NOP, e.data) : Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r])) });
+    const bytes = e ? structuredField(NOP, e.data) : Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r]));
+    // The code page it is shown in: chosen for it when edited, else detected (EBCDIC or ASCII text).
+    fields.push({ from: r, bytes, codePage: e?.codePage ?? await shownCodePage({ file }, edits, r) });
   }
   // Moved before into a document that goes now.
   const starts = new Set(sorted.map((d) => lastSegment(index, d)));
   for (const [key, a] of edits.added) {
     if (!a?.carried || !starts.has(a.after) || !inserts.get(a.after)?.some((x) => x.key === key)) continue;
-    fields.push({ from: a.from, bytes: structuredField(NOP, a.data) });
+    fields.push({ from: a.from, bytes: structuredField(NOP, a.data), codePage: a.codePage });
   }
   const have = [];
   for (const r of leadingNops(index, target)) have.push(await fieldData(file, r));
@@ -454,8 +456,8 @@ export async function carriedNops(ctx, docs, gone) {
   const ops = [];
   const nops = [];
   const after = lastSegment(index, target);
-  const codePage = ctx.nopOverride || DEFAULT_CODE_PAGE;
-  for (const { from, bytes } of fields) {
+  for (const { from, bytes, codePage: detected } of fields) {
+    const codePage = ctx.nopOverride || detected || DEFAULT_CODE_PAGE;
     const data = bytes.subarray(1 + INTRODUCER);
     if (have.some((h) => same(h, data))) continue;
     const key = session.newKey();

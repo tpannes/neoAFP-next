@@ -585,6 +585,38 @@ export async function applyTleChange(ctx, kind, label, sets, adds = []) {
 }
 
 /**
+ * Brings deleted TLEs of the file back as one change, with the value and bytes they have in the
+ * file (a deleted TLE's id stays refused for setting a value, finding 11: bringing it back is
+ * asked for on its own). TLEs that are not deleted are skipped.
+ * @param {object} ctx Context.
+ * @param {string[]} ids TLEs ("t<number>").
+ * @param {string} label Short description.
+ * @returns {Promise<number>} Number of TLEs brought back.
+ * @throws {NotAllowedError} Reason `unknownTle`.
+ */
+export async function restoreTles(ctx, ids, label) {
+  const edits = tleEdits(ctx.session);
+  const tles = [];
+  const ops = [];
+  const rows = new Set();
+  for (const id of new Set(ids)) {
+    if (!/^t(0|[1-9]\d*)$/.test(id) || Number(id.slice(1)) >= ctx.store.count) throw new NotAllowedError(`no TLE ${id}`, 'unknownTle');
+    const i = Number(id.slice(1));
+    if (edits.values.get(i) !== null) continue;
+    const row = ctx.store.row[i];
+    const { index, byteSource } = ctx.file;
+    ops.push({ op: 'replace', row, bytes: Uint8Array.from(await byteSource.read(index.offset[row], index.length[row])) });
+    tles.push({ i, value: (ctx.table.rawAt ?? ctx.table.decodeAt)(ctx.store, i).value });
+    rows.add(ctx.table.rowOfTle[i]);
+  }
+  if (!tles.length) return 0;
+  if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
+  ctx.session.apply({ kind: 'tle.restore', label, ops, data: { tles } });
+  ctx.table.applyEdits(tleEdits(ctx.session), rows);
+  return tles.length;
+}
+
+/**
  * Sets one value for an attribute in many rows (FR-011): each TLE of that name in a row gets the
  * value; rows without one get a new TLE.
  * @param {object} ctx Context.

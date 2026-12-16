@@ -624,6 +624,8 @@
     "structure.actions": "選択したフィールドの編集",
     "structure.action.edit": "編集",
     "structure.action.delete": "削除",
+    "structure.action.empty": "空にする",
+    "structure.action.restore": "元に戻す",
     "structure.editTleTitle": "TLE {name} を変更",
     "structure.edited": "変更しました。",
     "structure.edit.added": "追加",

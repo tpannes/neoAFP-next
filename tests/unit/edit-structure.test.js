@@ -107,3 +107,24 @@ test('a field leads to the page element it starts; deactivating and activating m
   await ws.activateContent(id, 1, [bpt.row]);
   assert.equal((await pageNodes(ws, id)).find((n) => n.row === bpt.row).edit, undefined, 'bytes put back are no change');
 });
+
+test('a TLE can be emptied, and brought back after it was deleted, with its value in the file', async () => {
+  const { ws, id } = await open(sample());
+  const node = async () => (await pageNodes(ws, id)).find((n) => n.shortName === 'TLE');
+  const { row } = await node();
+  const t = await ws.getTleOfField(id, { row });
+  await ws.setTleValues(id, [{ id: t.id, value: '' }]);
+  assert.deepEqual([(await node()).tle.value, (await node()).edit], ['', 'changed']);
+  await ws.setTleValues(id, [{ id: t.id, value: null }]);
+  assert.equal((await ws.getTleOfField(id, { row })).value, null);
+  assert.equal((await node()).edit, 'deleted');
+  // A value cannot bring it back (test report 4 finding 11); restoring does.
+  await assert.rejects(ws.setTleValues(id, [{ id: t.id, value: 'X' }]), (e) => e.reason === 'unknownTle');
+  const r = await ws.restoreTles(id, [t.id], 'back');
+  assert.equal(r.touched, 1);
+  assert.deepEqual([(await node()).tle.value, (await node()).edit], ['A-1', undefined]);
+  assert.equal((await ws.getTleOfField(id, { row })).value, 'A-1');
+  assert.equal((await ws.restoreTles(id, [t.id])).touched, 0, 'not deleted: skipped');
+  await ws.undo(id);
+  assert.equal((await node()).edit, 'deleted');
+});

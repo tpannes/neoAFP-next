@@ -624,6 +624,8 @@
     "structure.actions": "编辑所选字段",
     "structure.action.edit": "编辑",
     "structure.action.delete": "删除",
+    "structure.action.empty": "清空",
+    "structure.action.restore": "恢复",
     "structure.editTleTitle": "更改 TLE {name}",
     "structure.edited": "已更改。",
     "structure.edit.added": "已添加",
