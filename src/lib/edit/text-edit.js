@@ -66,10 +66,20 @@ export function textPieces(d) {
       break;
     }
     const base = type & 0xfe;
+    chained = (type & 0x01) === 1;
+    if (base === 0x6a) {
+      // UCT: CTLNGTH bytes of code points follow (parameter bytes 2–3) and end the chain; they
+      // are no text neoAFP edits and never hold a control sequence (PTOCA "Unicode Complex Text").
+      const payload = length >= 6 ? (d[i + 4] << 8) | d[i + 5] : 0;
+      const end = Math.min(d.length, i + length + payload);
+      out.push({ kind: 'other', start: i, end });
+      chained = false;
+      i = end;
+      continue;
+    }
     if (base === 0xda) out.push({ kind: 'trn', start: i + 2, end: i + length, head: i, type });
     else if (base === 0xee) out.push({ kind: 'repeat', start: i + 2, end: i + length, head: i, type });
     else out.push({ kind: 'other', start: i, end: i + length });
-    chained = (type & 0x01) === 1;
     i += length;
   }
   return out;
@@ -164,23 +174,31 @@ function doubleByte(font) {
 }
 
 /**
- * Encodes text with a font (FR-046).
+ * Encodes text with a font (FR-046): through the font's own byte encoding (TrueType/OpenType
+ * fonts in UTF-8 or UTF-16BE, a character the font and its linked fonts have no glyph for is
+ * missing), else through its code page, one or two bytes per character.
  * @param {object} font Font handle (render/fonts.js) with `encode`, `split` and `glyph`.
  * @param {string} text Text.
  * @returns {Uint8Array} Bytes.
  * @throws {Error} Code `notEncodable` with the characters the font lacks (`chars`).
  */
 export function encodeWithFont(font, text) {
-  const two = doubleByte(font);
+  const two = font.encodeBytes ? false : doubleByte(font);
   const out = [];
   const missing = [];
   for (const ch of text) {
-    const code = font.encode(ch);
-    if (code === null || code === undefined || (!two && code > 0xff)) {
+    let bytes = null;
+    if (font.encodeBytes) {
+      bytes = font.encodeBytes(ch);
+    } else {
+      const code = font.encode(ch);
+      if (code !== null && code !== undefined && code <= (two ? 0xffff : 0xff)) bytes = two ? [code >> 8, code & 0xff] : [code];
+    }
+    if (!bytes) {
       if (!missing.includes(ch)) missing.push(ch);
       continue;
     }
-    if (two) out.push(code >> 8, code & 0xff); else out.push(code);
+    out.push(...bytes);
   }
   if (missing.length) {
     throw Object.assign(new Error(`the font lacks ${missing.join(' ')}`), { code: 'notEncodable', char: missing.join(' '), chars: missing, codePage: font.descriptor?.name ?? '' });
@@ -243,7 +261,7 @@ export async function findPiece(file, item, charIndex, fontOf) {
  * @param {string} label Text for the change list.
  * @returns {Promise<{start: number, end: number}|null>} Byte range the new text takes in the field
  *   data (with the heads of split TRNs), or null when the text is unchanged.
- * @throws {NotAllowedError|TooLongError|Error} `unknownPiece`, `tooLong`, `notEncodable`.
+ * @throws {NotAllowedError|TooLongError|Error} `unknownPiece`, `contentGone`, `tooLong`, `notEncodable`.
  */
 export async function setText(ctx, target, text, font, label) {
   const { file } = ctx;
@@ -251,6 +269,12 @@ export async function setText(ctx, target, text, font, label) {
   const d = await fieldData(file, target.field);
   const piece = textPieces(d).find((p) => p.start === target.start && p.end === target.end && p.kind !== 'other');
   if (!piece || index.id[target.field] !== PTX) throw new NotAllowedError('the text has changed meanwhile', 'unknownPiece');
+  // Deleted or deactivated text (its PTX left out or made a NOP) is not written again (test
+  // report on 3.0.0-beta.12 F-03).
+  const now = ctx.session.fold().rows.get(target.field);
+  if (now?.op === 'remove' || (now?.bytes && now.bytes[4] === 0xee && now.bytes[5] === 0xee)) {
+    throw new NotAllowedError('the text is deleted or deactivated', 'contentGone');
+  }
   const bytes = encodeWithFont(font, text);
   const old = d.subarray(piece.start, piece.end);
   if (bytes.length === old.length && bytes.every((b, k) => b === old[k])) return null;
@@ -262,7 +286,7 @@ export async function setText(ctx, target, text, font, label) {
   const room = MAX_FIELD_LENGTH - (index.header[target.field] - 1);
   // Longer than one field: split into Presentation Text Data fields that follow each other
   // (FR-048), at places where no control sequence chain runs.
-  const chunks = data.length > room ? splitText(data, room, doubleByte(font)) : [data];
+  const chunks = data.length > room ? splitText(data, room) : [data];
   const head = await file.byteSource.read(index.offset[target.field], index.header[target.field]);
   const fields = chunks.map((chunk) => {
     const out = new Uint8Array(head.length + chunk.length);
@@ -295,7 +319,7 @@ export async function setText(ctx, target, text, font, label) {
  * @param {number} field PTX row.
  * @returns {string[]} Keys.
  */
-function splitKeys(session, field) {
+export function splitKeys(session, field) {
   for (let k = session.changes.length - 1; k >= 0; k--) {
     const t = session.changes[k].data?.text?.find((x) => x.field === field);
     if (t) return t.keys ?? [];
@@ -306,18 +330,24 @@ function splitKeys(session, field) {
 /**
  * Splits Presentation Text Data into parts of at most `room` bytes at places where no control
  * sequence chain runs: before an escape sequence (X'2BD3') that starts a chain, or between
- * free-standing code points (whole characters).
+ * free-standing code points. Which font such code points are in is not known here, so a place
+ * in them must be a character boundary in every encoding: an even distance from the run's start
+ * (two-byte fonts), not before a UTF-8 continuation byte, and not before a UTF-16 low surrogate.
  * @param {Uint8Array} d Data.
  * @param {number} room Largest part.
- * @param {boolean} twoBytes Characters of two bytes.
  * @returns {Uint8Array[]} Parts.
  * @throws {TooLongError} If a chain is longer than one field holds.
  */
-export function splitText(d, room, twoBytes = false) {
+export function splitText(d, room) {
   const cuts = new Set([d.length]);
   for (const p of textPieces(d)) {
     if (p.kind === 'other' && d[p.start] === 0x2b && d[p.start + 1] === 0xd3) cuts.add(p.start);
-    if (p.kind === 'codePoints') for (let k = p.start; k < p.end; k += twoBytes ? 2 : 1) cuts.add(k);
+    if (p.kind === 'codePoints') {
+      cuts.add(p.start);
+      for (let k = p.start + 2; k < p.end; k += 2) {
+        if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
+      }
+    }
   }
   const places = [...cuts].sort((a, b) => a - b);
   const parts = [];

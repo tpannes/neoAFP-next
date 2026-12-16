@@ -30,6 +30,7 @@ import { detectNopCodePage, isIsisTag } from '../meta/nop.js';
 import { decodePrintable, DEFAULT_CODE_PAGE } from '../meta/hex.js';
 import { enclosingPage } from '../meta/owner.js';
 import { lastSegment } from '../modca/field-index.js';
+import { documentRows } from './remove.js';
 import { fieldData } from '../modca/access.js';
 
 const NOP = 0xd3eeee;
@@ -304,7 +305,9 @@ function placeOf(ctx, edits, place) {
       if (!Number.isInteger(place.documentStart) || pageRow === undefined) throw new NotAllowedError(`no page ${place.documentStart}`, 'unknownPage');
       for (let r = pageRow; r >= 0; r = index.parent[r]) if (index.id[r] === BDT) begin = r;
     } else {
-      for (let r = 0; r < index.count && begin < 0; r++) if (index.id[r] === BDT) begin = r;
+      // The first document of the page sequence, not one kept in a resource group (test report
+      // on 3.0.0-beta.12 F-09).
+      begin = documentRows(index)[0] ?? -1;
     }
     if (begin < 0) throw new NotAllowedError('the file has no document', 'noDocument');
     if (removedRow(ctx, begin)) throw new NotAllowedError('the document is removed', 'removedPlace');

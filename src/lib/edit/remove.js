@@ -25,14 +25,18 @@ import { lastSegment } from '../modca/field-index.js';
 import { isContinuation } from '../meta/owner.js';
 import { NotAllowedError, tleEdits } from './tle-edit.js';
 import { indexTargets } from './doc-index.js';
-import { decodeIncludePage } from '../render/include-page.js';
+import { decodeIncludePage, findIncludedPage } from '../render/include-page.js';
+import { documentOfIndex } from '../modca/index-target.js';
 import { encodeText } from '../codepages/encode.js';
+import { insertGone } from './session.js';
 
 const BDT = 0xd3a8a8;
 const BNG = 0xd3a8ad;
 const BPG = 0xd3a8af;
 const BRG = 0xd3a8c6;
 const BRS = 0xd3a8ce;
+/** Begin Document Index. */
+const BDI = 0xd3a8a7;
 const IMM = 0xd3abcc;
 const LLE = 0xd3b490;
 /** Begin Resource Environment Group. */
@@ -90,7 +94,14 @@ export function documentRows(index) {
  * @returns {(row: number) => boolean} True for a removed row.
  */
 function removedTest(state) {
-  const ranges = [...(state.ranges ?? [])].sort((a, b) => a[0] - b[0]);
+  // Overlapping ranges joined first: a document's range encloses ranges of its pages removed
+  // before, and the binary search needs disjoint ranges (re-review on 3.0.0-beta.12, 01).
+  const ranges = [];
+  for (const [from, to] of [...(state.ranges ?? [])].sort((a, b) => a[0] - b[0])) {
+    const last = ranges.at(-1);
+    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+    else ranges.push([from, to]);
+  }
   return (row) => {
     let lo = 0;
     let hi = ranges.length - 1;
@@ -131,21 +142,29 @@ export function removedDocuments(file, state) {
 }
 
 /**
- * The pages Include Page fields of the kept file refer to (FR-035): by name, or by document and
- * position.
+ * The pages Include Page fields of the kept file refer to (FR-035): found as the renderer finds
+ * them (findIncludedPage: a document of a resource group by its replacing name or token, the page
+ * by offset or name), so a page of another document with the same names is not taken for it
+ * (re-review on 3.0.0-beta.12, 06). An IPG that finds no page there holds the pages of the
+ * file's documents it names, by name or by document and position, as before.
  * @param {object} file File record.
  * @param {(row: number) => boolean} removed Removed rows.
  * @returns {Promise<Set<number>>} Begin Page rows.
  */
 async function includedPages(file, removed) {
   const { index } = file;
-  const targets = [];
-  for (let r = 0; r < index.count; r++) if (index.id[r] === IPG && !removed(r)) targets.push(decodeIncludePage(await fieldData(file, r)));
   const out = new Set();
+  const targets = [];
+  for (let r = 0; r < index.count; r++) {
+    if (index.id[r] !== IPG || removed(r)) continue;
+    const ipg = decodeIncludePage(await fieldData(file, r));
+    const page = await findIncludedPage(file, ipg, r);
+    if (page !== null && page !== undefined) out.add(page);
+    else targets.push(ipg);
+  }
   if (!targets.length) return out;
-  const docs = documentRows(index);
   const nameOf = async (row) => ebcdicName(await fieldData(file, row), 0, 8);
-  for (const bdt of docs) {
+  for (const bdt of documentRows(index)) {
     const docName = await nameOf(bdt);
     const end = endOf(index, bdt);
     const pages = index.pages.filter((p) => p > bdt && p < end);
@@ -239,7 +258,10 @@ export async function removePages(ctx, pageNumbers, label) {
   }
   if (!rows.length) return 0;
   if (index.pages.every((p) => removed(p) || rows.includes(p))) throw new NotAllowedError('the last page cannot be removed', 'lastPage');
-  const included = await includedPages(file, removed);
+  // Include Page fields on pages removed with these do not hold them (test report on
+  // 3.0.0-beta.12 F-10).
+  const goingNow = rows.map((p) => [p, endOf(index, p)]);
+  const included = await includedPages(file, (r) => removed(r) || goingNow.some(([a, b]) => r >= a && r <= b));
   const hit = rows.find((r) => included.has(r));
   if (hit !== undefined) throw Object.assign(new NotAllowedError('an Include Page field refers to this page', 'includedPage'), { page: index.pages.indexOf(hit) + 1 });
   const ranges = await pageRanges(file, rows, removed);
@@ -283,6 +305,12 @@ export async function removeDocuments(ctx, documentNumbers, label) {
   const hit = index.pages.find((p) => inRemoved(p) && included.has(p));
   if (hit !== undefined) throw Object.assign(new NotAllowedError('an Include Page field refers to a page of this document', 'includedPage'), { page: index.pages.indexOf(hit) + 1 });
   for (const t of await indexTargets(file)) if (inRemoved(t.begin) && !inRemoved(t.row) && !removed(t.row)) ranges.push([t.row, lastSegment(index, t.row)]);
+  // A document index before its document (MO:DCA print file: BDI … EDI right before the BDT it
+  // indexes) goes with it, with its index TLEs (test report on 3.0.0-beta.12 F-05).
+  for (let bdi = 0; bdi < index.count; bdi++) {
+    if (index.id[bdi] !== BDI || removed(bdi) || inRemoved(bdi)) continue;
+    if (rows.includes(await documentOfIndex(file, bdi))) ranges.push([bdi, endOf(index, bdi)]);
+  }
   checkCurrent(ctx);
   const documents = rows.map((r) => all.indexOf(r) + 1);
   const tles = tlesIn(ctx, ranges);
@@ -335,7 +363,7 @@ function tlesIn(ctx, ranges) {
   const after = addedTlePlaces(ctx.session);
   for (const [key, a] of edits.added) {
     const row = after.get(key);
-    if (a.value !== null && row !== undefined && sorted.some(([from, to]) => row >= from && row < to)) out.push({ key, value: null });
+    if (a.value !== null && row !== undefined && insertGone(sorted, row, ctx.session.ownerOf)) out.push({ key, value: null });
   }
   return out;
 }
@@ -380,6 +408,9 @@ function checkCurrent(ctx) {
  * @returns {boolean} True for descriptors, maps, includes and the like.
  */
 function mayRefer(id) {
+  // A Begin Resource names the fonts linked to its font (FQN X'7E'; test report on
+  // 3.0.0-beta.12 F-07).
+  if (id === BRS) return true;
   const type = (id >> 8) & 0xff;
   return type !== 0xa8 && type !== 0xa9 && type !== 0xee && id !== NOP && id !== TLE;
 }
@@ -496,8 +527,26 @@ async function usedResources(file, resources, removed) {
  */
 export async function orphanResources(file, state, entries) {
   if (!state.ranges?.length || !entries.length) return [];
-  const { index } = file;
   const removed = removedTest(state);
+  const resources = await inlineResources(file, entries);
+  const before = await usedResources(file, resources, () => false);
+  const after = await usedResources(file, resources, removed);
+  const offered = resources
+    .filter((r, k) => before.has(k) && !after.has(k) && !r.formdef && !removed(r.from))
+    .map((r) => ({ id: r.entry.id, type: r.entry.type, name: r.entry.displayName ?? r.entry.name, from: r.from, to: r.to }));
+  // Not one a resource that stays anyway refers to (e.g. an overlay no page uses).
+  return removableResources(file, state, entries, offered);
+}
+
+/**
+ * The inline resources of the catalog entries with the rows they take and the forms their names
+ * appear in.
+ * @param {object} file File record.
+ * @param {object[]} entries Catalog entries of the file's inline resources.
+ * @returns {Promise<object[]>} Resources ({entry, beginRow, from, to, forms, formdef}).
+ */
+async function inlineResources(file, entries) {
+  const { index } = file;
   const resources = [];
   for (const e of entries) {
     const parent = index.parent[e.beginRow];
@@ -507,11 +556,48 @@ export async function orphanResources(file, state, entries) {
     if (index.id[from] === BRS) names.push(ebcdicName(await fieldData(file, from), 0, 8));
     resources.push({ entry: e, beginRow: e.beginRow, from, to, forms: await nameForms(names), formdef: e.type === 'formDefinition' });
   }
-  const before = await usedResources(file, resources, () => false);
-  const after = await usedResources(file, resources, removed);
-  return resources
-    .filter((r, k) => before.has(k) && !after.has(k) && !r.formdef && !removed(r.from))
-    .map((r) => ({ id: r.entry.id, type: r.entry.type, name: r.entry.displayName ?? r.entry.name, from: r.from, to: r.to }));
+  return resources;
+}
+
+/**
+ * Of the resources chosen to leave out, those no kept resource needs (FR-033): a resource that
+ * stays in the copy keeps the resources it refers to, also one that was offered (an overlay kept
+ * keeps its page segment; re-review on 3.0.0-beta.12, 05).
+ * @param {object} file File record.
+ * @param {{ranges?: [number, number][]}} state Folded state.
+ * @param {object[]} entries Catalog entries of the file's inline resources.
+ * @param {{id: string, from: number, to: number}[]} chosen Chosen orphan resources.
+ * @returns {Promise<{id: string, from: number, to: number}[]>} Those that may go.
+ */
+export async function removableResources(file, state, entries, chosen) {
+  if (!chosen.length) return chosen;
+  const resources = await inlineResources(file, entries);
+  const removed = removedTest(state);
+  const going = new Set(chosen.map((c) => c.id));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const goingNow = resources.filter((r) => going.has(r.entry.id));
+    const byPrefix = new Map();
+    goingNow.forEach((r) => {
+      for (const bytes of r.forms) {
+        if (bytes.length < 2) continue;
+        const key = (bytes[0] << 8) | bytes[1];
+        if (!byPrefix.has(key)) byPrefix.set(key, []);
+        byPrefix.get(key).push({ bytes, owner: r.entry.id });
+      }
+    });
+    for (const r of resources) {
+      if (going.has(r.entry.id) || removed(r.from)) continue;
+      for (let row = r.from; row <= r.to; row++) {
+        if (!mayRefer(file.index.id[row]) || removed(row)) continue;
+        scan(await fieldData(file, row), byPrefix, (id) => {
+          if (id !== r.entry.id && going.delete(id)) changed = true;
+        });
+      }
+    }
+  }
+  return chosen.filter((c) => going.has(c.id));
 }
 
 /**
@@ -531,7 +617,7 @@ export function emptiedResourceGroups(file, ranges) {
     let resources = 0;
     let kept = false;
     // The group's members: a Begin field with everything through its End, or a single field.
-    for (let r = g + 1; r < end && !kept; r = endOf(index, r) + 1) {
+    for (let r = lastSegment(index, g) + 1; r < end && !kept; r = endOf(index, r) + 1) {
       if (index.id[r] === BRS) {
         resources++;
         kept = !gone(r);

@@ -233,6 +233,7 @@ export class AfpViewer extends HTMLElement {
     const scroller = this.pages.scroller;
     if (!scroller) return;
     scroller.editingText = active;
+    if (this.pages.search) this.pages.search.editable = active;
     if (!active) scroller.closeTextInput?.();
   }
 
@@ -242,7 +243,7 @@ export class AfpViewer extends HTMLElement {
    * @param {{hit: object, item: object, charIndex: number, page: number}} detail From the page view.
    * @returns {Promise<void>} Resolves when the input is open.
    */
-  async #editText({ hit, item, charIndex, page }) {
+  async #editText({ hit, item, charIndex, page, returnTo = null }) {
     if (!this.doc || !this.app.editBar.active) return;
     const fileId = this.doc.id;
     let piece;
@@ -275,10 +276,11 @@ export class AfpViewer extends HTMLElement {
         this.app.setStatus(notes.join(' '));
         return true;
       } catch (e) {
-        this.app.setStatus(e?.code === 'notEncodable' ? t('textEdit.missing', { chars: (e.chars ?? [e.char]).join(' ') }) : errorText(e));
+        if (e?.code === 'notEncodable') this.app.setStatus(t('textEdit.missing', { chars: (e.chars ?? [e.char]).join(' ') }));
+        else this.app.setStatus(e?.code === 'notAllowed' && e.reason ? t(`textEdit.reason.${e.reason}`) : errorText(e));
         return false;
       }
-    });
+    }, returnTo);
   }
 
   /** Draws pages, thumbnails, the structure and the Content tab again after content edits. */
@@ -323,6 +325,7 @@ export class AfpViewer extends HTMLElement {
     });
     this.details.addEventListener('contentedit', (e) => this.#editContent(e.detail));
     this.pages.addEventListener('textedit', (e) => this.#editText(e.detail));
+    this.pages.addEventListener('textstatus', (e) => this.app.setStatus(e.detail));
     this.details.addEventListener('contentmark', (e) => {
       if (e.detail.rows) this.pages.goTo(e.detail.page, new Set(e.detail.rows));
       else this.pages.scroller?.setHighlight(e.detail.page, null);

@@ -47,7 +47,7 @@ import { sequentialReader } from './modca/access.js';
 import { hexRows, printable, DEFAULT_CODE_PAGE } from './meta/hex.js';
 import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tle.js';
 import { TleTable, pagesWithin } from './meta/tle-table.js';
-import { EditSession } from './edit/session.js';
+import { EditSession, applyRanges, insertOwner } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
@@ -57,8 +57,7 @@ import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, ap
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
-import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups } from './edit/remove.js';
-import { applyRanges } from './edit/session.js';
+import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources } from './edit/remove.js';
 import { pageContent, deleteContent, deactivateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
 import { marked as markedItem } from './render/highlight.js';
@@ -1366,7 +1365,11 @@ export class Workspace {
       }
       this.editSessions.delete(id);
     }
-    if (!this.editSessions.has(fileId)) this.editSessions.set(fileId, new EditSession(fileId));
+    if (!this.editSessions.has(fileId)) {
+      const session = new EditSession(fileId);
+      session.ownerOf = (after) => insertOwner(file.index, after);
+      this.editSessions.set(fileId, session);
+    }
     // Pending text changes are drawn: the renderer reads changed text fields through this (US6).
     file.dataOverlay ??= (row) => {
       const session = this.editSessions.get(fileId);
@@ -1522,14 +1525,16 @@ export class Workspace {
       let state = this.#session(fileId).fold();
       // Resources only removed parts used, which the user chose to leave out (FR-033).
       if (removeResources.length) {
-        const chosen = (await this.#orphans(file, state)).filter((o) => removeResources.includes(o.id));
+        const entries = this.catalog.list().filter((e) => e.origin === 'inline' && e.fileId === file.id);
+        const chosen = await removableResources(file, state, entries,
+          (await this.#orphans(file, state)).filter((o) => removeResources.includes(o.id)));
         if (chosen.length) {
           const inserts = new Map([...state.inserts].map(([k, v]) => [k, [...v]]));
           const left = chosen.map((o) => [o.from, o.to]);
           // A resource group with nothing left in it goes as well.
           left.push(...emptiedResourceGroups(file, [...state.ranges, ...left]));
           const next = { rows: new Map(state.rows), inserts, ranges: [...state.ranges, ...left] };
-          applyRanges(next, left);
+          applyRanges(next, left, this.#session(fileId).ownerOf);
           state = next;
         }
       }

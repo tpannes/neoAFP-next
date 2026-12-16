@@ -852,14 +852,41 @@ export class PageScroller extends HTMLElement {
   }
 
   /**
+   * A glyph run of a shown page as a double click on it would give it (`textedit`), for editing
+   * by keyboard.
+   * @param {number} index Row index.
+   * @param {number} page Page number.
+   * @param {number} itemIndex Item index on the page (as the search gives it).
+   * @param {number} charIndex Character in the run.
+   * @returns {{hit: object, item: object, charIndex: number}|null} Detail, or null if the row is
+   *   not shown or the item is no glyph run.
+   */
+  textAt(index, page, itemIndex, charIndex) {
+    const row = this.rows.get(index);
+    if (!row?.data) return null;
+    const sides = this.#sideModels(row.data);
+    const sideIndex = sides.findIndex((s) => s && !s.absent && (!s.model.pages || s.model.pages.includes(page)));
+    const side = sideIndex >= 0 ? sides[sideIndex] : null;
+    const frame = row.sides[sideIndex]?.frame;
+    if (!side || !frame) return null;
+    const { model } = side;
+    const item = model.items[itemIndex + (model.firstItem?.[page] ?? 0)];
+    if (item?.type !== 'glyphRun') return null;
+    const scale = frame.getBoundingClientRect().width / model.widthUnits;
+    return { hit: { row: index, side: sideIndex, frame, model, scale, tumble: Boolean(side.tumble), item, area: { pageNumber: page } }, item, charIndex };
+  }
+
+  /**
    * Opens an input over text of a page (US6): Enter confirms, Escape or leaving cancels.
    * @param {{frame: HTMLElement, model: object, scale: number, tumble: boolean}} hit Where (from `textedit`).
    * @param {{x: number, y: number, width: number, height: number}} box The text's box in page units.
    * @param {string} text Text to start with.
    * @param {(value: string) => Promise<boolean>} commit Called with the new text; true closes the input.
+   * @param {HTMLElement|null} [returnTo] Element that gets the focus back when the input closes
+   *   (opened by keyboard).
    * @returns {HTMLInputElement} The input.
    */
-  openTextInput(hit, box, text, commit) {
+  openTextInput(hit, box, text, commit, returnTo = null) {
     this.closeTextInput();
     const input = document.createElement('input');
     input.type = 'text';
@@ -900,6 +927,7 @@ export class PageScroller extends HTMLElement {
     input.addEventListener('blur', () => { if (!busy) setTimeout(() => { if (this.textInput === input && document.activeElement !== input) this.closeTextInput(); }, 0); });
     hit.frame.append(input);
     this.textInput = input;
+    this.textReturn = returnTo;
     this.selection.clear?.();
     input.focus();
     input.select();
@@ -909,8 +937,13 @@ export class PageScroller extends HTMLElement {
   /** Closes the text input, if one is open. */
   closeTextInput() {
     const input = this.textInput;
+    const back = this.textReturn;
     this.textInput = null;
+    this.textReturn = null;
+    const hadFocus = input && document.activeElement === input;
     input?.remove();
+    // Opened by keyboard: back where it came from (not when the user clicked elsewhere).
+    if (back?.isConnected && (hadFocus || document.activeElement === document.body)) back.focus();
   }
 
   /** Removes the outline and reports that the pointer left the pages. */

@@ -19,6 +19,7 @@ import { fieldData } from '../modca/access.js';
 import { ebcdicName } from '../modca/bytes.js';
 import { lastSegment } from '../modca/field-index.js';
 import { NotAllowedError } from './tle-edit.js';
+import { splitKeys } from './text-edit.js';
 
 const BPG = 0xd3a8af;
 const PTX = 0xd3ee9b;
@@ -178,7 +179,7 @@ export async function deleteContent(ctx, pageNumber, ids, label) {
   checkCurrent(ctx);
   ctx.session.apply({
     kind: 'content.delete', label,
-    ops: elements.map((e) => ({ op: 'removeRange', from: e.from, to: e.to })),
+    ops: [...elements.map((e) => ({ op: 'removeRange', from: e.from, to: e.to })), ...splitParts(ctx, elements)],
     data: { content: elements.map((e) => ({ id: e.id, state: 'deleted', from: e.from, to: e.to })), page: pageNumber },
   });
   return elements.length;
@@ -206,15 +207,37 @@ export async function deactivateContent(ctx, pageNumber, ids, label) {
       bytes[3] = 0xd3;
       bytes[4] = 0xee;
       bytes[5] = 0xee;
-      ops.push({ op: 'replace', row: r, bytes });
+      // Each NOP stands alone: no segmentation flag (test report on 3.0.0-beta.12 F-06). The
+      // same length keeps the padding after it, so all other bytes stay where they were.
+      bytes[6] &= ~0x20;
+      ops.push({ op: 'replace', row: r, bytes, keepGap: true });
     }
   }
+  ops.push(...splitParts(ctx, elements));
   checkCurrent(ctx);
   ctx.session.apply({
     kind: 'content.deactivate', label, ops,
     data: { content: elements.map((e) => ({ id: e.id, state: 'deactivated', from: e.from, to: e.to })), page: pageNumber },
   });
   return elements.length;
+}
+
+/**
+ * The PTX fields a text correction split off (inserted after a PTX of the elements, FR-048): they
+ * go with the element (test report on 3.0.0-beta.12 F-03).
+ * @param {object} ctx Context.
+ * @param {ContentElement[]} elements Elements.
+ * @returns {{op: 'removeInsert', key: string}[]} Operations.
+ */
+function splitParts(ctx, elements) {
+  const { index } = ctx.file;
+  const ops = [];
+  for (const e of elements) {
+    for (let r = e.from; r <= e.to; r++) {
+      if (index.id[r] === PTX) for (const key of splitKeys(ctx.session, r)) ops.push({ op: 'removeInsert', key });
+    }
+  }
+  return ops;
 }
 
 /**

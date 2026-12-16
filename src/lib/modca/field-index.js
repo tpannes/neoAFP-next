@@ -245,15 +245,18 @@ export async function buildFieldIndex(source, options = {}) {
 }
 
 /**
- * The last segment of a segmented Begin field (its later segments are its first children with
- * the same identifier, see buildFieldIndex); for any other field the field itself.
+ * The last segment of a segmented field: of a Begin field its first children with the same
+ * identifier (see buildFieldIndex), of any other field the fields with its identifier that
+ * follow it under the same parent (MO:DCA "Structured Field Segmentation"; test report on
+ * 3.0.0-beta.12 F-02). An unsegmented field is its own last segment.
  * @param {FieldIndex} index Field index.
  * @param {number} row Row of a field (the first segment).
  * @returns {number} Row of its last segment.
  */
 export function lastSegment(index, row) {
+  const own = isBegin(index.id[row]) ? row : index.parent[row];
   let r = row;
-  while ((index.flags[r] & 0x20) && r + 1 < index.count && index.parent[r + 1] === row && index.id[r + 1] === index.id[row]) r++;
+  while ((index.flags[r] & 0x20) && r + 1 < index.count && index.parent[r + 1] === own && index.id[r + 1] === index.id[row]) r++;
   return r;
 }
 

@@ -40,6 +40,7 @@ import { lastSegment, firstSegment } from '../modca/field-index.js';
 import { isWellFormed } from '../codepages/well-formed.js';
 import { decodeBeginName } from '../modca/structures.js';
 import { OID_METADATA } from '../objcontainer/object-types.js';
+import { insertGone } from './session.js';
 
 const TLE = 0xd3a090;
 const BAG = 0xd3a8c9;
@@ -613,7 +614,7 @@ export async function setTleColumn(ctx, rows, name, value) {
  * @returns {boolean} True if it would.
  */
 function inRemoved(ctx, after) {
-  return (ctx.session.fold().ranges ?? []).some(([from, to]) => after >= from && after < to);
+  return insertGone(ctx.session.fold().ranges ?? [], after, ctx.session.ownerOf);
 }
 
 /**

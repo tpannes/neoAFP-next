@@ -205,6 +205,8 @@ async function linkRefs(file, state, tleOwner) {
   for (let row = 0; row < index.count; row++) {
     if (index.id[row] !== LLE) continue;
     if (row > 0 && index.id[row - 1] === LLE && (index.flags[row - 1] & 0x20)) continue; // a later segment
+    // A link that leaves the copy itself names nothing there (re-review on 3.0.0-beta.12, 07).
+    if (gone(row)) continue;
     const d = await joinedData(file, row);
     const groups = [];
     // Link type and a reserved byte, then repeating groups: length (2), function, triplets.
@@ -252,7 +254,7 @@ async function linkRefs(file, state, tleOwner) {
       if (objectsGone) {
         const named = q.page !== null ? page : q.group !== null ? group : q.doc !== null ? doc : null;
         const what = q.page ?? q.group ?? q.doc;
-        if (named !== null && named >= 0 && gone(named) && !gone(row)) found.add(what);
+        if (named !== null && named >= 0 && gone(named)) found.add(what);
       }
       for (const x of deleted) {
         if (doc !== null && doc >= 0 && x.doc >= 0 && x.doc !== doc) continue;

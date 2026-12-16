@@ -237,7 +237,10 @@ export async function checkCopy(file, state) {
   }
   for (const [after, list] of state.inserts) {
     // Never between the segments of a segmented field (test report 4 finding 1).
-    if (index.flags[after] & 0x20) {
+    // A segmented field rewritten as one whole field (a Metadata Object re-split, test report on
+    // 3.0.0-beta.12 F-08) ends there.
+    const now = state.rows.get(after);
+    if ((now?.op === 'replace' ? now.bytes[6] : index.flags[after]) & 0x20) {
       out.push({ row: after, reason: 'structure' });
       continue;
     }

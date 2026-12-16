@@ -403,6 +403,12 @@ export class FontManager {
       split: text.split,
       // Text in UTF-16 or UTF-8: a character's code is its code point.
       encode: text.unicodeCodes ? (ch) => ch.codePointAt(0) : null,
+      // The bytes a character is written as (text correction, FR-046): UTF-8 or UTF-16BE (a
+      // surrogate pair beyond U+FFFF), null if neither the font nor a linked font has a glyph for
+      // it. Fonts with a code page on the MDR write through `encode` and `split`.
+      encodeBytes: text.unicodeCodes
+        ? (ch) => unicodeBytes(ch, Boolean(text.utf8), (cp) => metrics.cmap.has(cp) || linked.some((l) => l.metrics.cmap.has(cp)))
+        : null,
       glyph(code) {
         const unicode = text.unicode(code);
         const f = pick(unicode.codePointAt(0) ?? 0);
@@ -457,8 +463,8 @@ export class FontManager {
    * code page table of its CPGID), UTF-8, or by default UTF-16BE (surrogate pairs joined).
    * @param {{cpgid: number|null, codePageName: string|null, utf8: boolean}|null} enc Encoding.
    * @returns {Promise<{split: (bytes: Uint8Array) => {code: number, length: number}[],
-   *   unicode: (code: number) => string, unicodeCodes?: boolean}>} Splitter, code → text, and
-   *   whether codes are Unicode code points.
+   *   unicode: (code: number) => string, unicodeCodes?: boolean, utf8?: boolean}>} Splitter,
+   *   code → text, whether codes are Unicode code points, and whether they are UTF-8.
    */
   async #dataObjectEncoding(enc) {
     if (enc?.cpgid || enc?.codePageName) {
@@ -480,7 +486,7 @@ export class FontManager {
         };
       }
     }
-    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true };
+    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true, utf8: true };
     return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true };
   }
 }
@@ -536,6 +542,25 @@ export function codePageFlags(cp, entry, code) {
 export function cpgidFromName(name) {
   const m = /^T1(?:00|V1|B0|H0)(\d{4})$/i.exec((name ?? '').trim());
   return m ? Number(m[1]) : null;
+}
+
+/**
+ * The bytes a character is written as for a TrueType/OpenType font whose text is Unicode
+ * ("Using OpenType Fonts in an AFP System", Chapter 8): UTF-8, or UTF-16BE with a surrogate pair
+ * beyond U+FFFF (test report on 3.0.0-beta.12 F-01).
+ * @param {string} ch One character (one code point).
+ * @param {boolean} utf8 UTF-8, else UTF-16BE.
+ * @param {(cp: number) => boolean} hasGlyph Whether the font (or a linked font) has a glyph.
+ * @returns {Uint8Array|null} Bytes, or null without a glyph.
+ */
+export function unicodeBytes(ch, utf8, hasGlyph) {
+  const cp = ch.codePointAt(0);
+  if (cp === undefined || !hasGlyph(cp)) return null;
+  if (utf8) return new TextEncoder().encode(String.fromCodePoint(cp));
+  if (cp <= 0xffff) return Uint8Array.of(cp >> 8, cp & 0xff);
+  const hi = 0xd800 + ((cp - 0x10000) >> 10);
+  const lo = 0xdc00 + ((cp - 0x10000) & 0x3ff);
+  return Uint8Array.of(hi >> 8, hi & 0xff, lo >> 8, lo & 0xff);
 }
 
 /**

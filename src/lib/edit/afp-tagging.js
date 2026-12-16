@@ -85,12 +85,14 @@ function staysAs(index, ch, r, id) {
  * @param {number} id Field id.
  * @param {number} from First row counted.
  * @param {number} target Target row (stays in the copy).
+ * @param {boolean} [through] Count the fields of the kind inserted right after the target too
+ *   (the parts a text correction split it into, for an EndIndex; test report on 3.0.0-beta.12 F-08).
  * @returns {number} Count.
  */
-function fieldCount(index, ch, id, from, target) {
+function fieldCount(index, ch, id, from, target, through = false) {
   let n = 0;
   for (let r = from; r <= target; r++) if (staysAs(index, ch, r, id)) n++;
-  for (const [after, ids] of ch.inserted) if (after >= from && after < target) n += ids.filter((x) => x === id).length;
+  for (const [after, ids] of ch.inserted) if (after >= from && (after < target || (through && after === target))) n += ids.filter((x) => x === id).length;
   return n;
 }
 
@@ -165,14 +167,14 @@ async function tagUpdate(file, moRow, tag, ch) {
     for (let r = moRow + 1; r < range.from; r++) if (index.id[r] === BPG && firstSegment(index, r) === r && ch.removed.has(r)) gone++;
     if (gone) out.page = (tag.page ?? 1) - gone;
   }
-  const recount = async (what, from, target) => {
+  const recount = async (what, from, target, through = false) => {
     if (PTOCA_CONTROLS[what.id]) return controlCount(file, ch, what.id, what.count, from, target);
     const id = fieldId(what.id);
-    return id === null ? what.count : fieldCount(index, ch, id, from, target);
+    return id === null ? what.count : fieldCount(index, ch, id, from, target, through);
   };
   if (tag.begin && tag.end) {
     const begin = await recount(tag.begin, range.from, t.fromRow);
-    const end = await recount(tag.end, t.fromRow, t.toRow);
+    const end = await recount(tag.end, t.fromRow, t.toRow, true);
     if (begin !== tag.begin.count) out.begin = begin;
     if (end !== tag.end.count) out.end = end;
   } else if (tag.index) {
@@ -255,8 +257,15 @@ function scanXml(xml) {
  * @returns {string} Start tag.
  */
 export function setAttribute(startTag, name, value) {
-  const re = new RegExp(`(\\s(?:[\\w.-]+:)?${name}\\s*=\\s*)(["'])\\s*\\d*\\s*\\2`);
-  if (re.test(startTag)) return startTag.replace(re, (_, head, q) => `${head}${q}${value}${q}`);
+  // The attribute by its name, whatever its value looks like (a character reference such as
+  // "&#51;" is a valid value; re-review on 3.0.0-beta.12, 03): never a second one.
+  const re = new RegExp(`(\\s(?:[\\w.-]+:)?${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`);
+  if (re.test(startTag)) {
+    return startTag.replace(re, (all, head) => {
+      const quote = all[head.length];
+      return `${head}${quote}${value}${quote}`;
+    });
+  }
   return startTag.replace(/(\s*\/?>)$/, ` ${name}="${value}"$1`);
 }
 
