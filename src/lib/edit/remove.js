@@ -74,7 +74,7 @@ function inResourceGroup(index, row) {
  * @param {object} index Field index.
  * @returns {number[]} Begin Document rows.
  */
-function allDocumentRows(index) {
+export function allDocumentRows(index) {
   const out = [];
   for (let r = 0; r < index.count; r++) if (index.id[r] === BDT && !isContinuation(index, r)) out.push(r);
   return out;
@@ -382,7 +382,7 @@ function tlesIn(ctx, ranges) {
  */
 export function addedTlePlaces(session) {
   const out = new Map();
-  for (const change of session.changes) for (const o of change.ops ?? []) if (o.op === 'insert' && o.key) out.set(o.key, o.after);
+  for (const change of session.active) for (const o of change.ops ?? []) if (o.op === 'insert' && o.key) out.set(o.key, o.after);
   return out;
 }
 

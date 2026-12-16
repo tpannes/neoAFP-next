@@ -54,7 +54,7 @@ const INCLUDES = new Map([[0xd3af5f, 'pageSegment'], [0xd3afd8, 'overlay'], [0xd
  */
 export function contentEdits(session) {
   const out = new Map();
-  for (const change of session.changes) {
+  for (const change of session.active) {
     for (const c of change.data?.content ?? []) {
       // Activated again: no longer changed.
       if (c.state) out.set(c.id, { state: c.state, from: c.from, to: c.to });
@@ -270,12 +270,12 @@ export async function activateContent(ctx, pageNumber, ids, label) {
   if (!elements.length) return 0;
   const ops = [];
   for (const e of elements) {
-    const deactivations = new Set(session.changes.filter((c) => c.kind === 'content.deactivate' && c.data?.content?.some((x) => x.id === e.id)));
+    const deactivations = new Set(session.active.filter((c) => c.kind === 'content.deactivate' && c.data?.content?.some((x) => x.id === e.id)));
     for (let r = e.from; r <= e.to; r++) {
       if (index.id[r] === NOP) continue;
       // What the field was before: the last replacement by any other change, else the file's bytes.
       let bytes = null;
-      for (const c of session.changes) {
+      for (const c of session.active) {
         if (deactivations.has(c)) continue;
         for (const o of c.ops) if (o.op === 'replace' && o.row === r) bytes = o.bytes;
       }
@@ -284,7 +284,7 @@ export async function activateContent(ctx, pageNumber, ids, label) {
       // The parts its latest text correction split off, under their keys.
       if (index.id[r] === PTX) {
         const keys = new Set(splitKeys(session, r));
-        for (const c of session.changes) {
+        for (const c of session.active) {
           if (c.kind !== 'text.set' || !c.data?.text?.some((x) => x.field === r)) continue;
           for (const o of c.ops) if (o.op === 'insert' && keys.has(o.key)) ops.push({ ...o });
         }

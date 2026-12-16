@@ -18,6 +18,11 @@
  * list, Redo moves it back; a new change clears the redo list. The state is always folded again
  * from the pending changes.
  *
+ * A change may take back earlier changes as a whole (`voids`: the change objects): restoring a
+ * removed page, document, page element or NOP voids the change that removed it and removes the
+ * rest of what that change removed again. Voided changes count for nothing while the voiding
+ * change is pending (`active`); undoing it brings them back.
+ *
  * Besides its field operations a change may carry `data` for the views (e.g. the TLE values it
  * sets), so the TLE browser can show the edited values without reading the copy.
  */
@@ -28,6 +33,7 @@
  * @property {string} label Short description for the change list.
  * @property {object[]} ops Field operations (see the module comment).
  * @property {*} [data] Data for the views.
+ * @property {Change[]} [voids] Earlier changes this one takes back.
  */
 
 import { firstSegment, isBegin } from '../modca/field-index.js';
@@ -97,6 +103,16 @@ export class EditSession {
     this.folded = null;
   }
 
+  /**
+   * The pending changes that count: all but those a pending change voids.
+   * @returns {Change[]} Changes in order.
+   */
+  get active() {
+    const voided = new Set();
+    for (const c of this.changes) for (const v of c.voids ?? []) voided.add(v);
+    return voided.size ? this.changes.filter((c) => !voided.has(c)) : this.changes;
+  }
+
   /** @returns {number} Number of changes that can be redone. */
   get redoCount() {
     return this.undone.length;
@@ -118,7 +134,8 @@ export class EditSession {
     const rows = new Map();
     const inserts = new Map();
     const byKey = new Map();
-    for (const change of this.changes) {
+    const active = this.active;
+    for (const change of active) {
       for (const o of change.ops) {
         // `keepGap`: a field of the same length keeps the padding after it (FR-042).
         if (o.op === 'replace') rows.set(o.row, { op: 'replace', bytes: o.bytes, ...(o.keepGap ? { keepGap: true } : {}) });
@@ -149,7 +166,7 @@ export class EditSession {
       }
     }
     const ranges = [];
-    for (const change of this.changes) for (const o of change.ops) if (o.op === 'removeRange') ranges.push([o.from, o.to]);
+    for (const change of active) for (const o of change.ops) if (o.op === 'removeRange') ranges.push([o.from, o.to]);
     applyRanges({ rows, inserts }, ranges, this.ownerOf);
     this.folded = { rows, inserts, ranges };
     return this.folded;

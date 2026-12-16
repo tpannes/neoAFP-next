@@ -56,7 +56,7 @@ const INTRODUCER = 8;
 export function nopEdits(session) {
   const rows = new Map();
   const added = new Map();
-  for (const change of session.changes) {
+  for (const change of session.active) {
     for (const n of change.data?.nops ?? []) {
       const value = n.text === null ? null : { text: n.text, codePage: n.codePage, data: n.data };
       if (n.add) added.set(n.key, { ...n.add, ...value });

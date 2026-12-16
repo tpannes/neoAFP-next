@@ -75,7 +75,7 @@ export class NotAllowedError extends Error {
 export function tleEdits(session) {
   const values = new Map();
   const added = new Map();
-  for (const change of session.changes) {
+  for (const change of session.active) {
     for (const t of change.data?.tles ?? []) {
       if (t.key) {
         const a = added.get(t.key);

@@ -58,6 +58,7 @@ import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources } from './edit/remove.js';
+import { restoreRemoved, restorableAt, removableAt } from './edit/restore.js';
 import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
 import { marked as markedItem } from './render/highlight.js';
@@ -2060,6 +2061,48 @@ export class Workspace {
       const touched = await removePages(ctx, pageNumbers, label);
       await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched, sheetLayoutChanges: await this.#sheetChange(fileId) };
+    });
+  }
+
+  /**
+   * What can be brought back of a field (structure view): the document, page, page element or NOP
+   * it is the Begin field (or the NOP) of, when a pending change removed it on its own.
+   * @param {string} fileId File id.
+   * @param {number} row Field row.
+   * @returns {object|null} Target for restoreRemoved (edit/restore.js), or null.
+   */
+  getRestorable(fileId, row) {
+    const session = this.editSessions.get(fileId);
+    if (!session) return null;
+    const file = this.getFileRecord(fileId);
+    return restorableAt({ file, session }, row, { page: locateField(file, row)?.pageNumber ?? null });
+  }
+
+  /**
+   * What the structure view can remove at a field: the page or document it begins.
+   * @param {string} fileId File id.
+   * @param {number} row Field row.
+   * @returns {{document: number}|{page: number}|null} Page or document number, or null.
+   */
+  getRemovable(fileId, row) {
+    const session = this.editSessions.get(fileId);
+    return session ? removableAt({ file: this.getFileRecord(fileId), session }, row) : null;
+  }
+
+  /**
+   * Brings back a removed document, page, page element or NOP as one change (edit/restore.js).
+   * @param {string} fileId File id.
+   * @param {object} target `{document}`, `{page}`, `{content: {page, id}}` or `{nop}`.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async restoreRemoved(fileId, target, label = 'Restore') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const touched = await restoreRemoved(ctx, target, label);
+      // The voided change's TLE data no longer counts: the table is shown from all changes.
+      await this.#refreshEdits(fileId);
+      return { ...this.getEditState(fileId), touched };
     });
   }
 

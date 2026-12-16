@@ -143,7 +143,7 @@ export function textOverlay(session) {
   const folded = session.fold();
   if (session.textOverlayOf !== folded) {
     const map = new Map();
-    for (const change of session.changes) {
+    for (const change of session.active) {
       for (const t of change.data?.text ?? []) {
         // A later change of the same field moves the ranges after it and replaces those it covers.
         const delta = (t.end - t.start) - (t.oldEnd - t.start);
@@ -320,8 +320,8 @@ export async function setText(ctx, target, text, font, label) {
  * @returns {string[]} Keys.
  */
 export function splitKeys(session, field) {
-  for (let k = session.changes.length - 1; k >= 0; k--) {
-    const t = session.changes[k].data?.text?.find((x) => x.field === field);
+  for (let k = session.active.length - 1; k >= 0; k--) {
+    const t = session.active[k].data?.text?.find((x) => x.field === field);
     if (t) return t.keys ?? [];
   }
   return [];

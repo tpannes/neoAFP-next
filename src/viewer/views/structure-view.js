@@ -22,8 +22,9 @@
  * (changed TLE values and NOP texts, added fields where they go, deleted, deactivated and changed
  * fields marked; details and bytes of a changed or added field are its new ones), and a bar
  * above the details offers what can be done with the selected field: edit or delete a TLE or a
- * NOP (a TLE also emptied, and brought back after it was deleted), deactivate (make NOPs of),
- * delete or activate again a page element it starts. F2 edits,
+ * NOP (a TLE also emptied), deactivate (make NOPs of), delete or activate again a page element
+ * it starts, remove the page or document it begins; whatever was deleted or removed on its own
+ * comes back with "Wiederherstellen". F2 edits,
  * Delete deletes the selected field. Each edit emits `structureedit` (detail: { message,
  * content }) after it is done; `refresh()` reads the tree again keeping open branches.
  *
@@ -385,10 +386,15 @@ export class StructureView extends HTMLElement {
       buttons.push(button);
       return run;
     };
-    // A TLE deleted on its own can be brought back; other deleted fields offer nothing.
-    if (this.editing && node?.type === 'field' && node.tle && node.edit === 'deleted') {
-      const tle = await this.client.call('getTleOfField', this.fileId, { row: node.row, key: node.key ?? null }).catch(() => null);
-      if (tle?.value === null) add('undo', 'structure.action.restore', () => this.#act('restoreTles', [[tle.id], `TLE ${tle.name} ↺`]), `TLE ${tle.name}`);
+    // Whatever was deleted or removed on its own can be brought back: a TLE, a NOP, a page
+    // element, a page or a document (a field inside something removed: that comes back first).
+    if (this.editing && node?.type === 'field' && node.edit === 'deleted' && node.row !== null) {
+      const tle = node.tle ? await this.client.call('getTleOfField', this.fileId, { row: node.row }).catch(() => null) : null;
+      const target = tle?.value === null ? null : await this.client.call('getRestorable', this.fileId, node.row).catch(() => null);
+      const what = tle ? `TLE ${tle.name}` : this.#nodeName(node);
+      const label = t('structure.restoreLabel', { what });
+      if (tle?.value === null) list.restore = add('undo', 'structure.action.restore', () => this.#act('restoreTles', [[tle.id], label]), what);
+      else if (target) list.restore = add('undo', 'structure.action.restore', () => this.#act('restoreRemoved', [target, label], 'structure.restored'), what);
     } else if (this.editing && node?.type === 'field' && node.edit !== 'deleted') {
       const id = this.fileId;
       const target = { row: node.row, key: node.key ?? null };
@@ -404,6 +410,15 @@ export class StructureView extends HTMLElement {
         list.edit = add('edit', 'structure.action.edit', () => this.#editNop(nopId), 'NOP');
         list.remove = add('trash', 'structure.action.delete', () => this.#act('deleteNops', [[nopId], `NOP ${this.#where(node)} ✕`]), 'NOP');
       } else if (node.row !== null) {
+        // A page or document (Begin field): removed in the copy, as from the thumbnails or the File tab.
+        const removable = await this.client.call('getRemovable', id, node.row).catch(() => null);
+        if (removable?.page) {
+          const page = removable.page;
+          list.remove = add('trash', 'structure.action.removePage', () => this.#act('removePages', [[page], t('removeEdit.pagesLabel', { pages: String(page) })], 'removeEdit.pagesDone'), node.label || String(page));
+        } else if (removable?.document) {
+          const name = node.label || String(removable.document);
+          list.remove = add('trash', 'structure.action.removeDocument', () => this.#act('removeDocuments', [[removable.document], t('removeEdit.documentLabel', { name })], () => t('removeEdit.documentDone', { name })), name);
+        }
         const found = await this.client.call('getContentElement', id, node.row).catch(() => null);
         if (found) {
           const { page, element: e } = found;
@@ -424,6 +439,15 @@ export class StructureView extends HTMLElement {
   }
 
   /**
+   * The name of a field for labels: short name and the name it carries.
+   * @param {object} node Tree node.
+   * @returns {string} E.g. "BPG PAGE0001".
+   */
+  #nodeName(node) {
+    return [node.shortName ?? `X'${node.code}'`, node.label, node.nop ?? ''].filter(Boolean).join(' ');
+  }
+
+  /**
    * Where a field is, for the change list.
    * @param {object} node Tree node.
    * @returns {string} Offset, or the page of an added field.
@@ -437,7 +461,8 @@ export class StructureView extends HTMLElement {
    * Runs an edit in the worker and tells the viewer (which updates every view, this one too).
    * @param {string} method Worker method.
    * @param {Array} args Arguments after the file id.
-   * @param {string|null} [done] Message key for content edits (count of elements), null for others.
+   * @param {string|Function|null} [done] Message key (count) or function (worker answer) for
+   *   edits of pages, documents and content, null for TLE and NOP edits.
    * @returns {Promise<void>} Resolves when done; errors are shown in the status bar.
    */
   async #act(method, args, done = null) {
@@ -452,12 +477,14 @@ export class StructureView extends HTMLElement {
    * Runs an edit in the worker and tells the viewer; errors are thrown (dialogs show them).
    * @param {string} method Worker method.
    * @param {Array} args Arguments after the file id.
-   * @param {string|null} [done] Message key for content edits, null for others.
+   * @param {string|Function|null} [done] Message key or function for edits of pages, documents
+   *   and content (all views are drawn again), null for TLE and NOP edits.
    * @returns {Promise<void>} Resolves when done.
    */
   async #edit(method, args, done = null) {
     const result = await this.client.call(method, this.fileId, ...args);
-    const message = done ? t(done, { count: result?.touched ?? 0 }) : t('structure.edited');
+    const count = result?.touched ?? 0;
+    const message = typeof done === 'function' ? done(result) : done ? t(done, { count }) : t('structure.edited');
     this.dispatchEvent(new CustomEvent('structureedit', { bubbles: true, detail: { message, content: Boolean(done) } }));
   }
 
