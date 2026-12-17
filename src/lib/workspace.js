@@ -57,7 +57,7 @@ import { tleEdits, cellTles, applyTleChange, restoreTles, setTleColumn, previewT
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
-import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources } from './edit/remove.js';
+import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources, allDocumentRows as allDocumentRowsOf, documentRows } from './edit/remove.js';
 import { restoreRemoved, restorableAt, removableAt } from './edit/restore.js';
 import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
@@ -2079,6 +2079,67 @@ export class Workspace {
   }
 
   /**
+   * The documents and pages of a file for the editor of documents and pages (edit mode): each
+   * document with its name, its pages and whether it can be removed, is removed, or can be
+   * brought back on its own; the pages pending changes remove and those that can come back.
+   * @param {string} fileId Document file id.
+   * @returns {Promise<{documents: {number: number, name: string, firstPage: number|null,
+   *   pageCount: number, inResources: boolean, removed: boolean, restorable: boolean}[],
+   *   pageCount: number, removedPages: number[], restorablePages: number[]}>} Outline.
+   */
+  async getDocumentOutline(fileId) {
+    const file = this.#document(fileId);
+    const { index } = file;
+    const session = this.editSessions.get(fileId);
+    const state = session?.fold() ?? { ranges: [] };
+    const removedDocs = new Set(removedDocuments(file, state));
+    const active = session?.active ?? [];
+    const restorableDocs = new Set(active.flatMap((c) => c.data?.documents ?? []));
+    const restorablePages = [...new Set(active.flatMap((c) => c.data?.pages ?? []))].sort((a, b) => a - b);
+    const kept = new Set(documentRows(index));
+    const read = sequentialReader(file);
+    const pages = index.pages;
+    // First page at or after a row (binary search: pages are in file order).
+    const pageAt = (row) => {
+      let lo = 0;
+      let hi = pages.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pages[mid] < row) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    const documents = [];
+    for (const row of allDocumentRowsOf(index)) {
+      const number = documents.length + 1;
+      const end = index.end[row] >= 0 ? index.end[row] : index.count;
+      const first = pageAt(row);
+      const count = pageAt(end) - first;
+      documents.push({
+        number, name: ebcdicName(await read(row), 0, 8), firstPage: count ? first + 1 : null, pageCount: count,
+        inResources: !kept.has(row), removed: removedDocs.has(number), restorable: removedDocs.has(number) && restorableDocs.has(number),
+      });
+    }
+    return { documents, pageCount: pages.length, removedPages: removedPages(file, state), restorablePages: restorablePages.filter((p) => removedPages(file, state).includes(p)) };
+  }
+
+  /**
+   * The names of pages (Begin Page), for the editor of documents and pages.
+   * @param {string} fileId Document file id.
+   * @param {number} first First page number (1-based).
+   * @param {number} count Number of pages (at most 1000).
+   * @returns {Promise<string[]>} Names.
+   */
+  async getPageNames(fileId, first, count) {
+    const file = this.#document(fileId);
+    const { pages } = file.index;
+    const out = [];
+    const read = sequentialReader(file);
+    for (let p = Math.max(1, first); p < first + Math.min(count, 1000) && p <= pages.length; p++) out.push(ebcdicName(await read(pages[p - 1]), 0, 8));
+    return out;
+  }
+
+  /**
    * What the structure view can remove at a field: the page or document it begins.
    * @param {string} fileId File id.
    * @param {number} row Field row.
@@ -2090,9 +2151,10 @@ export class Workspace {
   }
 
   /**
-   * Brings back a removed document, page, page element or NOP as one change (edit/restore.js).
+   * Brings back removed documents, pages, page elements or NOPs as one change (edit/restore.js).
    * @param {string} fileId File id.
-   * @param {object} target `{document}`, `{page}`, `{content: {page, id}}` or `{nop}`.
+   * @param {object|object[]} target `{document}`, `{page}`, `{content: {page, id}}` or `{nop}`, or
+   *   a list of them.
    * @param {string} [label] Text for the change list.
    * @returns {Promise<object>} Edit state and `touched`.
    */
@@ -2123,8 +2185,8 @@ export class Workspace {
   }
 
   /**
-   * The pages and documents pending changes remove (marks in thumbnails, page view and the
-   * document list).
+   * The pages and documents pending changes remove (marks in thumbnails and the page view; the
+   * page content editor).
    * @param {string} fileId File id.
    * @returns {{pages: number[], documents: number[]}} Numbers (1-based); empty without edit mode.
    */

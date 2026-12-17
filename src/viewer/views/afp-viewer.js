@@ -35,6 +35,8 @@ import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { enableTabKeys, markSelectedTab } from '../components/tablist.js';
 import { iconButton } from '../icons.js';
 import { errorText } from '../components/edit-dialog.js';
+import { openPagesEditor } from '../components/pages-editor.js';
+import { openContentEditor } from '../components/content-editor.js';
 import { itemBox } from '../../lib/render/hit-test.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
 
@@ -159,7 +161,7 @@ export class AfpViewer extends HTMLElement {
   }
 
   /**
-   * Marks the pages and documents pending changes remove (thumbnails, File tab).
+   * Marks the pages pending changes remove (thumbnails, page view).
    * @returns {Promise<void>} Resolves when shown.
    */
   async #showRemoved() {
@@ -174,7 +176,6 @@ export class AfpViewer extends HTMLElement {
     this.removedKey = key;
     this.thumbs.setRemoved(removed.pages);
     this.pages.scroller?.setRemovedPages(removed.pages);
-    this.details.setRemovedDocuments?.(removed.documents);
   }
 
   /**
@@ -194,35 +195,26 @@ export class AfpViewer extends HTMLElement {
   }
 
   /**
-   * Removes a document of the file (FR-031).
-   * @param {number} document Document number (1-based).
-   * @param {string} name Its name.
-   * @returns {Promise<void>} Resolves when done.
+   * Opens the editor of documents and pages or of page content as a dialog; every edit there
+   * updates the views behind it.
+   * @param {'pages'|'content'} editor Which editor.
+   * @returns {Promise<void>} Resolves when the dialog is closed.
    */
-  async #removeDocument(document, name) {
-    try {
-      const result = await this.client.call('removeDocuments', this.doc.id, [document], t('removeEdit.documentLabel', { name }));
-      await this.#afterRemove(result, t('removeEdit.documentDone', { name }));
-    } catch (e) {
-      this.app.setStatus(errorText(e));
-    }
-  }
-
-  /**
-   * Deletes or deactivates page content (FR-041, FR-042).
-   * @param {{method: string, page: number, ids: number[], label: string}} detail From the Content tab.
-   * @returns {Promise<void>} Resolves when done.
-   */
-  async #editContent({ method, page, ids, label }) {
-    try {
-      const result = await this.client.call(method, this.doc.id, page, ids, label);
-      await this.app.editBar.refresh();
-      this.#redrawContent();
-      const done = { deleteContent: 'contentEdit.deleted', deactivateContent: 'contentEdit.deactivated', activateContent: 'contentEdit.activated' };
-      this.app.setStatus(t(done[method], { count: result.touched }));
-    } catch (e) {
-      this.app.setStatus(errorText(e));
-    }
+  async #openEditor(editor) {
+    const doc = this.doc;
+    if (!doc || !this.app.editBar.active) return;
+    const ctx = {
+      client: this.client, fileId: doc.id, renderer: this.pages.renderer, page: this.pages.page ?? 1, pageCount: this.pages.pageCount ?? doc.pageCount,
+      onChange: async () => {
+        await this.app.editBar.refresh();
+        this.tle.reload();
+        this.nop.reload();
+        this.#redrawContent();
+        await this.#showRemoved();
+      },
+    };
+    if (editor === 'pages') await openPagesEditor(ctx);
+    else await openContentEditor(ctx);
   }
 
   /**
@@ -284,13 +276,12 @@ export class AfpViewer extends HTMLElement {
     }, returnTo);
   }
 
-  /** Draws pages, thumbnails, the structure and the Content tab again after content edits. */
+  /** Draws pages, thumbnails and the structure again after content edits. */
   #redrawContent() {
     if (!this.doc) return;
     this.pages.reload();
     this.thumbs.invalidate();
     this.structure.refresh();
-    this.details.reloadContent?.();
   }
 
   /**
@@ -315,7 +306,6 @@ export class AfpViewer extends HTMLElement {
       this.tle.setEditing(e.detail.active);
       this.nop.setEditing(e.detail.active);
       this.thumbs.setEditing(e.detail.active);
-      this.details.setEditing?.(e.detail.active);
       this.structure.setEditing(e.detail.active);
       this.#setTextEditing(e.detail.active);
       this.#showRemoved();
@@ -328,17 +318,13 @@ export class AfpViewer extends HTMLElement {
       // Undo, redo or discard may bring back page content (US5).
       this.#redrawContent();
     });
-    this.details.addEventListener('contentedit', (e) => this.#editContent(e.detail));
     this.pages.addEventListener('textedit', (e) => this.#editText(e.detail));
     this.pages.addEventListener('textstatus', (e) => this.app.setStatus(e.detail));
-    this.details.addEventListener('contentmark', (e) => {
-      if (e.detail.rows) this.pages.goTo(e.detail.page, new Set(e.detail.rows));
-      else this.pages.scroller?.setHighlight(e.detail.page, null);
-    });
     // After every change, undo or redo: which pages and documents are removed (US4).
     bar.addEventListener('statechange', () => this.#showRemoved());
+    // The editors of documents and pages and of page content (dialogs).
+    bar.addEventListener('openeditor', (e) => this.#openEditor(e.detail.editor));
     this.thumbs.addEventListener('removepages', (e) => this.#removePages(e.detail.pages));
-    this.details.addEventListener('removedocument', (e) => this.#removeDocument(e.detail.document, e.detail.name));
     // "At the start of the page" in the NOP browser: the page shown.
     this.nop.currentPage = () => this.pages.page ?? null;
     // The file with pending changes is marked in the dropdown in the edit switch's color.
@@ -526,16 +512,6 @@ export class AfpViewer extends HTMLElement {
       this.app.setStatus(t('inspect.notInFile', { name: item.mediumOverlay ?? '' }));
       return;
     }
-    // In edit mode with the Content tab open: the click selects the element there (FR-040);
-    // content of a resource selects its include field (FR-044).
-    if (this.app.editBar.active && this.details.tab === 'content') {
-      // Drawn through an include (also of an inline resource of this file): its include field.
-      const include = item.via?.[0]?.fileId === docId ? item.via[0] : null;
-      if (this.details.selectContentRow(include ? include.row : row) && include) {
-        this.app.setStatus(t('contentEdit.inResource', { name: include.name ?? '' }));
-      }
-      return;
-    }
     this.thumbs.setCurrent(page);
     await this.setMode('structure');
     await this.structure.selectField(row);
@@ -633,7 +609,6 @@ export class AfpViewer extends HTMLElement {
     this.nop.setEditing(this.app.editBar.active);
     this.structure.setDocument(doc.id);
     this.details.setDocument(doc.id);
-    this.details.setEditing?.(this.app.editBar.active);
     this.structure.setEditing(this.app.editBar.active);
     this.#setTextEditing(this.app.editBar.active);
     this.#showRemoved();

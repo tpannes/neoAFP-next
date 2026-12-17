@@ -3,7 +3,9 @@
  * the settings menu; it belongs to neoAFP, not to a file: once on, it stays on until the user
  * turns it off, also after saving and when another file is shown. While it is on, this bar lies
  * below the top bar in every view of the AFP-Viewer: it names the file being edited and offers
- * Undo, Redo, Discard and Save copy (screen readers hear the number of pending changes).
+ * the editors of documents and pages and of page content (event `openeditor`, detail:
+ * { editor: 'pages'|'content' }), Undo, Redo, Discard and Save copy (screen readers hear the
+ * number of pending changes).
  *
  * Only one file is edited at a time (FR-002a): while another file than the shown one has pending
  * changes, the bar names that file and offers to save or discard them; until then the shown
@@ -67,9 +69,14 @@ export class EditBar extends HTMLElement {
     this.discardButton.addEventListener('click', () => this.#discard());
     this.saveButton = iconButton('save', 'edit.save', { className: 'primary' });
     this.saveButton.addEventListener('click', () => this.#save());
+    // The editors of documents and pages and of page content (dialogs; feature 002, 3.0).
+    this.pagesButton = iconButton('pages', 'edit.pagesEditor');
+    this.pagesButton.addEventListener('click', () => this.dispatchEvent(new CustomEvent('openeditor', { detail: { editor: 'pages' } })));
+    this.contentButton = iconButton('layers', 'edit.contentEditor');
+    this.contentButton.addEventListener('click', () => this.dispatchEvent(new CustomEvent('openeditor', { detail: { editor: 'content' } })));
     const spacer = document.createElement('span');
     spacer.className = 'spacer';
-    this.append(icon('edit'), this.label, spacer, this.undoButton, this.redoButton, this.discardButton, this.saveButton, this.live);
+    this.append(icon('edit'), this.label, this.pagesButton, this.contentButton, spacer, this.undoButton, this.redoButton, this.discardButton, this.saveButton, this.live);
     applyTranslations(this);
     onLanguageChange(() => this.render());
     window.addEventListener('beforeunload', (e) => {
@@ -143,6 +150,7 @@ export class EditBar extends HTMLElement {
       : t('edit.editing', { name: this.fileName });
     this.label.title = this.label.textContent;
     this.undoButton.hidden = this.redoButton.hidden = Boolean(this.other);
+    this.pagesButton.hidden = this.contentButton.hidden = Boolean(this.other);
     this.undoButton.disabled = count === 0;
     this.redoButton.disabled = !redoCount;
     this.discardButton.disabled = target.count === 0;

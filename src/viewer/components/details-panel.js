@@ -20,12 +20,9 @@
  *   resources and the messages of this page (by byte offset) with a link that opens the Log
  *   Viewer showing only them.
  * The page tab follows the current page with a short delay while scrolling.
- * In edit mode the file tab lists the documents, each with a button that removes it (US4,
- * FR-031); documents pending changes remove are struck through. A third tab, Content (US5,
- * FR-040), lists the elements of the current page that produce output, each with Delete and
- * Deactivate; pointing at an entry marks the element on the page.
- * Events: `formdefchange`, `openlog`, `removedocument` (detail: { document, name }),
- * `contentedit` (detail: { method, page, ids, label }), `contentmark` (detail: { page, rows }).
+ * Removing documents and pages and editing page content are done in their editors (dialogs
+ * opened from the edit bar: pages-editor.js, content-editor.js; feature 002, 3.0).
+ * Events: `formdefchange`, `openlog`.
  */
 
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
@@ -130,7 +127,7 @@ export class DetailsPanel extends HTMLElement {
     this.header.append(header);
     this.tabs = new Map();
     this.panes = new Map();
-    for (const tab of ['file', 'page', 'content']) {
+    for (const tab of ['file', 'page']) {
       const b = el('button');
       b.type = 'button';
       b.setAttribute('role', 'tab');
@@ -143,8 +140,6 @@ export class DetailsPanel extends HTMLElement {
       this.panes.set(tab, pane);
     }
     this.append(this.header, ...this.panes.values());
-    // The Content tab exists in edit mode only.
-    this.tabs.get('content').hidden = true;
     applyTranslations(this);
     this.showTab('file');
     onLanguageChange(() => this.#render());
@@ -173,159 +168,9 @@ export class DetailsPanel extends HTMLElement {
    * @returns {void}
    */
   showTab(tab) {
-    if (tab === 'content' && !this.editing) tab = 'page';
     this.tab = tab;
     markSelectedTab(this.tabs, tab);
     for (const [name, pane] of this.panes) pane.hidden = name !== tab;
-    if (tab === 'content') this.#loadContent();
-  }
-
-  /**
-   * Reads the elements of the current page (Content tab).
-   * @returns {Promise<void>} Resolves when shown.
-   */
-  async #loadContent() {
-    const { documentId, page } = this;
-    if (!documentId || !page || !this.editing) return;
-    const result = await this.client.request({ method: 'getPageContent', args: [documentId, page], priority: 'high' }).catch(() => null);
-    if (documentId !== this.documentId || page !== this.page) return;
-    this.content = result ? { page, ...result } : null;
-    this.#renderContent();
-  }
-
-  /** Reads the Content tab again (after an edit, undo or redo). */
-  reloadContent() {
-    if (this.tab === 'content') this.#loadContent();
-  }
-
-  /**
-   * Selects the element that holds a field (a click on the page in Inspect mode).
-   * @param {number} row Field row of the document.
-   * @returns {boolean} True when an element holds it.
-   */
-  selectContentRow(row) {
-    const list = this.content?.elements ?? [];
-    // The innermost: a PTX field of a text object before the object.
-    const hit = list.filter((e) => row >= e.from && row <= e.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0];
-    if (!hit) return false;
-    this.selectedContent = hit.id;
-    this.showTab('content');
-    this.#renderContent();
-    this.panes.get('content').querySelector('.content-row.selected')?.scrollIntoView({ block: 'nearest' });
-    this.#mark(hit);
-    return true;
-  }
-
-  /**
-   * Marks an element on the page.
-   * @param {object|null} e Element, or null to clear.
-   * @returns {void}
-   */
-  #mark(e) {
-    const rows = e ? Array.from({ length: e.to - e.from + 1 }, (_, k) => e.from + k) : null;
-    this.dispatchEvent(new CustomEvent('contentmark', { detail: { page: this.content?.page ?? this.page, rows } }));
-  }
-
-  /** Draws the Content tab. */
-  #renderContent() {
-    const pane = this.panes.get('content');
-    const c = this.content;
-    if (!c) {
-      pane.replaceChildren(el('p', t(this.documentId ? 'details.loading' : 'details.noFile'), 'empty-state'));
-      return;
-    }
-    const box = el('section', undefined, 'detail-card');
-    box.append(el('h3', `${t('contentEdit.title', { page: c.page })} (${c.elements.length})`));
-    box.append(el('p', t('contentEdit.intro'), 'detail-note'));
-    if (!c.elements.length) box.append(el('p', t('contentEdit.none'), 'detail-none'));
-    const list = el('ul', undefined, 'content-list');
-    list.setAttribute('role', 'list');
-    const mm = (v, axis) => num((v / c.unitsPerInch[axis]) * 25.4, 0);
-    for (const e of c.elements) {
-      const li = el('li', undefined, `content-row${e.parent !== null ? ' child' : ''}${e.state ? ` edit-${e.state}` : ''}${e.id === this.selectedContent ? ' selected' : ''}`);
-      li.tabIndex = 0;
-      li.dataset.id = String(e.id);
-      if (e.id === this.selectedContent) li.setAttribute('aria-current', 'true');
-      const head = el('div', undefined, 'content-head');
-      head.append(el('span', t(`contentEdit.type.${e.type}`), 'content-type'));
-      if (e.name) head.append(el('span', e.name, 'mono'));
-      if (e.state) head.append(el('span', t(`contentEdit.state.${e.state}`), 'detail-removed-note'));
-      li.append(head);
-      const facts = [];
-      if (e.box) facts.push(t('contentEdit.position', { x: mm(e.box.x, 'x'), y: mm(e.box.y, 'y') }));
-      else facts.push(t('contentEdit.notDrawn'));
-      li.append(el('div', facts.join(' · '), 'content-facts'));
-      if (e.text) li.append(el('div', e.text, 'content-text mono'));
-      if (!e.state) {
-        const actions = el('div', undefined, 'content-actions');
-        const del = iconButton('trash', 'contentEdit.delete');
-        const off = iconButton('notApplicable', 'contentEdit.deactivate');
-        applyTranslations(actions);
-        applyTranslations(del);
-        applyTranslations(off);
-        const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
-        // Screen readers hear which element a button acts on (T046).
-        del.setAttribute('aria-label', `${t('contentEdit.delete')}: ${what}`);
-        off.setAttribute('aria-label', `${t('contentEdit.deactivate')}: ${what}`);
-        del.title = t('contentEdit.delete');
-        off.title = t('contentEdit.deactivate');
-        delete del.dataset.i18nAttr;
-        delete off.dataset.i18nAttr;
-        del.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          this.#edit('deleteContent', e, t('contentEdit.deleteLabel', { what, page: c.page }));
-        });
-        off.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          this.#edit('deactivateContent', e, t('contentEdit.deactivateLabel', { what, page: c.page }));
-        });
-        actions.append(del, off);
-        li.append(actions);
-      } else if (e.state === 'deactivated') {
-        // Deactivated elements can be activated again (only that change, other edits stay).
-        const actions = el('div', undefined, 'content-actions');
-        const on = iconButton('undo', 'contentEdit.activate');
-        applyTranslations(on);
-        const what = `${t(`contentEdit.type.${e.type}`)}${e.name ? ` ${e.name}` : ''}`;
-        on.setAttribute('aria-label', `${t('contentEdit.activate')}: ${what}`);
-        on.title = t('contentEdit.activate');
-        delete on.dataset.i18nAttr;
-        on.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          this.#edit('activateContent', e, t('contentEdit.activateLabel', { what, page: c.page }));
-        });
-        actions.append(on);
-        li.append(actions);
-      }
-      const select = () => {
-        this.selectedContent = e.id;
-        for (const other of list.children) {
-          other.classList.toggle('selected', other === li);
-          if (other === li) other.setAttribute('aria-current', 'true'); else other.removeAttribute('aria-current');
-        }
-        this.#mark(e);
-      };
-      li.addEventListener('click', select);
-      li.addEventListener('focus', select);
-      list.append(li);
-    }
-    box.append(list);
-    // After an edit the list is drawn anew: the focus stays on the element's row (T046).
-    const hadFocus = pane.contains(document.activeElement);
-    pane.replaceChildren(box);
-    if (hadFocus) list.querySelector(`[data-id="${CSS.escape(String(this.selectedContent))}"]`)?.focus({ preventScroll: true });
-  }
-
-  /**
-   * Asks the viewer to delete, deactivate or activate an element.
-   * @param {'deleteContent'|'deactivateContent'|'activateContent'} method Method.
-   * @param {object} e Element.
-   * @param {string} label Text for the change list.
-   * @returns {void}
-   */
-  #edit(method, e, label) {
-    this.#mark(null);
-    this.dispatchEvent(new CustomEvent('contentedit', { detail: { method, page: this.content.page, ids: [e.id], label } }));
   }
 
   /**
@@ -335,9 +180,6 @@ export class DetailsPanel extends HTMLElement {
    */
   async setDocument(documentId) {
     this.documentId = documentId;
-    this.removedDocuments = new Set();
-    this.content = null;
-    this.selectedContent = null;
     this.file = null;
     this.stats = null;
     this.xmp = null;
@@ -346,65 +188,6 @@ export class DetailsPanel extends HTMLElement {
     this.page = null;
     this.#render();
     await this.refresh();
-  }
-
-  /**
-   * Turns edit mode on or off (the document list with remove buttons in the file tab).
-   * @param {boolean} active Edit mode.
-   * @returns {void}
-   */
-  setEditing(active) {
-    if (this.editing === active) return;
-    this.editing = active;
-    if (!active) this.removedDocuments = new Set();
-    if (!this.panes) return;
-    this.tabs.get('content').hidden = !active;
-    if (!active && this.tab === 'content') this.showTab('page');
-    this.#renderFile();
-  }
-
-  /**
-   * Shows which documents pending changes remove.
-   * @param {number[]} documents Document numbers (1-based).
-   * @returns {void}
-   */
-  setRemovedDocuments(documents) {
-    this.removedDocuments = new Set(documents);
-    if (this.panes) this.#renderFile();
-  }
-
-  /**
-   * The documents of the file with a remove button each (edit mode).
-   * @param {string[]} names Document names.
-   * @param {number[]} [inResources] Documents kept in a resource group (for Include Page): not removable.
-   * @returns {HTMLElement} Section.
-   */
-  #documentSection(names, inResources = []) {
-    const box = el('section', undefined, 'detail-card');
-    box.append(el('h3', `${t('details.documentList')} (${names.length})`));
-    const ul = el('ul', undefined, 'detail-list detail-documents');
-    const kept = new Set(inResources);
-    // The last document of the page sequence stays (it cannot be removed).
-    const left = names.filter((n, i) => !kept.has(i + 1) && !this.removedDocuments?.has(i + 1)).length;
-    names.forEach((name, i) => {
-      const li = el('li');
-      const gone = this.removedDocuments?.has(i + 1);
-      const text = el('span', name || `#${i + 1}`, gone ? 'mono edit-removed' : 'mono');
-      if (gone) {
-        li.append(text, el('span', t('details.documentRemoved'), 'detail-removed-note'));
-      } else if (kept.has(i + 1) || left < 2) {
-        li.append(text);
-        if (kept.has(i + 1)) li.append(el('span', t('details.documentInResources'), 'detail-note'));
-      } else {
-        const remove = iconButton('trash', 'details.removeDocument', { iconOnly: true, className: 'row-delete' });
-        applyTranslations(remove);
-        remove.addEventListener('click', () => this.dispatchEvent(new CustomEvent('removedocument', { detail: { document: i + 1, name } })));
-        li.append(remove, text);
-      }
-      ul.append(li);
-    });
-    box.append(ul);
-    return box;
   }
 
   /** Reads the file details again (after files were added or problems were found). */
@@ -451,7 +234,6 @@ export class DetailsPanel extends HTMLElement {
       if (documentId !== this.documentId || page !== this.page) return;
       this.pageInfo = info;
       this.#renderPage();
-      if (this.tab === 'content') this.#loadContent();
     }, FOLLOW_DELAY);
   }
 
@@ -460,7 +242,6 @@ export class DetailsPanel extends HTMLElement {
     if (!this.panes) return;
     this.#renderFile();
     this.#renderPage();
-    if (this.tab === 'content' && this.content) this.#renderContent();
   }
 
   /** Draws the file tab. */
@@ -479,7 +260,7 @@ export class DetailsPanel extends HTMLElement {
       ['details.pageGroups', f.pageGroupCount], ['details.pages', f.pageCount], ['details.fields', f.fieldCount],
       ['details.tles', f.tleCount], ['details.nops', f.isisTagCount ? t('details.nopsWithIsis', { count: f.nopCount, isis: f.isisTagCount }) : f.nopCount],
       ['details.inlineResources', f.inlineResourceCount],
-    ]), ...(this.editing ? [this.#documentSection(f.documents, f.resourceDocuments)] : []),
+    ]),
     section('details.section.formdef', [['details.formdef', this.#formdefChoice(f.formDefinitions)]]),
     ...this.#statisticsSections()];
     const missing = listSection('details.missing', f.missingResources);

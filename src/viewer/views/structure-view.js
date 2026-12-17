@@ -410,7 +410,7 @@ export class StructureView extends HTMLElement {
         list.edit = add('edit', 'structure.action.edit', () => this.#editNop(nopId), 'NOP');
         list.remove = add('trash', 'structure.action.delete', () => this.#act('deleteNops', [[nopId], `NOP ${this.#where(node)} ✕`]), 'NOP');
       } else if (node.row !== null) {
-        // A page or document (Begin field): removed in the copy, as from the thumbnails or the File tab.
+        // A page or document (Begin field): removed in the copy, as from the thumbnails or the editor of documents and pages.
         const removable = await this.client.call('getRemovable', id, node.row).catch(() => null);
         if (removable?.page) {
           const page = removable.page;

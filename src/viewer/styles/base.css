@@ -3789,7 +3789,7 @@ resources-view > .empty-state {
   font-style: italic;
 }
 
-/* Content tab (US5): the elements of the page with Delete and Deactivate. */
+/* Page content editor (US5, content-editor.js): the elements of the page with their state. */
 .content-list {
   list-style: none;
   margin: 0;
@@ -3849,24 +3849,7 @@ resources-view > .empty-state {
   white-space: nowrap;
 }
 
-.content-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-/* File tab in edit mode (US4): documents with a remove button; removed ones struck through. */
-.detail-documents li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.detail-documents .edit-removed {
-  color: var(--text-muted);
-  text-decoration: line-through;
-}
-
+/* The state of an element or field pending changes give (content editor, structure details). */
 .detail-removed-note {
   font-size: 12px;
   font-weight: 600;
@@ -3965,4 +3948,273 @@ button.icon-only.row-delete svg {
 
 .cell-tools button.danger:hover {
   color: var(--error);
+}
+
+/* Editor dialogs (feature 002, 3.0): documents and pages, page content. */
+.editor-dialog {
+  width: min(96vw, 1500px);
+  height: min(92vh, 1000px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+
+.editor-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.editor-dialog::backdrop {
+  background: rgba(10, 16, 28, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.editor-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px 8px;
+}
+
+.editor-dialog-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.editor-dialog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 6px 20px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor-dialog-toolbar .spacer { flex: 1; }
+
+.editor-summary {
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+.editor-jump,
+.editor-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-jump label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-jump input { width: 6.5em; }
+
+.editor-range input {
+  flex: 1;
+  min-width: 10em;
+}
+
+.editor-dialog-body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  padding: 12px 20px;
+}
+
+.pages-editor .editor-dialog-body {
+  grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr) minmax(240px, 0.9fr);
+}
+
+.content-editor .editor-dialog-body {
+  grid-template-columns: minmax(320px, 1.3fr) minmax(300px, 1fr);
+}
+
+.editor-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.editor-column h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.editor-list {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  --row-height: 30px;
+}
+
+.editor-row {
+  display: grid;
+  grid-template-columns: 22px 4.5em minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.editor-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editor-row .num { text-align: right; }
+.editor-row .editor-meta { color: var(--text-muted); }
+
+.editor-row.ticked { background: var(--accent-soft); }
+
+.editor-row.removed .editor-name,
+.editor-row.removed .num {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.editor-state {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+
+.editor-row.removed .editor-state {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--edit-mark);
+  box-shadow: inset 3px 0 0 var(--edit-mark-line);
+  color: var(--text);
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editor-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+}
+
+.editor-stage canvas {
+  box-shadow: var(--shadow-md);
+  background: #fff;
+}
+
+.editor-stage canvas.removed,
+.content-sheet.removed canvas {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+
+.editor-dialog-status {
+  min-height: 1.4em;
+  margin: 0;
+  padding: 8px 20px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.editor-dialog-status.error { color: var(--danger, #b42318); }
+
+/* Page content: frames over the page. */
+.content-sheet {
+  position: relative;
+  cursor: crosshair;
+}
+
+.content-frames {
+  position: absolute;
+  inset: 0;
+}
+
+.content-frame {
+  position: absolute;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.content-frame.state-deactivated {
+  border-style: dotted;
+  border-color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+.content-frame.state-deleted {
+  border-style: dashed;
+  border-color: var(--danger, #b42318);
+  background: color-mix(in srgb, var(--danger, #b42318) 10%, transparent);
+}
+
+.content-frame.ticked {
+  border-width: 2.5px;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.content-frame.hover { outline: 3px solid var(--edit-mark-line); }
+
+.content-legend {
+  display: flex;
+  gap: 12px;
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.content-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1.5px solid var(--accent);
+}
+
+.content-legend .legend-deactivated::before { border: 1.5px dotted var(--text-muted); }
+.content-legend .legend-deleted::before { border: 1.5px dashed var(--danger, #b42318); }
+
+.editor-content-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.editor-content-list .content-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.editor-content-list .content-row.selected { background: var(--accent-soft); }
+
+@media (max-width: 900px) {
+  .pages-editor .editor-dialog-body,
+  .content-editor .editor-dialog-body {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+
+  .editor-list { min-height: 240px; }
+  .editor-stage { min-height: 320px; }
 }

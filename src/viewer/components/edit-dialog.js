@@ -236,6 +236,8 @@ export function errorText(e) {
   if (e?.reason === 'removedPlace') return t('edit.error.removedPlace');
   if (e?.reason === 'lastPage') return t('edit.error.lastPage');
   if (e?.reason === 'unknownContent') return t('edit.error.unknownContent');
+  if (e?.reason === 'pageRemoved') return t('edit.error.pageRemoved');
+  if (e?.reason === 'documentRemoved') return t('edit.error.documentRemoved');
   if (e?.reason === 'lastDocument') return t('edit.error.lastDocument');
   if (e?.reason === 'unknownDocument') return t('edit.error.unknownDocument');
   if (e?.reason === 'includedPage') return t('edit.error.includedPage', { page: e.page ?? '' });

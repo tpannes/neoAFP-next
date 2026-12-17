@@ -99,3 +99,22 @@ test('a deleted page element and a deleted NOP come back; the content inside a r
   await ws.removePages(id, [4]);
   await assert.rejects(ws.restoreRemoved(id, { content: { page: 4, id: elements[0].id } }), (e) => e.reason === 'pageRemoved');
 });
+
+test('the outline of documents and pages; several pages and documents come back in one change', async () => {
+  const { ws, id } = await open(sample());
+  let o = await ws.getDocumentOutline(id);
+  assert.deepEqual(o.documents.map((d) => [d.name, d.firstPage, d.pageCount, d.removed]), [['DOC1', 1, 3, false], ['DOC2', 4, 1, false], ['DOC3', 5, 1, false]]);
+  assert.equal(o.pageCount, 5);
+  assert.deepEqual(await ws.getPageNames(id, 2, 3), ['PAGE2', 'PAGE3', 'PAGE4']);
+  await ws.removePages(id, [1, 2, 3]);
+  await ws.removeDocuments(id, [2]);
+  o = await ws.getDocumentOutline(id);
+  assert.deepEqual(o.removedPages, [1, 2, 3, 4]);
+  assert.deepEqual(o.restorablePages, [1, 2, 3]);
+  assert.deepEqual(o.documents.map((d) => [d.removed, d.restorable]), [[false, false], [true, true], [false, false]], 'a document without pages stays');
+  const r = await ws.restoreRemoved(id, [{ page: 1 }, { page: 3 }, { document: 2 }], 'back');
+  assert.equal(r.touched, 3);
+  assert.deepEqual((await ws.getDocumentOutline(id)).removedPages, [2]);
+  await ws.undo(id);
+  assert.deepEqual((await ws.getDocumentOutline(id)).removedPages, [1, 2, 3, 4]);
+});
