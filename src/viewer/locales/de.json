@@ -909,6 +909,7 @@
     "edit.contentEditor": "Seiteninhalt",
     "edit.error.pageRemoved": "Die Seite ist entfernt: Stellen Sie zuerst die Seite wieder her.",
     "edit.error.documentRemoved": "Das Dokument ist entfernt: Stellen Sie zuerst das Dokument wieder her.",
+    "edit.error.insideRemoved": "Es liegt in etwas, das entfernt oder gelöscht ist (Seite, Seitengruppe, Dokument oder Textobjekt): Stellen Sie zuerst das wieder her.",
     "pagesEditor.title": "Dokumente und Seiten entfernen",
     "pagesEditor.document": "Dokument",
     "pagesEditor.page": "Seite",

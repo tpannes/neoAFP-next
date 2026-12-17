@@ -909,6 +909,7 @@
     "edit.contentEditor": "Contenu de page",
     "edit.error.pageRemoved": "La page est retirée : restaurez d’abord la page.",
     "edit.error.documentRemoved": "Le document est retiré : restaurez d’abord le document.",
+    "edit.error.insideRemoved": "Il se trouve dans un élément retiré ou supprimé (page, groupe de pages, document ou objet texte) : restaurez d’abord celui-ci.",
     "pagesEditor.title": "Retirer des documents et des pages",
     "pagesEditor.document": "Document",
     "pagesEditor.page": "Page",

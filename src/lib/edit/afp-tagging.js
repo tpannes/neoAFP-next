@@ -85,14 +85,17 @@ function staysAs(index, ch, r, id) {
  * @param {number} id Field id.
  * @param {number} from First row counted.
  * @param {number} target Target row (stays in the copy).
- * @param {boolean} [through] Count the fields of the kind inserted right after the target too
- *   (the parts a text correction split it into, for an EndIndex; test report on 3.0.0-beta.12 F-08).
+ * @param {boolean} [through] Count the PTX fields inserted right after a PTX target too (the
+ *   parts a text correction split it into, for an EndIndex; test report on 3.0.0-beta.12 F-08).
  * @returns {number} Count.
  */
 function fieldCount(index, ch, id, from, target, through = false) {
   let n = 0;
   for (let r = from; r <= target; r++) if (staysAs(index, ch, r, id)) n++;
-  for (const [after, ids] of ch.inserted) if (after >= from && (after < target || (through && after === target))) n += ids.filter((x) => x === id).length;
+  // Only text is split into parts; a NOP or TLE added after the target is no part of it (test
+  // report on 3.0.0-beta.18 F-11).
+  const parts = through && id === PTX;
+  for (const [after, ids] of ch.inserted) if (after >= from && (after < target || (parts && after === target))) n += ids.filter((x) => x === id).length;
   return n;
 }
 

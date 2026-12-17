@@ -909,6 +909,7 @@
     "edit.contentEditor": "Pagina-inhoud",
     "edit.error.pageRemoved": "De pagina is verwijderd: herstel eerst de pagina.",
     "edit.error.documentRemoved": "Het document is verwijderd: herstel eerst het document.",
+    "edit.error.insideRemoved": "Het ligt in iets dat verwijderd is (pagina, paginagroep, document of tekstobject): herstel dat eerst.",
     "pagesEditor.title": "Documenten en pagina’s verwijderen",
     "pagesEditor.document": "Document",
     "pagesEditor.page": "Pagina",

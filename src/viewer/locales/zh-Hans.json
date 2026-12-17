@@ -909,6 +909,7 @@
     "edit.contentEditor": "页面内容",
     "edit.error.pageRemoved": "页面已移除：请先恢复该页面。",
     "edit.error.documentRemoved": "文档已移除：请先恢复该文档。",
+    "edit.error.insideRemoved": "它位于已移除或已删除的内容（页面、页面组、文档或文本对象）之中：请先恢复该内容。",
     "pagesEditor.title": "移除文档和页面",
     "pagesEditor.document": "文档",
     "pagesEditor.page": "页面",

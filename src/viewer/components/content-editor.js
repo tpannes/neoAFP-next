@@ -110,10 +110,11 @@ class ContentEditor {
       this.ui.status(t('pagesEditor.noSuchPage', { max: this.ctx.pageCount }), true);
       return;
     }
-    if (page !== this.page) this.ticks.clear();
-    this.page = page;
     this.jump.input.value = String(page);
     const token = (this.token = (this.token ?? 0) + 1);
+    // No edits while another page is coming: they would act on the one shown (re-check 03).
+    this.loading = true;
+    for (const b of Object.values(this.buttons)) b.disabled = true;
     const { client, fileId } = this.ctx;
     try {
       const [content, model, removed] = await Promise.all([
@@ -122,36 +123,55 @@ class ContentEditor {
         client.call('getRemoved', fileId),
       ]);
       if (token !== this.token) return;
-      this.elements = content.elements;
-      this.contentUnits = content.unitsPerInch;
-      this.pageRemoved = removed.pages.includes(page);
-      for (const id of [...this.ticks]) if (!this.elements.some((e) => e.id === id)) this.ticks.delete(id);
-      await this.#draw(model);
+      // Built aside; taken over only if no other page was asked for meanwhile.
+      const pageRemoved = removed.pages.includes(page);
+      const drawn = await this.#draw(model, pageRemoved);
       if (token !== this.token) return;
+      if (page !== this.page) this.ticks.clear();
+      Object.assign(this, { page, elements: content.elements, contentUnits: content.unitsPerInch, pageRemoved, ...drawn });
+      this.stage.replaceChildren(drawn.sheet);
+      for (const id of [...this.ticks]) if (!this.elements.some((e) => e.id === id)) this.ticks.delete(id);
       this.pageInfo.textContent = t('contentEditor.pageInfo', { page, count: this.ctx.pageCount });
-      this.ui.status(this.pageRemoved ? t('contentEditor.pageRemoved') : '');
+      this.ui.status(pageRemoved ? t('contentEditor.pageRemoved') : '');
+      this.loading = false;
       this.#render();
     } catch (e) {
-      if (token === this.token) this.ui.status(errorText(e), true);
+      if (token !== this.token) return;
+      this.loading = false;
+      this.ui.status(errorText(e), true);
+      if (this.page !== null) this.#render();
     }
   }
 
   /**
-   * Draws the page as the copy prints it, with a frame layer for the elements.
+   * Draws a page as the copy prints it, with a frame layer for the elements (not shown yet).
    * @param {object} model Render model.
-   * @returns {Promise<void>} Resolves when drawn.
+   * @param {boolean} removed The page is removed.
+   * @returns {Promise<{scale: number, sheet: HTMLElement, frames: HTMLElement}>} Scale and parts.
    */
-  async #draw(model) {
+  async #draw(model, removed) {
     const w = Math.max(200, this.stage.clientWidth - 16);
     const h = Math.max(260, this.stage.clientHeight - 16);
-    this.scale = Math.min(w / model.widthUnits, h / model.heightUnits);
+    const scale = Math.min(w / model.widthUnits, h / model.heightUnits);
     const canvas = document.createElement('canvas');
-    await this.ctx.renderer.draw(canvas, model, { scale: this.scale, pixelRatio: window.devicePixelRatio || 1 });
-    this.frames = make('div', 'content-frames');
-    this.sheet = make('div', 'content-sheet');
-    this.sheet.classList.toggle('removed', Boolean(this.pageRemoved));
-    this.sheet.append(canvas, this.frames);
-    this.stage.replaceChildren(this.sheet);
+    await this.ctx.renderer.draw(canvas, model, { scale, pixelRatio: window.devicePixelRatio || 1 });
+    const frames = make('div', 'content-frames');
+    const sheet = make('div', 'content-sheet');
+    sheet.classList.toggle('removed', removed);
+    sheet.append(canvas, frames);
+    return { scale, sheet, frames };
+  }
+
+  /**
+   * Whether an element can be edited on its own: not a PTX field of a text object that is
+   * deleted or deactivated as a whole (it comes back with the object, test report on
+   * 3.0.0-beta.18 F-01, F-16).
+   * @param {object} e Element.
+   * @returns {boolean} True if it can.
+   */
+  #own(e) {
+    if (e.parent === null) return true;
+    return !this.elements.find((x) => x.id === e.parent)?.state;
   }
 
   /** Draws the frames, the list, the heading and the buttons for the current state. */
@@ -178,7 +198,9 @@ class ContentEditor {
       li.dataset.id = String(e.id);
       const box = make('input');
       box.type = 'checkbox';
-      box.checked = ticks.has(e.id);
+      box.checked = ticks.has(e.id) && this.#own(e);
+      // Comes back with its text object (F-01, F-16).
+      box.disabled = !this.#own(e);
       box.setAttribute('aria-label', this.#what(e));
       box.addEventListener('change', () => {
         if (box.checked) ticks.add(e.id); else ticks.delete(e.id);
@@ -196,7 +218,7 @@ class ContentEditor {
     }));
     if (!elements.length) this.list.append(make('li', 'detail-none', t('contentEdit.none')));
     // Buttons: how many ticked elements each one acts on.
-    const picked = elements.filter((e) => ticks.has(e.id));
+    const picked = elements.filter((e) => ticks.has(e.id) && this.#own(e));
     const counts = {
       deactivate: picked.filter((e) => !e.state).length,
       delete: picked.filter((e) => !e.state).length,
@@ -205,7 +227,7 @@ class ContentEditor {
     };
     for (const [key, b] of Object.entries(this.buttons)) {
       b.textContent = t(`contentEditor.${key}`, { count: counts[key] });
-      b.disabled = counts[key] === 0 || this.pageRemoved;
+      b.disabled = counts[key] === 0 || this.pageRemoved || this.loading;
     }
   }
 
@@ -248,8 +270,14 @@ class ContentEditor {
     const x = (e.clientX - r.left) / this.scale;
     const y = (e.clientY - r.top) / this.scale;
     const hits = this.elements.filter((el) => el.box && x >= el.box.x && x <= el.box.x + el.box.width && y >= el.box.y && y <= el.box.y + el.box.height);
+    // The innermost: never a text object when one of its PTX fields is hit too, even with the
+    // same frame (re-check 02); among the rest the smallest, at equal size the one drawn last.
+    const parents = new Set(hits.map((el) => el.parent).filter((p) => p !== null));
+    const order = new Map(this.elements.map((el, k) => [el.id, k]));
     const area = (el) => el.box.width * el.box.height;
-    const hit = hits.sort((a, b) => area(a) - area(b))[0];
+    let hit = hits.filter((el) => !parents.has(el.id)).sort((a, b) => area(a) - area(b) || order.get(b.id) - order.get(a.id))[0];
+    // A PTX field of a text object deleted or deactivated as a whole: the object.
+    if (hit && !this.#own(hit)) hit = this.elements.find((el) => el.id === hit.parent);
     const add = e.ctrlKey || e.metaKey || e.shiftKey;
     if (!add) this.ticks.clear();
     if (hit) {
@@ -268,7 +296,8 @@ class ContentEditor {
    */
   async #act(key, method, done) {
     const fits = { deactivate: (e) => !e.state, delete: (e) => !e.state, activate: (e) => e.state === 'deactivated', restore: (e) => e.state === 'deleted' }[key];
-    const picked = this.elements.filter((e) => this.ticks.has(e.id) && fits(e));
+    if (this.loading) return;
+    const picked = this.elements.filter((e) => this.ticks.has(e.id) && fits(e) && this.#own(e));
     if (!picked.length) return;
     const what = picked.map((e) => this.#what(e)).join(', ');
     const label = key === 'restore'

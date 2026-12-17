@@ -28,6 +28,7 @@
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
+import { segmentedData } from '../meta/owner.js';
 import { documentOfIndex, findIndexed, fqnText, objectEnd } from '../modca/index-target.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 
@@ -244,12 +245,17 @@ export async function indexTargets(file) {
     let lastIel = 0;
     for (let row = bdi + 1; row < last; row++) {
       if ((index.id[row] !== IEL && index.id[row] !== TLE) || index.parent[row] !== bdi) continue;
-      const d = await fieldData(file, row);
+      // A field over several segments is read as one, from its first (test report on
+      // 3.0.0-beta.18 F-10).
+      if (row > 0 && index.id[row - 1] === index.id[row] && index.flags[row - 1] & 0x20) continue;
+      const d = await segmentedData(file, row);
       const named = await fqnText(file, row, parseTriplets(d), [FQN_PAGE, FQN_GROUP]);
       if (index.id[row] === TLE) {
-        // An index TLE names its page or page group; searched from the IEL before it.
+        // An index TLE names its page or page group; searched from the IEL before it, else from
+        // the start (it may follow later IELs, F-10).
         if (!named) continue;
-        const found = await findIndexed(file, bdt, { kind: named.type === FQN_PAGE ? BPG : BNG, name: named.text, byteOffset: null }, lastIel);
+        const ref = { kind: named.type === FQN_PAGE ? BPG : BNG, name: named.text, byteOffset: null };
+        const found = await findIndexed(file, bdt, ref, lastIel) ?? (lastIel ? await findIndexed(file, bdt, ref, 0) : null);
         if (found) out.push({ row, begin: found.row });
         continue;
       }

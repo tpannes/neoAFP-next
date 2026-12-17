@@ -261,11 +261,14 @@ export async function activateContent(ctx, pageNumber, ids, label) {
   const { index } = file;
   const all = await pageContent(file, pageNumber, session);
   const byId = new Map(all.map((e) => [e.id, e]));
+  const own = contentEdits(session);
   const elements = [];
   for (const id of new Set(ids)) {
     const e = byId.get(id);
     if (!e) throw Object.assign(new NotAllowedError(`no content element ${id} on page ${pageNumber}`, 'unknownContent'), { id });
-    if (e.state === 'deactivated') elements.push(e);
+    // Only what was deactivated itself: a PTX field of a deactivated text object comes back with
+    // the object (test report on 3.0.0-beta.18 F-01).
+    if (e.state === 'deactivated' && own.get(e.id)?.state === 'deactivated') elements.push(e);
   }
   if (!elements.length) return 0;
   const ops = [];
@@ -277,10 +280,14 @@ export async function activateContent(ctx, pageNumber, ids, label) {
       let bytes = null;
       for (const c of session.active) {
         if (deactivations.has(c)) continue;
-        for (const o of c.ops) if (o.op === 'replace' && o.row === r) bytes = o.bytes;
+        for (const o of c.ops) {
+          if (o.op === 'replace' && o.row === r) bytes = o.bytes;
+          else if (o.op === 'keep' && o.row === r) bytes = null;
+        }
       }
-      bytes ??= Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r]));
-      ops.push({ op: 'replace', row: r, bytes, keepGap: bytes.length === index.length[r] });
+      // Without one: the field of the file, as it is (F-06: its padding stays, nothing is checked anew).
+      if (bytes) ops.push({ op: 'replace', row: r, bytes, keepGap: bytes.length === index.length[r] });
+      else ops.push({ op: 'keep', row: r });
       // The parts its latest text correction split off, under their keys.
       if (index.id[r] === PTX) {
         const keys = new Set(splitKeys(session, r));

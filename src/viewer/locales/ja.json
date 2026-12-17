@@ -909,6 +909,7 @@
     "edit.contentEditor": "ページ内容",
     "edit.error.pageRemoved": "ページが削除されています。先にページを元に戻してください。",
     "edit.error.documentRemoved": "文書が削除されています。先に文書を元に戻してください。",
+    "edit.error.insideRemoved": "削除された要素（ページ、ページグループ、文書、またはテキストオブジェクト）の中にあります。先にそれを元に戻してください。",
     "pagesEditor.title": "文書とページの削除",
     "pagesEditor.document": "文書",
     "pagesEditor.page": "ページ",

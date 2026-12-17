@@ -909,6 +909,7 @@
     "edit.contentEditor": "Contenuto della pagina",
     "edit.error.pageRemoved": "La pagina è rimossa: ripristina prima la pagina.",
     "edit.error.documentRemoved": "Il documento è rimosso: ripristina prima il documento.",
+    "edit.error.insideRemoved": "Si trova all’interno di qualcosa di rimosso o eliminato (pagina, gruppo di pagine, documento o oggetto di testo): ripristina prima quello.",
     "pagesEditor.title": "Rimuovi documenti e pagine",
     "pagesEditor.document": "Documento",
     "pagesEditor.page": "Pagina",

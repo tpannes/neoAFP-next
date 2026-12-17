@@ -60,7 +60,10 @@ export function nopEdits(session) {
     for (const n of change.data?.nops ?? []) {
       const value = n.text === null ? null : { text: n.text, codePage: n.codePage, data: n.data };
       if (n.add) added.set(n.key, { ...n.add, ...value });
-      else if (n.key) added.set(n.key, value && { ...added.get(n.key), ...value });
+      // A change to an added NOP counts only while it is there (test report on 3.0.0-beta.18 F-13).
+      else if (n.key) {
+        if (added.get(n.key)) added.set(n.key, value && { ...added.get(n.key), ...value });
+      }
       else rows.set(n.row, value);
     }
   }
@@ -92,6 +95,8 @@ function nopOf(ctx, edits, id) {
     const entry = edits.added.get(id);
     // Inside a removed page or document (US4), it is gone with it.
     if (!entry || ranges.some(([a, b]) => entry.after >= a && entry.after < b)) throw new NotAllowedError(`no NOP ${id}`, 'unknownNop');
+    // A NOP over several fields, moved from a removed document: as one of the file (F-03).
+    if (entry.parts) throw new NotAllowedError('a NOP over several fields cannot be changed', 'segmentedNop');
     return { key: id, entry };
   }
   if (!Number.isInteger(id) || id < 0 || id >= index.count || index.id[id] !== NOP || edits.rows.get(id) === null
@@ -395,19 +400,76 @@ export async function editedNops(nops, session, override) {
 }
 
 /**
- * The NOPs at the start of a document (its own fields before its first page or page group, such
- * as the generator notes Papyrus DocEXEC writes there).
- * @param {object} index Field index.
- * @param {number} bdt BDT row.
- * @returns {number[]} NOP rows.
+ * @typedef {object} LeadingNop
+ * @property {number|string} from Where it was: the row of a NOP of the file, or the key of an
+ *   added one.
+ * @property {Uint8Array[]} parts The data of its fields (several for a NOP over several fields).
+ * @property {Uint8Array} data All its data, for comparing.
+ * @property {string|null} codePage The code page it is shown in (null: detect).
+ * @property {boolean} [carried] Moved there from a removed document.
  */
-function leadingNops(index, bdt) {
-  const end = index.end[bdt] >= 0 ? index.end[bdt] : index.count;
+
+/**
+ * The NOPs a document starts with in the copy, in their order: its own NOPs before its first page
+ * or page group as pending changes leave them (changed text, deleted ones left out) and the NOPs
+ * added or moved there (test report on 3.0.0-beta.18, re-check 04 and 05). A NOP over several
+ * fields is one entry (F-03).
+ * @param {object} ctx Context ({file, session}).
+ * @param {NopEdits} edits Folded edits.
+ * @param {number} bdt BDT row.
+ * @returns {Promise<LeadingNop[]>} NOPs.
+ */
+async function leadingInCopy(ctx, edits, bdt) {
+  const { file, session } = ctx;
+  const { index } = file;
+  const { inserts, rows } = session.fold();
   const out = [];
-  for (let r = lastSegment(index, bdt) + 1; r < end; r++) {
+  const addedAfter = (row) => {
+    for (const x of inserts.get(row) ?? []) {
+      const a = edits.added.get(x.key);
+      if (!a) continue;
+      const parts = a.parts ?? [a.data];
+      out.push({ from: a.from ?? x.key, parts, data: concat(parts), codePage: a.codePage ?? null, carried: Boolean(a.carried) });
+    }
+  };
+  const begin = lastSegment(index, bdt);
+  addedAfter(begin);
+  const end = index.end[bdt] >= 0 ? index.end[bdt] : index.count;
+  for (let r = begin + 1; r < end; r++) {
     if (index.parent[r] !== bdt) continue;
     if (index.id[r] === BPG || index.id[r] === BNG) break;
-    if (index.id[r] === NOP) out.push(r);
+    if (index.id[r] === NOP && !(r > 0 && index.id[r - 1] === NOP && index.flags[r - 1] & 0x20)) {
+      // A NOP over several fields: all its segments, as one.
+      let last = r;
+      while (index.flags[last] & 0x20 && last + 1 < end && index.id[last + 1] === NOP) last++;
+      const e = edits.rows.get(r);
+      if (e !== null && rows.get(r)?.op !== 'remove') {
+        const parts = [];
+        if (e) parts.push(e.data);
+        else for (let k = r; k <= last; k++) parts.push(await fieldData(file, k));
+        out.push({ from: r, parts, data: concat(parts), codePage: e?.codePage ?? null });
+      }
+      addedAfter(last);
+      r = last;
+      continue;
+    }
+    addedAfter(r);
+  }
+  return out;
+}
+
+/**
+ * Joins byte arrays.
+ * @param {Uint8Array[]} parts Arrays.
+ * @returns {Uint8Array} All of them.
+ */
+function concat(parts) {
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
   }
   return out;
 }
@@ -415,10 +477,13 @@ function leadingNops(index, bdt) {
 /**
  * The NOPs at the start of removed documents that move to the start of the next document the copy
  * keeps (maintainer decision 2026-12-16: notes about the whole file, e.g. which program wrote it,
- * stay with the file). Only the first removed document (in file order) gives its own NOPs, so
- * several removed documents do not pile up copies; NOPs moved before into a document removed now
- * move on. A NOP the target already starts with is not repeated, a deleted one not moved.
- * @param {object} ctx Context ({file, session}; `nopOverride`: code page chosen for NOPs).
+ * stay with the file). Only the first removed document (in file order) gives its own NOPs (those
+ * it starts with in the copy, added ones included), so several removed documents do not pile up
+ * copies; NOPs moved before into a document removed now move on. A NOP the target starts with in
+ * the copy is not repeated. Each moved NOP is written new (without the extension and padding of
+ * the file's field); a NOP over several fields moves as a whole and cannot be changed on its own.
+ * @param {object} ctx Context ({file, session}; `nopOverride`: code page chosen for NOPs;
+ *   `carriedKeys`: keys to use again, by where a NOP came from, when a removal is computed again).
  * @param {number[]} docs BDT rows removed now.
  * @param {(row: number) => boolean} gone Rows removed before or now.
  * @returns {Promise<{ops: object[], nops: object[]}>} Inserts and their NOP edit data.
@@ -434,35 +499,33 @@ export async function carriedNops(ctx, docs, gone) {
   const target = all.find((d) => d > source && !gone(d)) ?? all.findLast((d) => d < source && !gone(d));
   if (target === undefined) return none;
   const edits = nopEdits(session);
-  const { inserts } = session.fold();
-  // Each with the row of the NOP it was in the file (the NOP browser lists it as moved there).
-  const fields = [];
-  for (const r of leadingNops(index, source)) {
-    const e = edits.rows.get(r);
-    if (e === null) continue;
-    const bytes = e ? structuredField(NOP, e.data) : Uint8Array.from(await file.byteSource.read(index.offset[r], index.length[r]));
-    // The code page it is shown in: chosen for it when edited, else detected (EBCDIC or ASCII text).
-    fields.push({ from: r, bytes, codePage: e?.codePage ?? await shownCodePage({ file }, edits, r) });
-  }
-  // Moved before into a document that goes now.
-  const starts = new Set(sorted.map((d) => lastSegment(index, d)));
-  for (const [key, a] of edits.added) {
-    if (!a?.carried || !starts.has(a.after) || !inserts.get(a.after)?.some((x) => x.key === key)) continue;
-    fields.push({ from: a.from, bytes: structuredField(NOP, a.data), codePage: a.codePage });
-  }
-  const have = [];
-  for (const r of leadingNops(index, target)) have.push(await fieldData(file, r));
+  const moving = await leadingInCopy(ctx, edits, source);
+  // Moved before into another document that goes now.
+  for (const d of sorted.slice(1)) for (const n of await leadingInCopy(ctx, edits, d)) if (n.carried) moving.push(n);
+  const have = (await leadingInCopy(ctx, edits, target)).map((n) => n.data);
   const same = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
   const ops = [];
   const nops = [];
   const after = lastSegment(index, target);
-  for (const { from, bytes, codePage: detected } of fields) {
-    const codePage = ctx.nopOverride || detected || DEFAULT_CODE_PAGE;
-    const data = bytes.subarray(1 + INTRODUCER);
-    if (have.some((h) => same(h, data))) continue;
-    const key = session.newKey();
-    ops.push({ op: 'insert', after, key, bytes, ...(ops.length ? { afterKey: ops.at(-1).key } : { first: true }) });
-    nops.push({ key, text: await decodePrintable(codePage, data), codePage, data, add: { after, pageNumber: null, carried: true, from } });
+  const reuse = ctx.carriedKeys ?? new Map();
+  for (const n of moving) {
+    if (have.some((h) => same(h, n.data))) continue;
+    have.push(n.data);
+    const codePage = ctx.nopOverride || n.codePage
+      || (typeof n.from === 'number' ? await shownCodePage({ file }, edits, n.from) : DEFAULT_CODE_PAGE);
+    const keys = reuse.get(n.from) ?? [];
+    const segmentKeys = [];
+    n.parts.forEach((part, k) => {
+      const bytes = structuredField(NOP, part);
+      if (k < n.parts.length - 1) bytes[6] |= 0x20;
+      const key = keys[k] && !edits.added.has(keys[k]) ? keys[k] : session.newKey();
+      segmentKeys.push(key);
+      ops.push({ op: 'insert', after, key, bytes, ...(ops.length ? { afterKey: ops.at(-1).key } : { first: true }) });
+    });
+    nops.push({
+      key: segmentKeys[0], text: await decodePrintable(codePage, n.data), codePage, data: n.data,
+      add: { after, pageNumber: null, carried: true, from: n.from, ...(n.parts.length > 1 ? { parts: n.parts, segmentKeys } : {}) },
+    });
   }
   return { ops, nops };
 }

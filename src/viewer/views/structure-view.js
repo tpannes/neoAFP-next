@@ -393,7 +393,7 @@ export class StructureView extends HTMLElement {
       const target = tle?.value === null ? null : await this.client.call('getRestorable', this.fileId, node.row).catch(() => null);
       const what = tle ? `TLE ${tle.name}` : this.#nodeName(node);
       const label = t('structure.restoreLabel', { what });
-      if (tle?.value === null) list.restore = add('undo', 'structure.action.restore', () => this.#act('restoreTles', [[tle.id], label]), what);
+      if (tle?.value === null && !tle.inRemoved) list.restore = add('undo', 'structure.action.restore', () => this.#act('restoreTles', [[tle.id], label]), what);
       else if (target) list.restore = add('undo', 'structure.action.restore', () => this.#act('restoreRemoved', [target, label], 'structure.restored'), what);
     } else if (this.editing && node?.type === 'field' && node.edit !== 'deleted') {
       const id = this.fileId;

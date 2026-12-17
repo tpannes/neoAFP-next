@@ -6,6 +6,9 @@
  *   - `{op: 'replace', row, bytes, keepGap?}`: the field at `row` is written as `bytes` (X'5A'
  *     included; `keepGap`: the padding after it stays, for a field of the same length);
  *   - `{op: 'remove', row}`: the field at `row` is left out;
+ *   - `{op: 'keep', row}`: the field at `row` is the file's again, whatever earlier changes said
+ *     (its bytes, padding included, are copied as they are: bringing back a TLE or activating an
+ *     element, test report on 3.0.0-beta.18 F-06);
  *   - `{op: 'insert', after, key, bytes, first?, afterKey?}`: a new field after the field at row
  *     `after` (several inserts after the same row keep their order; `first` puts it before the
  *     fields inserted there earlier, `afterKey` right after the inserted field with that key);
@@ -18,10 +21,12 @@
  * list, Redo moves it back; a new change clears the redo list. The state is always folded again
  * from the pending changes.
  *
- * A change may take back earlier changes as a whole (`voids`: the change objects): restoring a
- * removed page, document, page element or NOP voids the change that removed it and removes the
- * rest of what that change removed again. Voided changes count for nothing while the voiding
- * change is pending (`active`); undoing it brings them back.
+ * A change may rewrite the changes before it (`rewrite`: a Map from a change to the change that
+ * takes its place, or null to drop it): restoring a removed page, document, page element or NOP
+ * computes each removal from the first one it concerns again, at its own place in the history and
+ * without what comes back (test report on 3.0.0-beta.18, re-check 01: so later removals see the
+ * state they were made in). The rewritten history counts while the rewriting change is pending
+ * (`active`); undoing it brings the old one back. A rewriting change has no field operations.
  *
  * Besides its field operations a change may carry `data` for the views (e.g. the TLE values it
  * sets), so the TLE browser can show the edited values without reading the copy.
@@ -33,7 +38,7 @@
  * @property {string} label Short description for the change list.
  * @property {object[]} ops Field operations (see the module comment).
  * @property {*} [data] Data for the views.
- * @property {Change[]} [voids] Earlier changes this one takes back.
+ * @property {Map<Change, Change|null>} [rewrite] Earlier changes and what takes their place.
  */
 
 import { firstSegment, isBegin } from '../modca/field-index.js';
@@ -108,9 +113,27 @@ export class EditSession {
    * @returns {Change[]} Changes in order.
    */
   get active() {
-    const voided = new Set();
-    for (const c of this.changes) for (const v of c.voids ?? []) voided.add(v);
-    return voided.size ? this.changes.filter((c) => !voided.has(c)) : this.changes;
+    let list = [];
+    for (const c of this.changes) {
+      if (c.rewrite) list = list.map((x) => (c.rewrite.has(x) ? c.rewrite.get(x) : x)).filter(Boolean);
+      else list.push(c);
+    }
+    return list;
+  }
+
+  /**
+   * Every change the session holds: pending, undone and those rewrites put in place.
+   * @returns {Change[]} Changes.
+   */
+  get all() {
+    const out = [];
+    const add = (c) => {
+      if (!c) return;
+      out.push(c);
+      for (const r of c.rewrite?.values() ?? []) add(r);
+    };
+    for (const c of [...this.changes, ...this.undone]) add(c);
+    return out;
   }
 
   /** @returns {number} Number of changes that can be redone. */
@@ -140,6 +163,7 @@ export class EditSession {
         // `keepGap`: a field of the same length keeps the padding after it (FR-042).
         if (o.op === 'replace') rows.set(o.row, { op: 'replace', bytes: o.bytes, ...(o.keepGap ? { keepGap: true } : {}) });
         else if (o.op === 'remove') rows.set(o.row, { op: 'remove' });
+        else if (o.op === 'keep') rows.delete(o.row);
         else if (o.op === 'insert') {
           const entry = { key: o.key, bytes: o.bytes };
           if (!inserts.has(o.after)) inserts.set(o.after, []);

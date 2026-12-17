@@ -909,6 +909,7 @@
     "edit.contentEditor": "Page content",
     "edit.error.pageRemoved": "The page is removed: restore the page first.",
     "edit.error.documentRemoved": "The document is removed: restore the document first.",
+    "edit.error.insideRemoved": "It lies inside something that is removed or deleted (page, page group, document or text object): restore that first.",
     "pagesEditor.title": "Remove documents and pages",
     "pagesEditor.document": "Document",
     "pagesEditor.page": "Page",

@@ -58,6 +58,7 @@ import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources, allDocumentRows as allDocumentRowsOf, documentRows } from './edit/remove.js';
+import { beginDisplayName } from './modca/index-target.js';
 import { restoreRemoved, restorableAt, removableAt } from './edit/restore.js';
 import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
@@ -95,7 +96,7 @@ function touchedTleRows(session, table) {
   const rows = new Set();
   // Undone changes too: a redo after the table was rebuilt shows them again (test report 8
   // finding 12, code review F-12).
-  for (const change of [...session.changes, ...session.undone]) {
+  for (const change of session.all) {
     for (const t of change.data?.tles ?? []) {
       if (t.add) rows.add(t.add.row);
       else if (t.i !== undefined) rows.add(table.rowOfTle[t.i]);
@@ -1747,8 +1748,9 @@ export class Workspace {
    * setTleValues, its name and its value with pending changes.
    * @param {string} fileId File id.
    * @param {{row?: number|null, key?: string|null}} target TLE field row, or key of an added TLE.
-   * @returns {Promise<{id: string, name: string, value: string|null}|null>} TLE (value null:
-   *   deleted), or null when the field is no TLE (or a continuation segment).
+   * @returns {Promise<{id: string, name: string, value: string|null, inRemoved?: boolean}|null>} TLE
+   *   (value null: deleted; `inRemoved`: inside a removed page, page group or document), or null
+   *   when the field is no TLE (or a continuation segment).
    */
   async getTleOfField(fileId, { row = null, key = null }) {
     const ctx = await this.#tleContext(fileId);
@@ -1768,7 +1770,9 @@ export class Workspace {
       else {
         const t = (ctx.table.rawAt ?? ctx.table.decodeAt)(store, mid);
         const value = edits.values.has(mid) ? edits.values.get(mid) : t.value;
-        return { id: `t${mid}`, name: ctx.table.decodeAt(store, mid).name, value };
+        // Inside a removed page, page group or document: it comes back only with that (F-06).
+        const inRemoved = (ctx.session.fold().ranges ?? []).some(([a, b]) => row >= a && row <= b);
+        return { id: `t${mid}`, name: ctx.table.decodeAt(store, mid).name, value, ...(inRemoved ? { inRemoved } : {}) };
       }
     }
     return null;
@@ -2115,12 +2119,30 @@ export class Workspace {
       const end = index.end[row] >= 0 ? index.end[row] : index.count;
       const first = pageAt(row);
       const count = pageAt(end) - first;
+      // The name it is shown with: a replacing name (FQN X'01'), else its token (re-check 07).
+      const name = (await beginDisplayName(file, row).catch(() => null)) ?? ebcdicName(await read(row), 0, 8);
       documents.push({
-        number, name: ebcdicName(await read(row), 0, 8), firstPage: count ? first + 1 : null, pageCount: count,
+        number, name, firstPage: count ? first + 1 : null, pageCount: count,
         inResources: !kept.has(row), removed: removedDocs.has(number), restorable: removedDocs.has(number) && restorableDocs.has(number),
       });
     }
-    return { documents, pageCount: pages.length, removedPages: removedPages(file, state), restorablePages: restorablePages.filter((p) => removedPages(file, state).includes(p)) };
+    // Once for all pages (re-check 08); a page of a removed document comes back only with it (F-09).
+    const gonePages = removedPages(file, state);
+    const gone = new Set(gonePages);
+    const docRows = allDocumentRowsOf(index);
+    const docOfPage = (p) => {
+      let lo = 0;
+      let hi = docRows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (docRows[mid] < pages[p - 1]) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    return {
+      documents, pageCount: pages.length, removedPages: gonePages,
+      restorablePages: restorablePages.filter((p) => gone.has(p) && !removedDocs.has(docOfPage(p))),
+    };
   }
 
   /**
@@ -2135,7 +2157,9 @@ export class Workspace {
     const { pages } = file.index;
     const out = [];
     const read = sequentialReader(file);
-    for (let p = Math.max(1, first); p < first + Math.min(count, 1000) && p <= pages.length; p++) out.push(ebcdicName(await read(pages[p - 1]), 0, 8));
+    for (let p = Math.max(1, first); p < first + Math.min(count, 1000) && p <= pages.length; p++) {
+      out.push((await beginDisplayName(file, pages[p - 1]).catch(() => null)) ?? ebcdicName(await read(pages[p - 1]), 0, 8));
+    }
     return out;
   }
 
@@ -2161,10 +2185,13 @@ export class Workspace {
   async restoreRemoved(fileId, target, label = 'Restore') {
     return this.#serial(fileId, async () => {
       const ctx = await this.#removeContext(fileId);
-      const touched = await restoreRemoved(ctx, target, label);
-      // The voided change's TLE data no longer counts: the table is shown from all changes.
-      await this.#refreshEdits(fileId);
-      return { ...this.getEditState(fileId), touched };
+      try {
+        const touched = await restoreRemoved(ctx, target, label);
+        return { ...this.getEditState(fileId), touched };
+      } finally {
+        // The rewritten history's TLE data counts (or the old one, when refused): shown from all changes.
+        await this.#refreshEdits(fileId);
+      }
     });
   }
 

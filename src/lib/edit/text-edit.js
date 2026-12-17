@@ -100,20 +100,36 @@ export function pieceAt(d, at) {
  * @param {Uint8Array} d Field data.
  * @param {TextPiece} piece Piece (from textPieces of the same data).
  * @param {Uint8Array} bytes New text bytes.
+ * @param {number[]} [lengths] Byte length of each character in `bytes` (font split): a TRN ends
+ *   only between characters, as each TRN is decoded on its own (test report on 3.0.0-beta.18
+ *   F-02). Without it every byte is a character.
  * @returns {Uint8Array} New data.
  */
-export function replacePiece(d, piece, bytes) {
+export function replacePiece(d, piece, bytes, lengths = null) {
   if (piece.kind === 'codePoints') {
     return concat(d.subarray(0, piece.start), bytes, d.subarray(piece.end));
   }
   if (piece.kind !== 'trn') throw new NotAllowedError('this text cannot be changed', 'repeatString');
-  // One TRN per 253 bytes: all but the last chained (X'DB'), the last with the old type, so the
-  // chain goes on (or ends) as before.
+  // At most 253 bytes per TRN, whole characters: all but the last chained (X'DB'), the last
+  // with the old type, so the chain goes on (or ends) as before.
+  const ends = [];
+  let size = 0;
+  let at = 0;
+  for (const n of lengths ?? Array.from(bytes, () => 1)) {
+    if (size + n > MAX_TRN && size) {
+      ends.push(at);
+      size = 0;
+    }
+    at += n;
+    size += n;
+  }
+  ends.push(bytes.length);
   const parts = [];
-  for (let k = 0; k === 0 || k < bytes.length; k += MAX_TRN) {
-    const chunk = bytes.subarray(k, Math.min(k + MAX_TRN, bytes.length));
-    const last = k + MAX_TRN >= bytes.length;
-    parts.push(Uint8Array.of(chunk.length + 2, last ? piece.type : (piece.type | 0x01)), chunk);
+  let from = 0;
+  for (const [k, end] of ends.entries()) {
+    const last = k === ends.length - 1;
+    parts.push(Uint8Array.of(end - from + 2, last ? piece.type : (piece.type | 0x01)), bytes.subarray(from, end));
+    from = end;
   }
   return concat(d.subarray(0, piece.head), ...parts, d.subarray(piece.end));
 }
@@ -282,11 +298,14 @@ export async function setText(ctx, target, text, font, label) {
   if (piece.kind === 'codePoints') {
     for (let k = 0; k + 1 < bytes.length; k++) if (bytes[k] === 0x2b && bytes[k + 1] === 0xd3) throw new NotAllowedError('the text would start a control sequence', 'notEditable');
   }
-  const data = replacePiece(d, piece, bytes);
+  const lengths = font.split(bytes).map((c) => c.length);
+  const data = replacePiece(d, piece, bytes, lengths);
   const room = MAX_FIELD_LENGTH - (index.header[target.field] - 1);
   // Longer than one field: split into Presentation Text Data fields that follow each other
-  // (FR-048), at places where no control sequence chain runs.
-  const chunks = data.length > room ? splitText(data, room) : [data];
+  // (FR-048), at places where no control sequence chain runs; in the new text between its
+  // characters as its font has them (F-15).
+  const known = piece.kind === 'codePoints' ? { start: piece.start, lengths } : null;
+  const chunks = data.length > room ? splitText(data, room, known) : [data];
   const head = await file.byteSource.read(index.offset[target.field], index.header[target.field]);
   const fields = chunks.map((chunk) => {
     const out = new Uint8Array(head.length + chunk.length);
@@ -333,16 +352,29 @@ export function splitKeys(session, field) {
  * free-standing code points. Which font such code points are in is not known here, so a place
  * in them must be a character boundary in every encoding: an even distance from the run's start
  * (two-byte fonts), not before a UTF-8 continuation byte, and not before a UTF-16 low surrogate.
+ * Where the characters of a run are known (the text just written, in its font), only their
+ * boundaries are used there (test report on 3.0.0-beta.18 F-15: EBCDIC small letters are
+ * X'81'–X'A9').
  * @param {Uint8Array} d Data.
  * @param {number} room Largest part.
+ * @param {{start: number, lengths: number[]}|null} [known] A run whose characters are known:
+ *   its start and the byte length of each character.
  * @returns {Uint8Array[]} Parts.
  * @throws {TooLongError} If a chain is longer than one field holds.
  */
-export function splitText(d, room) {
+export function splitText(d, room, known = null) {
   const cuts = new Set([d.length]);
   for (const p of textPieces(d)) {
     if (p.kind === 'other' && d[p.start] === 0x2b && d[p.start + 1] === 0xd3) cuts.add(p.start);
-    if (p.kind === 'codePoints') {
+    if (p.kind === 'codePoints' && known && p.start <= known.start && known.start < p.end) {
+      // Its own bytes between characters; before and after it as for any run.
+      cuts.add(p.start);
+      let at = known.start;
+      for (const n of known.lengths) cuts.add((at += n));
+      for (let k = p.start + 2; k < known.start; k += 2) if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
+      for (let k = at + 2 - ((at - p.start) % 2); k < p.end; k += 2) if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
+      cuts.add(known.start);
+    } else if (p.kind === 'codePoints') {
       cuts.add(p.start);
       for (let k = p.start + 2; k < p.end; k += 2) {
         if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);

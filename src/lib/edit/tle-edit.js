@@ -587,25 +587,28 @@ export async function applyTleChange(ctx, kind, label, sets, adds = []) {
 /**
  * Brings deleted TLEs of the file back as one change, with the value and bytes they have in the
  * file (a deleted TLE's id stays refused for setting a value, finding 11: bringing it back is
- * asked for on its own). TLEs that are not deleted are skipped.
+ * asked for on its own). TLEs that are not deleted are skipped. The field becomes the file's
+ * again as it is (op `keep`: its padding stays and it is not checked anew, test report on
+ * 3.0.0-beta.18 F-06); a TLE inside a removed page, page group or document comes back with that.
  * @param {object} ctx Context.
  * @param {string[]} ids TLEs ("t<number>").
  * @param {string} label Short description.
  * @returns {Promise<number>} Number of TLEs brought back.
- * @throws {NotAllowedError} Reason `unknownTle`.
+ * @throws {NotAllowedError} Reasons `unknownTle`, `insideRemoved`.
  */
 export async function restoreTles(ctx, ids, label) {
   const edits = tleEdits(ctx.session);
   const tles = [];
   const ops = [];
   const rows = new Set();
+  const { ranges = [] } = ctx.session.fold();
   for (const id of new Set(ids)) {
     if (!/^t(0|[1-9]\d*)$/.test(id) || Number(id.slice(1)) >= ctx.store.count) throw new NotAllowedError(`no TLE ${id}`, 'unknownTle');
     const i = Number(id.slice(1));
     if (edits.values.get(i) !== null) continue;
     const row = ctx.store.row[i];
-    const { index, byteSource } = ctx.file;
-    ops.push({ op: 'replace', row, bytes: Uint8Array.from(await byteSource.read(index.offset[row], index.length[row])) });
+    if (ranges.some(([a, b]) => row >= a && row <= b)) throw new NotAllowedError(`TLE ${id} lies in a removed part`, 'insideRemoved');
+    ops.push({ op: 'keep', row });
     tles.push({ i, value: (ctx.table.rawAt ?? ctx.table.decodeAt)(ctx.store, i).value });
     rows.add(ctx.table.rowOfTle[i]);
   }

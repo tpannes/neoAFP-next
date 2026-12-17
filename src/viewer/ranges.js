@@ -12,7 +12,9 @@
  */
 export function parseRanges(text, max) {
   const out = new Set();
-  const parts = String(text).split(/[,;\s]+/).filter(Boolean);
+  // Spaces around a dash belong to the range: "5 - 10" and "5- 10" are 5 to 10 (test report on
+  // 3.0.0-beta.18 F-08), "5 -3" is refused.
+  const parts = String(text).replace(/\s*([-–])\s*/g, '$1').split(/[,;\s]+/).filter(Boolean);
   if (!parts.length) return null;
   for (const part of parts) {
     const m = /^(\d*)\s*[-–]\s*(\d*)$/.exec(part) ?? /^(\d+)$/.exec(part);
