@@ -78,13 +78,24 @@ How much code was written, how many tokens it took and what it cost up to versio
   and one column per index name; NOPs as a list with their page, encoding and text. Columns
   fit their content and keep the width you drag them to. Sort, filter, hide columns or ISIS
   Papyrus tagging records, and export both as JSON or CSV.
-- **Edit index values.** Turn on editing in the settings menu (three lines at the top right) to
-  change, delete or add TLEs in the TLE browser, for single page groups or thousands at once, also with a plain-text search and
-  replace with preview. Edits are always saved as a new file, which opens
-  right away; the original is never changed. One file is edited at a time: save or discard its
-  changes before you edit the next. A document index in the file is adjusted to the copy, and before saving neoAFP lists
-  the references it cannot adjust (AFP Tagging pointers, links to deleted TLEs, an index kept
-  in a separate file).
+- **Edit AFP files.** Turn on editing in the settings menu (three lines at the top right).
+  Edits are always saved as a new file, which opens right away; the original is never changed.
+  One file is edited at a time: save or discard its changes before you edit the next. Every
+  change can be undone until you save.
+  - *Index values:* change, delete or add TLEs in the TLE browser, for single page groups or
+    thousands at once, also with a plain-text search and replace with preview.
+  - *Comments:* change, delete or add NOPs in the NOP browser.
+  - *Pages and documents:* tick pages in the thumbnails or use the document list in the
+    Details panel to remove them; resources only they used can be left out of the copy.
+  - *Page content:* the Content tab of the Details panel lists what prints on the page; delete
+    an element, or deactivate it, which turns its fields into NOPs of the same length.
+  - *Text on the page:* double-click text to correct it in place. The new text keeps its
+    position, font and color; characters the font lacks are refused, and overlapping other text
+    or leaving the page is pointed out.
+
+  A document index in the file is adjusted to the copy. Before saving, neoAFP lists the
+  references it cannot adjust: AFP Tagging pointers, links to removed or deleted elements, and
+  an index kept in a separate file.
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
   EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
   (headings, paragraphs, tables, figures with their alternate text), with each tagged element

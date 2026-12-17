@@ -434,7 +434,7 @@ async function renderText(r, file, row, env, origin) {
       const lineHeight = font.baselineIncrement || 240;
       const lastDi = seg.glyphs.reduce((m, g) => Math.max(m, g.di), 0);
       items.push({
-        type: 'glyphRun', x, y, rotation: seg.iDeg, color: seg.color, ...colorSpecField(seg.colorSpec), font: gf.descriptor,
+        type: 'glyphRun', glc: true, x, y, rotation: seg.iDeg, color: seg.color, ...colorSpecField(seg.colorSpec), font: gf.descriptor,
         extent: { inline: lastDi + (font.descriptor.size ?? 240) * 0.6, ascent: lineHeight * 0.7, descent: lineHeight * 0.2 },
         ids: seg.glyphs.map((g) => g.id), dx: seg.glyphs.map((g) => g.di),
         ...(seg.glyphs.some((g) => g.db) ? { dy: seg.glyphs.map((g) => g.db) } : {}),

@@ -3,7 +3,9 @@
  * the settings menu; it belongs to neoAFP, not to a file: once on, it stays on until the user
  * turns it off, also after saving and when another file is shown. While it is on, this bar lies
  * below the top bar in every view of the AFP-Viewer: it names the file being edited and offers
- * Undo, Redo, Discard and Save copy (screen readers hear the number of pending changes).
+ * the editors of documents and pages and of page content (event `openeditor`, detail:
+ * { editor: 'pages'|'content' }), Undo, Redo, Discard and Save copy (screen readers hear the
+ * number of pending changes).
  *
  * Only one file is edited at a time (FR-002a): while another file than the shown one has pending
  * changes, the bar names that file and offers to save or discard them; until then the shown
@@ -67,9 +69,14 @@ export class EditBar extends HTMLElement {
     this.discardButton.addEventListener('click', () => this.#discard());
     this.saveButton = iconButton('save', 'edit.save', { className: 'primary' });
     this.saveButton.addEventListener('click', () => this.#save());
+    // The editors of documents and pages and of page content (dialogs; feature 002, 3.0).
+    this.pagesButton = iconButton('pages', 'edit.pagesEditor');
+    this.pagesButton.addEventListener('click', () => this.dispatchEvent(new CustomEvent('openeditor', { detail: { editor: 'pages' } })));
+    this.contentButton = iconButton('layers', 'edit.contentEditor');
+    this.contentButton.addEventListener('click', () => this.dispatchEvent(new CustomEvent('openeditor', { detail: { editor: 'content' } })));
     const spacer = document.createElement('span');
     spacer.className = 'spacer';
-    this.append(icon('edit'), this.label, spacer, this.undoButton, this.redoButton, this.discardButton, this.saveButton, this.live);
+    this.append(icon('edit'), this.label, this.pagesButton, this.contentButton, spacer, this.undoButton, this.redoButton, this.discardButton, this.saveButton, this.live);
     applyTranslations(this);
     onLanguageChange(() => this.render());
     window.addEventListener('beforeunload', (e) => {
@@ -143,6 +150,7 @@ export class EditBar extends HTMLElement {
       : t('edit.editing', { name: this.fileName });
     this.label.title = this.label.textContent;
     this.undoButton.hidden = this.redoButton.hidden = Boolean(this.other);
+    this.pagesButton.hidden = this.contentButton.hidden = Boolean(this.other);
     this.undoButton.disabled = count === 0;
     this.redoButton.disabled = !redoCount;
     this.discardButton.disabled = target.count === 0;
@@ -199,14 +207,15 @@ export class EditBar extends HTMLElement {
   /**
    * What saving does besides the changes (FR-006, FR-006a): document index entries adjusted to
    * the copy, and references that stay unchanged and may not match the copy.
-   * @param {{indexUpdates: object[], unsatisfiedRefs: object[]}} prepared Result of prepareCopy.
+   * @param {{indexUpdates: object[], taggingUpdates?: number, unsatisfiedRefs: object[]}} prepared Result of prepareCopy.
    * @returns {HTMLElement|undefined} Notes for the save dialog, or nothing to say.
    */
   #referenceNotes(prepared) {
     const refs = prepared.unsatisfiedRefs.filter((r) => r.kind !== 'separateIndex');
     const separate = prepared.unsatisfiedRefs.some((r) => r.kind === 'separateIndex');
     const problems = prepared.problems ?? [];
-    if (!prepared.indexUpdates.length && !refs.length && !separate && !problems.length) return undefined;
+    const orphans = prepared.orphanResources ?? [];
+    if (!prepared.indexUpdates.length && !prepared.taggingUpdates && !refs.length && !separate && !problems.length && !orphans.length) return undefined;
     const box = document.createElement('div');
     box.className = 'edit-dialog-notes';
     const line = (text, className = 'edit-dialog-intro') => {
@@ -227,6 +236,7 @@ export class EditBar extends HTMLElement {
       box.append(list);
     }
     if (prepared.indexUpdates.length) line(t('edit.indexAdjusted', { count: prepared.indexUpdates.length }));
+    if (prepared.taggingUpdates) line(t('edit.taggingAdjusted', { count: prepared.taggingUpdates }));
     if (refs.length) {
       line(t('edit.refsKept', { count: refs.length }));
       const list = document.createElement('ul');
@@ -243,6 +253,7 @@ export class EditBar extends HTMLElement {
       box.append(list);
     }
     if (separate) line(t('edit.ref.separateIndex'));
+    if (orphans.length) line(t('edit.orphanIntro', { count: orphans.length }));
     return box;
   }
 
@@ -292,13 +303,23 @@ export class EditBar extends HTMLElement {
     }
     let opened = null;
     let message = null;
+    const orphans = prepared.orphanResources ?? [];
     await formDialog({
       title: t('edit.saveTitle'),
       intro: `${t('edit.saveNote', { count: target.count })}${picker ? ` ${t('edit.saveNewName')}` : ''}`,
       body: this.#referenceNotes(prepared),
-      fields: [{ key: 'name', label: t('edit.saveName'), type: 'text', value: prepared.name }],
+      fields: [
+        { key: 'name', label: t('edit.saveName'), type: 'text', value: prepared.name },
+        // Inline resources only removed pages or documents used (FR-033): kept unless ticked.
+        // With two or more, one box ticks them all.
+        ...(orphans.length > 1 ? [{ key: 'orphanAll', type: 'checkbox', value: false, group: 'orphans', groupAll: true,
+          label: t('edit.orphanAll', { count: orphans.length }) }] : []),
+        ...orphans.map((r, k) => ({ key: `orphan${k}`, type: 'checkbox', value: false, group: 'orphans',
+          label: t('edit.orphanResource', { name: r.name, type: t(`resource.type.${r.type}`) }) })),
+      ],
       okLabel: t('edit.save'),
-      submit: async ({ name }) => {
+      submit: async ({ name, orphanAll, ...ticked }) => {
+        const removeResources = orphans.filter((r, k) => ticked[`orphan${k}`]).map((r) => r.id);
         if (prepared.problems?.length) throw shownError(t('edit.saveBlocked'));
         const fileName = name.trim() || prepared.name;
         // The save dialog needs the click that opened it, so it comes before the copy is built.
@@ -315,7 +336,7 @@ export class EditBar extends HTMLElement {
           if (handle) this.#refuseOpenName(handle.name, fileId);
         }
         this.app.setStatus(t('edit.saving'));
-        const { blob } = await this.client.call('buildCopy', fileId);
+        const { blob } = await this.client.call('buildCopy', fileId, { removeResources });
         if (handle) {
           const writable = await handle.createWritable();
           await blob.stream().pipeThrough(this.#writeProgress(blob.size)).pipeTo(writable);

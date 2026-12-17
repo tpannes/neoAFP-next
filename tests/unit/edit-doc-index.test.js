@@ -274,7 +274,7 @@ test('an entry whose page is not in the document is reported', async () => {
 test('without changes nothing is rewritten, and the copy is the original', async () => {
   const data = build();
   const { ws, id } = await open(data);
-  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], unsatisfiedRefs: [], problems: [], orphanResources: [] });
+  assert.deepEqual(await ws.prepareCopy(id), { name: 'indexed_edited.afp', indexUpdates: [], taggingUpdates: 0, unsatisfiedRefs: [], problems: [], orphanResources: [] });
   assert.equal(Buffer.compare(Buffer.from(await copyOf(ws, id)), Buffer.from(data)), 0);
 });
 
@@ -318,4 +318,36 @@ test('an index whose document is not in the file is reported once', async () => 
   const { ws, id } = await open(bytes(data.subarray(bdt), renamed));
   await setValue(ws, id, 'GROUP001', 'ACCOUNT', 'A-100 longer');
   assert.deepEqual((await ws.prepareCopy(id)).unsatisfiedRefs.map((r) => r.reason), ['noDocument']);
+});
+
+test('3.0 (T043): a removed page leaves the index, the other entries get the copy values', async () => {
+  for (const inside of [false, true]) {
+    const { ws, id } = await open(build({ inside }));
+    await ws.removePages(id, [1]);
+    const prepared = await ws.prepareCopy(id);
+    assert.deepEqual(prepared.problems, []);
+    assert.deepEqual(prepared.unsatisfiedRefs.filter((r) => r.kind === 'indexEntry'), [], `inside ${inside}`);
+    const copy = await copyOf(ws, id);
+    const values = indexValues(copy);
+    assert.equal(values.length, OBJECTS.length - 1, 'one IEL less');
+    // The remaining entries in order, compared with the objects the copy still has.
+    const fields = fieldsOf(copy);
+    const bdt = fields.findIndex((f) => f.id === ID.BDT);
+    const begins = fields.map((f, i) => [f, i]).filter(([f]) => f.id === ID.BPG || f.id === ID.BNG);
+    assert.deepEqual(values.map((v) => v[0x58]).sort((a, b) => a - b), begins.map(([, i]) => i - bdt), `inside ${inside}`);
+    for (const [k, v] of values.entries()) {
+      const [f] = begins.find(([, i]) => i - bdt === v[0x58]);
+      assert.equal(v[0x2d], f.offset - fields[bdt].offset, `entry ${k}`);
+    }
+  }
+});
+
+test('3.0 (T043): removing the only page of a group takes the group and its entry along', async () => {
+  const { ws, id } = await open(build());
+  await ws.removePages(id, [3]);
+  const copy = await copyOf(ws, id);
+  const values = indexValues(copy);
+  // GROUP002 had only PAGE0003: the group and its page leave the index.
+  assert.equal(values.length, OBJECTS.length - 2);
+  assert.deepEqual(values, actualValues(build()).slice(0, 3), 'GROUP001 and its pages lie before the removal: unchanged');
 });

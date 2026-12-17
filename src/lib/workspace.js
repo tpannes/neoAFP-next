@@ -47,14 +47,23 @@ import { sequentialReader } from './modca/access.js';
 import { hexRows, printable, DEFAULT_CODE_PAGE } from './meta/hex.js';
 import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tle.js';
 import { TleTable, pagesWithin } from './meta/tle-table.js';
-import { EditSession } from './edit/session.js';
+import { EditSession, applyRanges, insertOwner } from './edit/session.js';
 import { buildCopy as assembleCopy, copyName } from './edit/assemble.js';
 import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
+import { planTaggingUpdates, withTaggingUpdates } from './edit/afp-tagging.js';
 import { checkCopy, verifyIndex } from './edit/check.js';
-import { tleEdits, cellTles, applyTleChange, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
+import { tleEdits, cellTles, applyTleChange, restoreTles, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
+import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
+import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources, allDocumentRows as allDocumentRowsOf, documentRows } from './edit/remove.js';
+import { beginDisplayName } from './modca/index-target.js';
+import { restoreRemoved, restorableAt, removableAt } from './edit/restore.js';
+import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
+import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
+import { marked as markedItem } from './render/highlight.js';
+import { itemBox } from './render/hit-test.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
@@ -87,7 +96,7 @@ function touchedTleRows(session, table) {
   const rows = new Set();
   // Undone changes too: a redo after the table was rebuilt shows them again (test report 8
   // finding 12, code review F-12).
-  for (const change of [...session.changes, ...session.undone]) {
+  for (const change of session.all) {
     for (const t of change.data?.tles ?? []) {
       if (t.add) rows.add(t.add.row);
       else if (t.i !== undefined) rows.add(table.rowOfTle[t.i]);
@@ -489,17 +498,37 @@ export class Workspace {
    * @param {object} r Render context.
    * @param {object} file Document file record.
    * @param {number} pageNumber Page number.
-   * @param {{textOnly?: boolean}} [options] `textOnly`: only the page text is needed (see
-   *   renderPage); the glyph runs are the same.
+   * @param {{textOnly?: boolean, withEdits?: boolean}} [options] `textOnly`: only the page text is
+   *   needed (see renderPage); the glyph runs are the same. `withEdits` (default): leave out
+   *   content pending changes delete or deactivate.
    * @returns {Promise<object>} Render model (text code page override applied).
    */
-  async #renderPageAsPrinted(r, file, pageNumber, { textOnly = false } = {}) {
+  async #renderPageAsPrinted(r, file, pageNumber, { textOnly = false, withEdits = true } = {}) {
     const sheets = await this.#sheetModel(file, false);
     const sheet = sheets.sheet(sheets.sheetOfPage[pageNumber]);
     const side = sheet?.back?.placements.some((p) => p.pageNumber === pageNumber) ? 'back' : 'front';
     const placed = sheet?.[side]?.placements.find((p) => p.pageNumber === pageNumber) ?? null;
     const ids = sheet?.suppressions?.[side] ?? [];
     const page = await this.#applyTextOverride(await renderPage(r, file, this.#pageRow(file, pageNumber), { suppressed: ids.length ? new Set(ids) : null, textOnly }));
+    // Content pending changes delete or deactivate is not drawn (US5, research E9).
+    const session = withEdits ? this.editSessions?.get(file.id) : null;
+    const hidden = hiddenRows(session);
+    if (hidden) page.items = page.items.filter((item) => !markedItem(item, hidden, file.id));
+    // Changed texts are marked until saving or undo (FR-049).
+    const changedText = session ? textOverlay(session) : null;
+    if (changedText?.size) {
+      for (const item of page.items) {
+        const ranges = item.type === 'glyphRun' && item.fileId === file.id && !item.via && !item.textSegments ? changedText.get(item.textField)?.ranges : null;
+        if (!ranges) continue;
+        // Character ranges [from, to) of the run that show changed text.
+        const marks = [];
+        item.at.forEach((a, k) => {
+          if (!ranges.some(([s, e]) => a >= s && a < e)) return;
+          if (marks.at(-1)?.[1] === k) marks.at(-1)[1] = k + 1; else marks.push([k, k + 1]);
+        });
+        if (marks.length) item.edited = marks;
+      }
+    }
     const map = sheets.maps[sheets.mapOfPage[pageNumber]];
     const nUp = (sheet?.nUp ?? 1) > 1;
     const flags = nUp ? (placed?.flags ?? 0) : 0;
@@ -848,12 +877,19 @@ export class Workspace {
     const file = this.#document(documentId);
     const { index } = file;
     const documents = [];
-    for (let r = 0; r < index.count; r++) if (index.id[r] === BDT_ID && !isContinuation(index, r)) documents.push(ebcdicName(await fieldData(file, r), 0, 8));
+    // Documents kept in a resource group (for Include Page) are no part of the page sequence and
+    // cannot be removed (US4); their numbers (1-based).
+    const resourceDocuments = [];
+    for (let r = 0; r < index.count; r++) {
+      if (index.id[r] !== BDT_ID || isContinuation(index, r)) continue;
+      documents.push(ebcdicName(await fieldData(file, r), 0, 8));
+      for (let p = index.parent[r]; p >= 0; p = index.parent[p]) if (index.id[p] === 0xd3a8c6) { resourceDocuments.push(documents.length); break; }
+    }
     const nops = await countNops(file);
     const missing = this.diagnostics.list({ fileId: file.id }).filter((d) => d.code === 'missingResource').map((d) => d.params.name);
     return {
       name: file.name, path: file.path, size: file.size, recordFormat: index.recordFormat, fieldCount: index.count,
-      documents, pageGroupCount: countIds(index, BNG_ID), pageCount: index.pages.length, tleCount: countIds(index, TLE_ID),
+      documents, resourceDocuments, pageGroupCount: countIds(index, BNG_ID), pageCount: index.pages.length, tleCount: countIds(index, TLE_ID),
       nopCount: nops.nopCount, isisTagCount: nops.isisTagCount,
       inlineResourceCount: this.catalog.list().filter((e) => e.origin === 'inline' && e.documentFileId === file.id).length,
       formDefinitions: this.listFormDefinitions(documentId), missingResources: [...new Set(missing)].sort(),
@@ -1115,11 +1151,40 @@ export class Workspace {
   /**
    * Decodes one structured field (data-model "StructuredField", see modca/fields.js).
    * @param {string} fileId File id.
-   * @param {number} fieldIndex Field index (row).
+   * @param {number|null} fieldIndex Field index (row).
+   * @param {string|null} [key] Key of a field pending changes add (then fieldIndex is null).
    * @returns {Promise<object>} The field with parameters, triplets, `decoded` and raw bytes.
    */
-  async getField(fileId, fieldIndex) {
-    return fieldOf(this.getFileRecord(fileId), fieldIndex, this.codePageOverrides.tle ?? null);
+  async getField(fileId, fieldIndex, key = null) {
+    const file = this.getFileRecord(fileId);
+    const pending = this.#pendingField(fileId, { row: fieldIndex, key });
+    const field = await fieldOf(file, key ? null : fieldIndex, this.codePageOverrides.tle ?? null, pending);
+    return pending ? { ...field, pending: true } : field;
+  }
+
+  /**
+   * The bytes pending changes give a field (feature 002): a changed field (not one deactivated,
+   * which keeps its data) or an added one.
+   * @param {string} fileId File id.
+   * @param {{row?: number|null, key?: string|null}} target Row, or key of an added field.
+   * @returns {{bytes: Uint8Array, near: number}|null} Bytes and the row they belong to or follow.
+   */
+  #pendingField(fileId, { row = null, key = null }) {
+    const session = this.editSessions?.get(fileId);
+    if (!session) return null;
+    const { rows, inserts } = session.fold();
+    if (key) {
+      for (const [after, list] of inserts) {
+        const ins = list.find((x) => x.key === key);
+        if (ins) return { bytes: ins.bytes, near: after };
+      }
+      throw Object.assign(new Error(`no added field ${key}`), { code: 'notFound' });
+    }
+    const c = rows.get(row);
+    if (c?.op !== 'replace') return null;
+    const id = this.getFileRecord(fileId).index.id[row];
+    if (id !== 0xd3eeee && c.bytes[3] === 0xd3 && c.bytes[4] === 0xee && c.bytes[5] === 0xee) return null;
+    return { bytes: c.bytes, near: row };
   }
 
   /**
@@ -1193,7 +1258,49 @@ export class Workspace {
    */
   async getTree(fileId, parentNodeId) {
     const { tle = null, nop = null } = this.codePageOverrides;
-    return treeOf(this.getFileRecord(fileId), parentNodeId, { tle, nop });
+    const file = this.getFileRecord(fileId);
+    const session = this.editSessions?.get(fileId);
+    if (!session) return treeOf(file, parentNodeId, { tle, nop });
+    // Pending changes (US5, FR-043; feature 002): the tree shows what the copy will have. Changed
+    // fields show their new data (TLE values, NOP texts), added ones appear where they go, and
+    // deleted, deactivated (become NOPs) and changed fields are marked.
+    const { rows, inserts } = session.fold();
+    const { index } = file;
+    const isNopBytes = (b) => b[3] === 0xd3 && b[4] === 0xee && b[5] === 0xee;
+    const deactivated = (row, b) => index.id[row] !== 0xd3eeee && isNopBytes(b);
+    const pending = {
+      data: (row) => {
+        const c = rows.get(row);
+        if (c?.op !== 'replace' || deactivated(row, c.bytes)) return undefined;
+        return c.bytes.subarray(index.header[row] ?? 9);
+      },
+      inserts,
+    };
+    const nodes = await treeOf(file, parentNodeId, { tle, nop, pending });
+    for (const node of nodes) {
+      if (node.type !== 'field' || node.row === null) continue;
+      const change = rows.get(node.row);
+      if (change?.op === 'remove') node.edit = 'deleted';
+      else if (change?.op === 'replace') {
+        if (deactivated(node.row, change.bytes)) node.edit = 'deactivated';
+        // Bytes put back as they were (a deactivation undone by activating) are no change.
+        else if (!(await this.#sameAsFile(file, node.row, change.bytes))) node.edit = 'changed';
+      }
+    }
+    return nodes;
+  }
+
+  /**
+   * Whether bytes are those a field has in the file.
+   * @param {object} file File record.
+   * @param {number} row Row.
+   * @param {Uint8Array} bytes Bytes (X'5A' and the whole field).
+   * @returns {Promise<boolean>} True if the same.
+   */
+  async #sameAsFile(file, row, bytes) {
+    if (bytes.length !== file.index.length[row]) return false;
+    const old = await file.byteSource.read(file.index.offset[row], file.index.length[row]);
+    return old.every((v, i) => v === bytes[i]);
   }
 
   /**
@@ -1226,10 +1333,15 @@ export class Workspace {
    * @param {number} length Number of bytes (at most 1 MiB per call).
    * @param {string} [codePage] Code page of the text column; default: the `text` override, else
    *   EBCDIC 273.
+   * @param {{row?: number|null, key?: string|null}|null} [target] A field: its bytes as pending
+   *   changes make them, when they change it or add it.
    * @returns {Promise<{rows: {offset: number, hex: string, text: string}[]}>} Rows.
    */
-  async getHex(fileId, offset, length, codePage) {
+  async getHex(fileId, offset, length, codePage, target = null) {
     const file = this.getFileRecord(fileId);
+    // A field as pending changes make it (feature 002).
+    const pending = target ? this.#pendingField(fileId, target) : null;
+    if (pending) return { rows: await hexRows(pending.bytes, offset ?? 0, codePage ?? this.codePageOverrides.text ?? DEFAULT_CODE_PAGE) };
     const start = Math.max(0, Math.min(offset, file.size));
     const n = Math.max(0, Math.min(length, file.size - start, 1 << 20));
     const bytes = n ? await file.byteSource.read(start, n) : new Uint8Array(0);
@@ -1315,7 +1427,16 @@ export class Workspace {
       }
       this.editSessions.delete(id);
     }
-    if (!this.editSessions.has(fileId)) this.editSessions.set(fileId, new EditSession(fileId));
+    if (!this.editSessions.has(fileId)) {
+      const session = new EditSession(fileId);
+      session.ownerOf = (after) => insertOwner(file.index, after);
+      this.editSessions.set(fileId, session);
+    }
+    // Pending text changes are drawn: the renderer reads changed text fields through this (US6).
+    file.dataOverlay ??= (row) => {
+      const session = this.editSessions.get(fileId);
+      return session ? textOverlay(session).get(row)?.data : undefined;
+    };
     return this.getEditState(fileId);
   }
 
@@ -1431,9 +1552,12 @@ export class Workspace {
   async prepareCopy(fileId) {
     return this.#serial(fileId, async () => {
       const file = this.getFileRecord(fileId);
-      const state = this.#session(fileId).fold();
+      const folded = this.#session(fileId).fold();
+      // AFP Tagging pointers rewritten (T094), then the document index over the result.
+      const tagging = await planTaggingUpdates(file, folded, () => this.getXmp(fileId));
+      const state = withTaggingUpdates(folded, tagging.updates);
       const { updates, kept } = await planIndexUpdates(file, state);
-      const others = await findUnsatisfiedRefs(file, state, () => this.getXmp(fileId), (row) => this.#tleOwnerOf(file, row));
+      const others = await findUnsatisfiedRefs(file, folded, () => this.getXmp(fileId), (row) => this.#tleOwnerOf(file, row));
       const final = withIndexUpdates(state, updates);
       const problems = await checkCopy(file, final);
       // The end check reads the built copy (a Blob of slices of the original and the new fields).
@@ -1441,9 +1565,10 @@ export class Workspace {
       return {
         name: this.#copyName(file),
         indexUpdates: updates.map(({ row, values }) => ({ row, values })),
+        taggingUpdates: tagging.updates.reduce((n, u) => n + u.tags, 0),
         unsatisfiedRefs: [...kept.map((k) => ({ kind: 'indexEntry', ...k })), ...others],
         problems: problems.map((p) => ({ ...p, offset: file.index.offset[p.row] })),
-        orphanResources: [],
+        orphanResources: (await this.#orphans(file, state)).map(({ id, type, name }) => ({ id, type, name })),
       };
     });
   }
@@ -1452,12 +1577,31 @@ export class Workspace {
    * Builds the edited copy (FR-004, FR-005, FR-008), with its document index adjusted
    * (FR-006a); the original is only read.
    * @param {string} fileId File id.
+   * @param {{removeResources?: string[]}} [options] Ids of resources from prepareCopy's
+   *   `orphanResources` to leave out of the copy.
    * @returns {Promise<{blob: Blob, name: string}>} The copy and its suggested name.
    */
-  async buildCopy(fileId) {
+  async buildCopy(fileId, { removeResources = [] } = {}) {
     return this.#serial(fileId, async () => {
       const file = this.getFileRecord(fileId);
-      const state = this.#session(fileId).fold();
+      let state = this.#session(fileId).fold();
+      // Resources only removed parts used, which the user chose to leave out (FR-033).
+      if (removeResources.length) {
+        const entries = this.catalog.list().filter((e) => e.origin === 'inline' && e.fileId === file.id);
+        const chosen = await removableResources(file, state, entries,
+          (await this.#orphans(file, state)).filter((o) => removeResources.includes(o.id)));
+        if (chosen.length) {
+          const inserts = new Map([...state.inserts].map(([k, v]) => [k, [...v]]));
+          const left = chosen.map((o) => [o.from, o.to]);
+          // A resource group with nothing left in it goes as well.
+          left.push(...emptiedResourceGroups(file, [...state.ranges, ...left]));
+          const next = { rows: new Map(state.rows), inserts, ranges: [...state.ranges, ...left] };
+          applyRanges(next, left, this.#session(fileId).ownerOf);
+          state = next;
+        }
+      }
+      const tagging = await planTaggingUpdates(file, state, () => this.getXmp(fileId));
+      state = withTaggingUpdates(state, tagging.updates);
       const { updates } = await planIndexUpdates(file, state);
       const final = withIndexUpdates(state, updates);
       // A copy with a field that breaks MO:DCA or its encoding is not written (FR-009b).
@@ -1597,6 +1741,57 @@ export class Workspace {
    */
   async getTleCell(fileId, row, name) {
     return cellTles(await this.#tleContext(fileId), row, name);
+  }
+
+  /**
+   * The TLE of a structured field, for editing it in the structure view: its id for
+   * setTleValues, its name and its value with pending changes.
+   * @param {string} fileId File id.
+   * @param {{row?: number|null, key?: string|null}} target TLE field row, or key of an added TLE.
+   * @returns {Promise<{id: string, name: string, value: string|null, inRemoved?: boolean}|null>} TLE
+   *   (value null: deleted; `inRemoved`: inside a removed page, page group or document), or null
+   *   when the field is no TLE (or a continuation segment).
+   */
+  async getTleOfField(fileId, { row = null, key = null }) {
+    const ctx = await this.#tleContext(fileId);
+    const edits = tleEdits(ctx.session);
+    if (key) {
+      const a = edits.added.get(key);
+      return a ? { id: key, name: a.name, value: a.value } : null;
+    }
+    const { store } = ctx;
+    // TLEs are kept in file order: binary search for the row.
+    let lo = 0;
+    let hi = store.count - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (store.row[mid] < row) lo = mid + 1;
+      else if (store.row[mid] > row) hi = mid - 1;
+      else {
+        const t = (ctx.table.rawAt ?? ctx.table.decodeAt)(store, mid);
+        const value = edits.values.has(mid) ? edits.values.get(mid) : t.value;
+        // Inside a removed page, page group or document: it comes back only with that (F-06).
+        const inRemoved = (ctx.session.fold().ranges ?? []).some(([a, b]) => row >= a && row <= b);
+        return { id: `t${mid}`, name: ctx.table.decodeAt(store, mid).name, value, ...(inRemoved ? { inRemoved } : {}) };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Brings deleted TLEs back as one change, with their values in the file.
+   * @param {string} fileId File id.
+   * @param {string[]} ids TLE ids ("t<number>", getTleOfField or getTleCell).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async restoreTles(fileId, ids, label = 'TLE') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#tleContext(fileId);
+      const touched = await restoreTles(ctx, ids, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched };
+    });
   }
 
   /**
@@ -1763,7 +1958,458 @@ export class Workspace {
    * @returns {Promise<object[]>} Data-model Nop objects with `text` and `hex`.
    */
   async getNops(fileId) {
-    return readNops(this.getFileRecord(fileId), this.codePageOverrides.nop);
+    const nops = await readNops(this.getFileRecord(fileId), this.codePageOverrides.nop);
+    // In edit mode with the pending edits and their marks (FR-023).
+    const session = this.editSessions.get(fileId);
+    return session ? editedNops(nops, session, this.codePageOverrides.nop) : nops;
+  }
+
+  /**
+   * Context for NOP edits.
+   * @param {string} fileId File id.
+   * @returns {object} {file, session, override, isCurrent}.
+   */
+  #nopContext(fileId) {
+    const session = this.#session(fileId);
+    return { file: this.getFileRecord(fileId), session, override: this.codePageOverrides.nop, isCurrent: () => this.editSessions.get(fileId) === session };
+  }
+
+  /**
+   * The text of a NOP as it is, control characters included, for editing it (FR-020).
+   * @param {string} fileId File id.
+   * @param {number|string} id NOP (`id` of a getNops row).
+   * @returns {Promise<{text: string, exact: boolean, codePage: string}>} Text; `exact`: writing it
+   *   back gives the same bytes.
+   */
+  async getNopText(fileId, id) {
+    return this.#serial(fileId, () => nopEditText(this.#nopContext(fileId), id));
+  }
+
+  /**
+   * Sets one text for NOPs (FR-020, FR-021), each written in the encoding it is shown in.
+   * @param {string} fileId File id.
+   * @param {(number|string)[]} ids NOPs: `id` of the rows getNops returns.
+   * @param {string} text Text.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and the number of NOPs changed (`touched`).
+   */
+  async setNopText(fileId, ids, text, label) {
+    return this.#serial(fileId, async () => {
+      const touched = await setNopText(this.#nopContext(fileId), ids, text, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Deletes NOPs (FR-021).
+   * @param {string} fileId File id.
+   * @param {(number|string)[]} ids NOPs.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deleteNops(fileId, ids, label) {
+    return this.#serial(fileId, async () => {
+      const touched = await deleteNops(this.#nopContext(fileId), ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Adds a NOP after a NOP or at the start of a page or document (FR-022).
+   * @param {string} fileId File id.
+   * @param {{after: number|string}|{pageStart: number}|{documentStart: number|null}} place Place
+   *   (edit/nop-edit.js NopPlace).
+   * @param {string} text Text.
+   * @param {string} [codePage] Code page (default: the one chosen for NOPs, else EBCDIC 273).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and the new NOP's `id`.
+   */
+  async addNop(fileId, place, text, codePage, label) {
+    return this.#serial(fileId, async () => {
+      const id = await addNop(this.#nopContext(fileId), place, text, codePage, label);
+      return { ...this.getEditState(fileId), touched: 1, id };
+    });
+  }
+
+  /**
+   * Context for removing pages and documents.
+   * @param {string} fileId File id.
+   * @returns {Promise<object>} The TLE context: {file, session, isCurrent, store, table}.
+   */
+  async #removeContext(fileId) {
+    return { ...(await this.#tleContext(fileId)), nopOverride: this.codePageOverrides.nop };
+  }
+
+  /**
+   * Whether the removed pages change which pages share a sheet (FR-034).
+   * @param {string} fileId File id.
+   * @returns {Promise<boolean>} True when the copy's sheets differ.
+   */
+  async #sheetChange(fileId) {
+    const file = this.getFileRecord(fileId);
+    const pages = new Set(removedPages(file, this.#session(fileId).fold()));
+    if (!pages.size) return false;
+    return sheetLayoutChanges(await this.getSheetLayout(fileId), file.index.pages.length, pages);
+  }
+
+  /**
+   * Removes pages (FR-030, FR-032, FR-035) as one change.
+   * @param {string} fileId File id.
+   * @param {number[]} pageNumbers Pages (1-based).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and `sheetLayoutChanges` (FR-034).
+   */
+  async removePages(fileId, pageNumbers, label) {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const touched = await removePages(ctx, pageNumbers, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched, sheetLayoutChanges: await this.#sheetChange(fileId) };
+    });
+  }
+
+  /**
+   * What can be brought back of a field (structure view): the document, page, page element or NOP
+   * it is the Begin field (or the NOP) of, when a pending change removed it on its own.
+   * @param {string} fileId File id.
+   * @param {number} row Field row.
+   * @returns {object|null} Target for restoreRemoved (edit/restore.js), or null.
+   */
+  getRestorable(fileId, row) {
+    const session = this.editSessions.get(fileId);
+    if (!session) return null;
+    const file = this.getFileRecord(fileId);
+    return restorableAt({ file, session }, row, { page: locateField(file, row)?.pageNumber ?? null });
+  }
+
+  /**
+   * The documents and pages of a file for the editor of documents and pages (edit mode): each
+   * document with its name, its pages and whether it can be removed, is removed, or can be
+   * brought back on its own; the pages pending changes remove and those that can come back.
+   * @param {string} fileId Document file id.
+   * @returns {Promise<{documents: {number: number, name: string, firstPage: number|null,
+   *   pageCount: number, inResources: boolean, removed: boolean, restorable: boolean}[],
+   *   pageCount: number, removedPages: number[], restorablePages: number[]}>} Outline.
+   */
+  async getDocumentOutline(fileId) {
+    const file = this.#document(fileId);
+    const { index } = file;
+    const session = this.editSessions.get(fileId);
+    const state = session?.fold() ?? { ranges: [] };
+    const removedDocs = new Set(removedDocuments(file, state));
+    const active = session?.active ?? [];
+    const restorableDocs = new Set(active.flatMap((c) => c.data?.documents ?? []));
+    const restorablePages = [...new Set(active.flatMap((c) => c.data?.pages ?? []))].sort((a, b) => a - b);
+    const kept = new Set(documentRows(index));
+    const read = sequentialReader(file);
+    const pages = index.pages;
+    // First page at or after a row (binary search: pages are in file order).
+    const pageAt = (row) => {
+      let lo = 0;
+      let hi = pages.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pages[mid] < row) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    const documents = [];
+    for (const row of allDocumentRowsOf(index)) {
+      const number = documents.length + 1;
+      const end = index.end[row] >= 0 ? index.end[row] : index.count;
+      const first = pageAt(row);
+      const count = pageAt(end) - first;
+      // The name it is shown with: a replacing name (FQN X'01'), else its token (re-check 07).
+      const name = (await beginDisplayName(file, row).catch(() => null)) ?? ebcdicName(await read(row), 0, 8);
+      documents.push({
+        number, name, firstPage: count ? first + 1 : null, pageCount: count,
+        inResources: !kept.has(row), removed: removedDocs.has(number), restorable: removedDocs.has(number) && restorableDocs.has(number),
+      });
+    }
+    // Once for all pages (re-check 08); a page of a removed document comes back only with it (F-09).
+    const gonePages = removedPages(file, state);
+    const gone = new Set(gonePages);
+    const docRows = allDocumentRowsOf(index);
+    const docOfPage = (p) => {
+      let lo = 0;
+      let hi = docRows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (docRows[mid] < pages[p - 1]) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    return {
+      documents, pageCount: pages.length, removedPages: gonePages,
+      restorablePages: restorablePages.filter((p) => gone.has(p) && !removedDocs.has(docOfPage(p))),
+    };
+  }
+
+  /**
+   * The names of pages (Begin Page), for the editor of documents and pages.
+   * @param {string} fileId Document file id.
+   * @param {number} first First page number (1-based).
+   * @param {number} count Number of pages (at most 1000).
+   * @returns {Promise<string[]>} Names.
+   */
+  async getPageNames(fileId, first, count) {
+    const file = this.#document(fileId);
+    const { pages } = file.index;
+    const out = [];
+    const read = sequentialReader(file);
+    for (let p = Math.max(1, first); p < first + Math.min(count, 1000) && p <= pages.length; p++) {
+      out.push((await beginDisplayName(file, pages[p - 1]).catch(() => null)) ?? ebcdicName(await read(pages[p - 1]), 0, 8));
+    }
+    return out;
+  }
+
+  /**
+   * What the structure view can remove at a field: the page or document it begins.
+   * @param {string} fileId File id.
+   * @param {number} row Field row.
+   * @returns {{document: number}|{page: number}|null} Page or document number, or null.
+   */
+  getRemovable(fileId, row) {
+    const session = this.editSessions.get(fileId);
+    return session ? removableAt({ file: this.getFileRecord(fileId), session }, row) : null;
+  }
+
+  /**
+   * Brings back removed documents, pages, page elements or NOPs as one change (edit/restore.js).
+   * @param {string} fileId File id.
+   * @param {object|object[]} target `{document}`, `{page}`, `{content: {page, id}}` or `{nop}`, or
+   *   a list of them.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async restoreRemoved(fileId, target, label = 'Restore') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      try {
+        const touched = await restoreRemoved(ctx, target, label);
+        return { ...this.getEditState(fileId), touched };
+      } finally {
+        // The rewritten history's TLE data counts (or the old one, when refused): shown from all changes.
+        await this.#refreshEdits(fileId);
+      }
+    });
+  }
+
+  /**
+   * Removes documents (FR-031) as one change.
+   * @param {string} fileId File id.
+   * @param {number[]} documentNumbers Documents (1-based, in the order of getFileDetails `documents`).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` and `sheetLayoutChanges`.
+   */
+  async removeDocuments(fileId, documentNumbers, label) {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const touched = await removeDocuments(ctx, documentNumbers, label);
+      await this.#syncTable(fileId, ctx);
+      return { ...this.getEditState(fileId), touched, sheetLayoutChanges: await this.#sheetChange(fileId) };
+    });
+  }
+
+  /**
+   * The pages and documents pending changes remove (marks in thumbnails and the page view; the
+   * page content editor).
+   * @param {string} fileId File id.
+   * @returns {{pages: number[], documents: number[]}} Numbers (1-based); empty without edit mode.
+   */
+  getRemoved(fileId) {
+    const session = this.editSessions.get(fileId);
+    if (!session) return { pages: [], documents: [] };
+    const file = this.getFileRecord(fileId);
+    const state = session.fold();
+    return { pages: removedPages(file, state), documents: removedDocuments(file, state) };
+  }
+
+  /**
+   * Lists the elements of a page that produce output (FR-040), with where they are drawn and a
+   * text preview, and what pending changes do with them.
+   * @param {string} fileId Document file id.
+   * @param {number} pageNumber Page number.
+   * @returns {Promise<{unitsPerInch: {x: number, y: number}, elements: object[]}>} edit/content.js ContentElement
+   *   with `box` (page units, null when nothing is drawn) and `text` (first characters of text).
+   */
+  async getPageContent(fileId, pageNumber) {
+    const file = this.#document(fileId);
+    const elements = await pageContent(file, pageNumber, this.editSessions?.get(fileId) ?? null);
+    const model = await this.#renderPageAsPrinted(await this.#renderContext(file), file, pageNumber, { withEdits: false });
+    for (const e of elements) {
+      const rows = new Set();
+      for (let r = e.from; r <= e.to; r++) rows.add(r);
+      let box = null;
+      let text = '';
+      for (const item of model.items) {
+        if (!markedItem(item, rows, file.id)) continue;
+        const b = itemBox(item);
+        if (b) {
+          box = box ? {
+            x: Math.min(box.x, b.x), y: Math.min(box.y, b.y),
+            width: Math.max(box.x + box.width, b.x + b.width) - Math.min(box.x, b.x),
+            height: Math.max(box.y + box.height, b.y + b.height) - Math.min(box.y, b.y),
+          } : b;
+        }
+        if (item.type === 'glyphRun' && text.length < 60) text += `${text ? ' ' : ''}${item.text ?? ''}`;
+      }
+      e.box = box;
+      e.text = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    }
+    // Page units per inch (x and y may differ).
+    const units = model.unitsPerInch;
+    return { unitsPerInch: typeof units === 'number' ? { x: units, y: units } : units ?? { x: 1440, y: 1440 }, elements };
+  }
+
+  /**
+   * The page element a structured field starts (Begin of an object, PTX field, include field),
+   * for deleting, deactivating or activating it in the structure view.
+   * @param {string} fileId Document file id.
+   * @param {number} row Field row.
+   * @returns {Promise<{page: number, element: object}|null>} Its page and the element
+   *   (edit/content.js ContentElement), or null when the field starts none.
+   */
+  async getContentElement(fileId, row) {
+    const file = this.#document(fileId);
+    const page = locateField(file, row)?.pageNumber;
+    if (!page) return null;
+    const elements = await pageContent(file, page, this.editSessions?.get(fileId) ?? null);
+    const element = elements.find((e) => e.id === row);
+    return element ? { page, element } : null;
+  }
+
+  /**
+   * Deletes elements of a page (FR-041) as one change.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids (getPageContent).
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deleteContent(fileId, pageNumber, ids, label = 'Delete') {
+    return this.#serial(fileId, async () => {
+      const touched = await deleteContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Deactivates elements of a page (FR-042) as one change: their fields become NOPs of the same
+   * length.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async deactivateContent(fileId, pageNumber, ids, label = 'Deactivate') {
+    return this.#serial(fileId, async () => {
+      const touched = await deactivateContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * Activates deactivated elements of a page again as one change.
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page number.
+   * @param {number[]} ids Element ids.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state and `touched`.
+   */
+  async activateContent(fileId, pageNumber, ids, label = 'Activate') {
+    return this.#serial(fileId, async () => {
+      const touched = await activateContent(await this.#removeContext(fileId), pageNumber, ids, label);
+      return { ...this.getEditState(fileId), touched };
+    });
+  }
+
+  /**
+   * The piece of text under a character of the page (US6, FR-045, FR-049), or why it cannot be
+   * changed.
+   * @param {string} fileId Document file id.
+   * @param {object} item The glyph run as the render model has it (getRenderModel, getSheet).
+   * @param {number} charIndex Character in the run.
+   * @returns {Promise<{field: number, start: number, end: number, text: string, chars: [number, number],
+   *   fontRef: string}>} Piece: its PTX field, byte range, text, the characters of the run that show
+   *   it, and its font.
+   * @throws {NotAllowedError} The reason (edit/text-edit.js findPiece).
+   */
+  async getTextPiece(fileId, item, charIndex) {
+    const file = this.#document(fileId);
+    const piece = await findPiece(file, item, charIndex, (ref) => this.fontHandles.get(ref));
+    return { ...piece, fontRef: item.font.ref };
+  }
+
+  /**
+   * Changes a piece of text (US6, FR-046–FR-048) as one change, and says whether the new text
+   * reaches into other text or beyond the page (FR-047: a warning, not a refusal).
+   * @param {string} fileId Document file id.
+   * @param {number} pageNumber Page number.
+   * @param {{field: number, start: number, end: number, fontRef: string}} piece From getTextPiece.
+   * @param {string} text New text.
+   * @param {string} [label] Text for the change list.
+   * @returns {Promise<object>} Edit state, `touched` (0: unchanged), `overlap` and `outside`.
+   */
+  async setText(fileId, pageNumber, piece, text, label = 'Text') {
+    return this.#serial(fileId, async () => {
+      const ctx = await this.#removeContext(fileId);
+      const font = this.fontHandles.get(piece.fontRef);
+      if (!font || font.kind === 'substitute' || !font.encode) throw new NotAllowedError('font missing', 'missingFont');
+      const changed = await setPieceText(ctx, piece, text, font, label);
+      const warnings = changed ? await this.#textWarnings(fileId, pageNumber, piece.field, changed) : { overlap: false, outside: false };
+      return { ...this.getEditState(fileId), touched: changed ? 1 : 0, ...warnings };
+    });
+  }
+
+  /**
+   * Whether the text of a changed field overlaps other text or leaves the page (FR-047).
+   * @param {string} fileId File id.
+   * @param {number} pageNumber Page.
+   * @param {number} field Changed PTX field.
+   * @param {{start: number, end: number}} range Bytes of the new text in the field's data.
+   * @returns {Promise<{overlap: boolean, outside: boolean}>} Warnings.
+   */
+  async #textWarnings(fileId, pageNumber, field, range) {
+    const model = await this.getRenderModel(fileId, pageNumber);
+    const runs = model.items.filter((i) => i.type === 'glyphRun' && i.text?.trim());
+    const own = (i) => i.textField === field && i.fileId === fileId && !i.via;
+    const inRange = (a) => a >= range.start && a < range.end;
+    const others = runs.filter((i) => !own(i) || !i.at?.some(inRange));
+    const boxes = (list) => list.map((i) => itemBox(i)).filter(Boolean);
+    // The new text: the characters of its runs that come from its bytes.
+    const mine = [];
+    for (const i of runs) {
+      if (!own(i) || !i.at?.some(inRange)) continue;
+      const k = i.at.map((a, n) => (inRange(a) ? n : -1)).filter((n) => n >= 0);
+      const lastDx = i.dx[k.at(-1)];
+      const end = k.at(-1) === i.dx.length - 1 ? i.extent.inline : i.dx[k.at(-1) + 1];
+      const part = { ...i, x: i.x + i.dx[k[0]], dx: i.dx.slice(k[0], k.at(-1) + 1).map((v) => v - i.dx[k[0]]),
+        extent: { ...i.extent, inline: Math.max(end, lastDx) - i.dx[k[0]] }, ids: i.ids.slice(k[0], k.at(-1) + 1) };
+      const b = itemBox(part);
+      if (b) mine.push(b);
+    }
+    // Boxes touch at their edges on one line: only a real overlap counts (a quarter of the height).
+    const hits = (a, b) => {
+      const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      return w > 1 && h > Math.min(a.height, b.height) / 4;
+    };
+    const overlap = mine.some((a) => boxes(others).some((b) => hits(a, b)));
+    const outside = mine.some((b) => b.x < 0 || b.y < 0 || b.x + b.width > model.widthUnits || b.y + b.height > model.heightUnits);
+    return { overlap, outside };
+  }
+
+  /**
+   * Inline resources of a file only removed parts used (FR-033).
+   * @param {object} file File record.
+   * @param {object} state Folded state.
+   * @returns {Promise<object[]>} edit/remove.js orphanResources.
+   */
+  async #orphans(file, state) {
+    const entries = this.catalog.list().filter((e) => e.origin === 'inline' && e.fileId === file.id);
+    return orphanResources(file, state, entries);
   }
 
   /**

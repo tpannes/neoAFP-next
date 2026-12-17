@@ -112,6 +112,7 @@ export class DocumentView extends HTMLElement {
     // Every occurrence on the pages shown is marked (the scroller asks marksOf for each page it
     // draws); the current hit (the one the arrows go to) stronger.
     this.search.addEventListener('hit', (e) => this.#showHit(e.detail));
+    this.search.addEventListener('edittext', (e) => this.#editAtHit(e.detail));
     // Pages whose occurrences arrive together are drawn again once.
     let redraw = null;
     this.search.addEventListener('marks', () => {
@@ -154,6 +155,10 @@ export class DocumentView extends HTMLElement {
     this.scroller.addEventListener('pickmove', (e) => { if (e.detail.pointerType !== 'touch') this.picker.move(e.detail.clientX, e.detail.clientY, e.detail.pointerType); });
     this.scroller.addEventListener('pickclick', (e) => this.picker.click(e.detail.clientX, e.detail.clientY, e.detail));
     this.scroller.addEventListener('blankclick', () => this.#endMarking());
+    // Edit mode: a double click on text (US6) goes to the viewer, with the page it lies on.
+    this.scroller.addEventListener('textedit', (e) => {
+      this.dispatchEvent(new CustomEvent('textedit', { bubbles: true, detail: { ...e.detail, page: e.detail.hit.area?.pageNumber ?? this.page } }));
+    });
     this.scroller.addEventListener('inspectselect', (e) => {
       this.dispatchEvent(new CustomEvent('inspectfield', { bubbles: true, detail: { item: e.detail.item, page: e.detail.area?.pageNumber ?? this.page } }));
     });
@@ -504,6 +509,27 @@ export class DocumentView extends HTMLElement {
     }
     // The view is at the hit: the next step continues from it, not from the page shown.
     this.search.viewPage = null;
+  }
+
+  /**
+   * F2 in the search field (edit mode): opens the text input at the current hit, as a double
+   * click on it would.
+   * @param {object|null} hit Current occurrence (page, item, characters) or null.
+   * @returns {Promise<void>} Resolves when the input is open or the reason is told.
+   */
+  async #editAtHit(hit) {
+    const tell = (key) => this.dispatchEvent(new CustomEvent('textstatus', { bubbles: true, detail: t(key) }));
+    if (!hit || hit.itemIndex === undefined || hit.itemIndex === null) {
+      tell('textEdit.noHit');
+      return;
+    }
+    await this.#showHit(hit);
+    const found = this.scroller.textAt(this.#rowOf(hit.pageNumber), hit.pageNumber, hit.itemIndex, hit.charStart ?? 0);
+    if (!found) {
+      tell('textEdit.noHit');
+      return;
+    }
+    this.dispatchEvent(new CustomEvent('textedit', { bubbles: true, detail: { ...found, page: hit.pageNumber, returnTo: this.search.input } }));
   }
 
   /** Ends a field marking and Inspect; search hits stay. */

@@ -13,6 +13,7 @@
 
 import { fieldData, sequentialReader } from './access.js';
 import { ebcdicName } from './bytes.js';
+import { FLAG_EXTENSION } from './reader.js';
 import { lookupField } from './registry/index.js';
 import { fieldTriplets, pageNumberOfBegin, enclosingPage } from '../meta/owner.js';
 import { tlePreview } from '../meta/tle.js';
@@ -180,7 +181,8 @@ async function fieldNode(file, row, read, overrides = {}) {
     pageNumber: pageOf(file, row),
     // A segmented TLE is one TLE: its first segment shows the whole of it, later segments show
     // none (test report 8 finding 09).
-    tle: id === TLE && !isContinuation(index, row) ? await tlePreview(file, row, await segmentedData(file, row), overrides.tle ?? null).catch(() => null) : null,
+    tle: id === TLE && !isContinuation(index, row)
+      ? await tlePreview(file, row, overrides.pending?.data(row) ?? await segmentedData(file, row), overrides.tle ?? null).catch(() => null) : null,
     nop: id === NOP ? await nopPreview(data, overrides.nop ?? null) : null,
   };
 }
@@ -256,7 +258,8 @@ async function nopPreview(data, override) {
  * @returns {Promise<TreeNode[]>} Triplet nodes, each with its `preview` (or null).
  */
 async function tripletNodes(file, row, overrides = {}) {
-  const { triplets, data } = await tripletsOf(file, row);
+  const pending = overrides.pending?.data(row);
+  const { triplets, data } = await tripletsOf(file, row, pending ? () => pending : undefined);
   const base = file.index.offset[row] + file.index.header[row];
   const page = pageOf(file, row);
   const override = file.index.id[row] === TLE ? overrides.tle ?? null : null;
@@ -279,20 +282,58 @@ async function tripletNodes(file, row, overrides = {}) {
  */
 export async function getTree(file, parentNodeId, overrides = {}) {
   const { index } = file;
-  // Child lists can be long (a document's page groups): read them in file order through one
-  // sequential reader, one after the other, instead of one read per node.
-  const nodes = async (rows) => {
-    const read = sequentialReader(file);
+  const inserts = overrides.pending?.inserts ?? null;
+  // Fields pending changes add (feature 002): after the field they follow; after a Begin field
+  // as its first fields, after an End field (shown below its Begin) after the Begin.
+  const added = async (after, parent) => {
     const out = [];
-    for (const r of rows) out.push(await fieldNode(file, r, read, overrides));
+    for (const ins of inserts?.get(after) ?? []) out.push({ ...await insertedNode(file, after, ins, overrides), parentRow: parent });
     return out;
   };
-  if (parentNodeId === undefined || parentNodeId === null) return nodes(childFieldRows(index, -1));
+  // Child lists can be long (a document's page groups): read them in file order through one
+  // sequential reader, one after the other, instead of one read per node.
+  const nodes = async (rows, parent) => {
+    const base = sequentialReader(file);
+    const read = overrides.pending ? async (r) => overrides.pending.data(r) ?? base(r) : base;
+    const out = parent >= 0 ? await added(parent, parent) : [];
+    for (const r of rows) {
+      out.push(await fieldNode(file, r, read, overrides));
+      if (r === index.end[parent]) continue;
+      out.push(...await added(isBegin(index, r) ? index.end[r] : r, parent));
+    }
+    return out;
+  };
+  if (parentNodeId === undefined || parentNodeId === null) return nodes(childFieldRows(index, -1), -1);
   const row = Number(parentNodeId);
   if (!Number.isInteger(row) || row < 0 || row >= index.count) throw new RangeError(`unknown tree node: ${parentNodeId}`);
   const triplets = await tripletNodes(file, row, overrides);
-  const inner = isBegin(index, row) ? await nodes(childFieldRows(index, row)) : [];
+  const inner = isBegin(index, row) ? await nodes(childFieldRows(index, row), row) : [];
   return [...triplets, ...inner];
+}
+
+/**
+ * The node of a field pending changes add (feature 002): no row of the file, its key instead.
+ * @param {object} file File record.
+ * @param {number} after Row it follows.
+ * @param {{key: string, bytes: Uint8Array}} ins The insert (X'5A' and the whole field).
+ * @param {{tle?: string|null, nop?: string|null}} overrides Code pages chosen for TLEs and NOPs.
+ * @returns {Promise<TreeNode>} Node with `key`, `after` and `edit: 'added'` (getTree adds
+ *   `parentRow`, the row of the Begin field it lies in, -1 at the top level).
+ */
+async function insertedNode(file, after, ins, overrides) {
+  const { bytes } = ins;
+  const id = (bytes[3] << 16) | (bytes[4] << 8) | bytes[5];
+  const data = bytes.subarray(9 + (bytes[6] & FLAG_EXTENSION ? bytes[9] : 0));
+  const entry = lookupField(id);
+  return {
+    id: `+${ins.key}`, type: 'field', row: null, key: ins.key, after, kind: fieldKind(id),
+    code: id.toString(16).toUpperCase().padStart(6, '0'),
+    shortName: entry?.shortName ?? null, fullName: entry?.fullName ?? null, label: '',
+    offset: null, length: bytes.length, hasChildren: false, pageNumber: pageOf(file, after),
+    tle: id === TLE ? await tlePreview(file, after, data, overrides.tle ?? null).catch(() => null) : null,
+    nop: id === NOP ? await nopPreview(data, overrides.nop ?? null) : null,
+    edit: 'added',
+  };
 }
 
 /**

@@ -237,7 +237,10 @@ export async function checkCopy(file, state) {
   }
   for (const [after, list] of state.inserts) {
     // Never between the segments of a segmented field (test report 4 finding 1).
-    if (index.flags[after] & 0x20) {
+    // A segmented field rewritten as one whole field (a Metadata Object re-split, test report on
+    // 3.0.0-beta.12 F-08) ends there.
+    const now = state.rows.get(after);
+    if ((now?.op === 'replace' ? now.bytes[6] : index.flags[after]) & 0x20) {
       out.push({ row: after, reason: 'structure' });
       continue;
     }
@@ -296,13 +299,15 @@ export async function verifyIndex(file, state, copy) {
   const same = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
   const out = [];
   for (const row of iels) {
+    // Not in the copy: nothing to check (test report on 3.0.0-beta.18 F-07).
+    if (layout.removed(row)) continue;
     const segmented = (index.flags[row] & 0x20) || (row > 0 && index.id[row - 1] === IEL && index.flags[row - 1] & 0x20);
     if (segmented) {
       out.push({ row, reason: 'segmentedIndex' });
       continue;
     }
     const offset = byteOffsetOf(positionTriplet(await fieldData(file, row)));
-    if (offset === null || layout.removed(row)) continue;
+    if (offset === null) continue;
     // The document is the one the index is tied to by its place (MO:DCA Figure 23); without one
     // in this file, nothing here moves relative to the indexed document.
     const bdt = await documentOfIndex(file, index.parent[row]);

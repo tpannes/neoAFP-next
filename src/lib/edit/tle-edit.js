@@ -40,6 +40,7 @@ import { lastSegment, firstSegment } from '../modca/field-index.js';
 import { isWellFormed } from '../codepages/well-formed.js';
 import { decodeBeginName } from '../modca/structures.js';
 import { OID_METADATA } from '../objcontainer/object-types.js';
+import { insertGone } from './session.js';
 
 const TLE = 0xd3a090;
 const BAG = 0xd3a8c9;
@@ -74,7 +75,7 @@ export class NotAllowedError extends Error {
 export function tleEdits(session) {
   const values = new Map();
   const added = new Map();
-  for (const change of session.changes) {
+  for (const change of session.active) {
     for (const t of change.data?.tles ?? []) {
       if (t.key) {
         const a = added.get(t.key);
@@ -503,10 +504,12 @@ async function buildChange(ctx, sets, adds) {
     }
   }
   for (const a of adds) {
+    const after = await insertionRow(ctx, a.row);
+    // A page or page group removed in this session takes no new TLEs (the copy would drop them).
+    if (inRemoved(ctx, after)) throw new NotAllowedError('the place is removed', 'removedPlace');
     const key = ctx.session.newKey();
     rows.add(a.row);
     tles.push({ key, add: { row: a.row, name: a.name, value: a.value } });
-    const after = await insertionRow(ctx, a.row);
     ops.push({ op: 'insert', after, key, bytes: await newTle(ctx, a.row, a.name, a.value, after) });
   }
   return { tles, ops, rows };
@@ -582,6 +585,41 @@ export async function applyTleChange(ctx, kind, label, sets, adds = []) {
 }
 
 /**
+ * Brings deleted TLEs of the file back as one change, with the value and bytes they have in the
+ * file (a deleted TLE's id stays refused for setting a value, finding 11: bringing it back is
+ * asked for on its own). TLEs that are not deleted are skipped. The field becomes the file's
+ * again as it is (op `keep`: its padding stays and it is not checked anew, test report on
+ * 3.0.0-beta.18 F-06); a TLE inside a removed page, page group or document comes back with that.
+ * @param {object} ctx Context.
+ * @param {string[]} ids TLEs ("t<number>").
+ * @param {string} label Short description.
+ * @returns {Promise<number>} Number of TLEs brought back.
+ * @throws {NotAllowedError} Reasons `unknownTle`, `insideRemoved`.
+ */
+export async function restoreTles(ctx, ids, label) {
+  const edits = tleEdits(ctx.session);
+  const tles = [];
+  const ops = [];
+  const rows = new Set();
+  const { ranges = [] } = ctx.session.fold();
+  for (const id of new Set(ids)) {
+    if (!/^t(0|[1-9]\d*)$/.test(id) || Number(id.slice(1)) >= ctx.store.count) throw new NotAllowedError(`no TLE ${id}`, 'unknownTle');
+    const i = Number(id.slice(1));
+    if (edits.values.get(i) !== null) continue;
+    const row = ctx.store.row[i];
+    if (ranges.some(([a, b]) => row >= a && row <= b)) throw new NotAllowedError(`TLE ${id} lies in a removed part`, 'insideRemoved');
+    ops.push({ op: 'keep', row });
+    tles.push({ i, value: (ctx.table.rawAt ?? ctx.table.decodeAt)(ctx.store, i).value });
+    rows.add(ctx.table.rowOfTle[i]);
+  }
+  if (!tles.length) return 0;
+  if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
+  ctx.session.apply({ kind: 'tle.restore', label, ops, data: { tles } });
+  ctx.table.applyEdits(tleEdits(ctx.session), rows);
+  return tles.length;
+}
+
+/**
  * Sets one value for an attribute in many rows (FR-011): each TLE of that name in a row gets the
  * value; rows without one get a new TLE.
  * @param {object} ctx Context.
@@ -598,7 +636,20 @@ export async function setTleColumn(ctx, rows, name, value) {
     if (cell.length) for (const t of cell) { if (t.value !== value) sets.push({ id: t.id, value }); }
     else adds.push({ row, name, value });
   }
-  return applyTleChange(ctx, 'tle.set', `${name} = ${value}`, sets, adds);
+  // Rows of removed pages and page groups are left out (their TLEs are deleted already).
+  const kept = [];
+  for (const a of adds) if (!inRemoved(ctx, await insertionRow(ctx, a.row))) kept.push(a);
+  return applyTleChange(ctx, 'tle.set', `${name} = ${value}`, sets, kept);
+}
+
+/**
+ * Whether a new field after a row would lie in a removed part (session.js applyRanges drops it).
+ * @param {object} ctx Context.
+ * @param {number} after Row the field would follow.
+ * @returns {boolean} True if it would.
+ */
+function inRemoved(ctx, after) {
+  return insertGone(ctx.session.fold().ranges ?? [], after, ctx.session.ownerOf);
 }
 
 /**

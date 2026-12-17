@@ -21,6 +21,8 @@
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { iconButton, icon } from '../icons.js';
 
+let hints = 0;
+
 export class PageSearch extends HTMLElement {
   /** Builds the controls. */
   connectedCallback() {
@@ -43,11 +45,22 @@ export class PageSearch extends HTMLElement {
     let timer = null;
     this.input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => this.run(), 250); });
     this.input.addEventListener('keydown', (e) => {
+      // In edit mode F2 corrects the text at the current hit (US6 by keyboard).
+      if (e.key === 'F2' && this.editable && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.dispatchEvent(new CustomEvent('edittext', { detail: this.current() }));
+        return;
+      }
       if (e.key !== 'Enter') return;
       e.preventDefault();
       this.step(e.shiftKey ? -1 : 1);
     });
-    this.append(box, this.count, this.prev, this.next);
+    // Announced with the field in edit mode.
+    this.keysHint = document.createElement('span');
+    this.keysHint.className = 'visually-hidden';
+    this.keysHint.id = `search-edit-keys-${++hints}`;
+    this.keysHint.dataset.i18n = 'textEdit.searchKey';
+    this.append(box, this.count, this.prev, this.next, this.keysHint);
     applyTranslations(this);
     onLanguageChange(() => this.#showCount());
     this.hits = [];
@@ -298,6 +311,31 @@ export class PageSearch extends HTMLElement {
     }
     if (last) this.occurrence = this.#occurrences(hit) - 1;
     return true;
+  }
+
+  /**
+   * Whether F2 corrects the text at the current hit (edit mode).
+   * @param {boolean} on On.
+   */
+  set editable(on) {
+    this.editing = Boolean(on);
+    if (!this.input) return;
+    if (this.editing) this.input.setAttribute('aria-describedby', this.keysHint.id);
+    else this.input.removeAttribute('aria-describedby');
+  }
+
+  /** @returns {boolean} Whether F2 corrects text. */
+  get editable() {
+    return Boolean(this.editing);
+  }
+
+  /**
+   * The current occurrence: its page and glyph run range.
+   * @returns {object|null} Detail as the `hit` event gives it, or null without a current hit.
+   */
+  current() {
+    const hit = this.hits?.[this.position];
+    return hit ? this.#detail(hit, this.occurrence) : null;
   }
 
   /**

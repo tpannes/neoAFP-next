@@ -28,11 +28,13 @@
 
 import { copyLayout } from './assemble.js';
 import { fieldData } from '../modca/access.js';
+import { segmentedData } from '../meta/owner.js';
 import { documentOfIndex, findIndexed, fqnText, objectEnd } from '../modca/index-target.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 
 const BDI = 0xd3a8a7;
 const IEL = 0xd3b2a7;
+const TLE = 0xd3a090;
 const BPG = 0xd3a8af;
 const BNG = 0xd3a8ad;
 
@@ -200,7 +202,9 @@ export async function planIndexUpdates(file, state) {
       updates.push({ row, bytes: out, values: values.map(({ triplet, before, after }) => ({ triplet, before, after })) });
     }
   }
-  return { updates, kept };
+  // An IEL (or a whole index) that leaves the copy with its page, group or document (removal,
+  // 3.0): nothing to report about it.
+  return { updates, kept: kept.filter((k) => state.rows.get(k.row)?.op !== 'remove') };
 }
 
 /**
@@ -215,4 +219,60 @@ export function withIndexUpdates(state, updates) {
   const rows = new Map(state.rows);
   for (const u of updates) rows.set(u.row, { op: 'replace', bytes: u.bytes, keepGap: true });
   return { rows, inserts: state.inserts };
+}
+
+/**
+ * The page or page group each Index Element of the file's document indexes names, matched as
+ * planIndexUpdates does (by byte offset where that points at the right Begin field, else the next
+ * object of that kind and name), and the index TLEs naming one (FQN X'87' or X'0D'). For removing
+ * pages and page groups (FR-030, FR-032, task T043): their entries leave the index. An entry
+ * marked outside the document (X'FFFFFFFF') names no object here, and one whose byte offset
+ * points elsewhere than the object its name finds is left alone (re-review on 3.0.0-beta.12,
+ * 04): the copy's index check reports it.
+ * @param {object} file File record.
+ * @returns {Promise<{row: number, begin: number}[]>} Index row (IEL or TLE) and the Begin row of
+ *   its object; entries whose object is not found are left out.
+ */
+export async function indexTargets(file) {
+  const { index } = file;
+  const out = [];
+  for (let bdi = 0; bdi < index.count; bdi++) {
+    if (index.id[bdi] !== BDI) continue;
+    const last = index.end[bdi] >= 0 ? index.end[bdi] : index.count;
+    const bdt = await documentOfIndex(file, bdi);
+    if (bdt < 0) continue;
+    let next = 0;
+    let lastIel = 0;
+    for (let row = bdi + 1; row < last; row++) {
+      if ((index.id[row] !== IEL && index.id[row] !== TLE) || index.parent[row] !== bdi) continue;
+      // A field over several segments is read as one, from its first (test report on
+      // 3.0.0-beta.18 F-10).
+      if (row > 0 && index.id[row - 1] === index.id[row] && index.flags[row - 1] & 0x20) continue;
+      const d = await segmentedData(file, row);
+      const named = await fqnText(file, row, parseTriplets(d), [FQN_PAGE, FQN_GROUP]);
+      if (index.id[row] === TLE) {
+        // An index TLE names its page or page group; searched from the IEL before it, else from
+        // the start (it may follow later IELs, F-10).
+        if (!named) continue;
+        const ref = { kind: named.type === FQN_PAGE ? BPG : BNG, name: named.text, byteOffset: null };
+        const found = await findIndexed(file, bdt, ref, lastIel) ?? (lastIel ? await findIndexed(file, bdt, ref, 0) : null);
+        if (found) out.push({ row, begin: found.row });
+        continue;
+      }
+      const offsetTriplet = tripletsAt(d).find((t) => t.id === 0x2d && (t.length === 6 || t.length === 10));
+      const byteOffset = offsetTriplet ? readValue(d, offsetTriplet.at, offsetTriplet.length) : null;
+      if (offsetTriplet?.length === 6 && byteOffset === 0xffffffff) continue;
+      const found = await findIndexed(file, bdt, {
+        kind: named?.type === FQN_PAGE ? BPG : named?.type === FQN_GROUP ? BNG : 0,
+        name: named?.text ?? null,
+        byteOffset,
+      }, next);
+      if (!found) continue;
+      next = found.position + 1;
+      lastIel = found.position;
+      if (byteOffset !== null && index.offset[found.row] !== index.offset[bdt] + byteOffset) continue;
+      out.push({ row, begin: found.row });
+    }
+  }
+  return out;
 }

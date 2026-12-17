@@ -20,6 +20,8 @@
  *   resources and the messages of this page (by byte offset) with a link that opens the Log
  *   Viewer showing only them.
  * The page tab follows the current page with a short delay while scrolling.
+ * Removing documents and pages and editing page content are done in their editors (dialogs
+ * opened from the edit bar: pages-editor.js, content-editor.js; feature 002, 3.0).
  * Events: `formdefchange`, `openlog`.
  */
 
@@ -258,7 +260,8 @@ export class DetailsPanel extends HTMLElement {
       ['details.pageGroups', f.pageGroupCount], ['details.pages', f.pageCount], ['details.fields', f.fieldCount],
       ['details.tles', f.tleCount], ['details.nops', f.isisTagCount ? t('details.nopsWithIsis', { count: f.nopCount, isis: f.isisTagCount }) : f.nopCount],
       ['details.inlineResources', f.inlineResourceCount],
-    ]), section('details.section.formdef', [['details.formdef', this.#formdefChoice(f.formDefinitions)]]),
+    ]),
+    section('details.section.formdef', [['details.formdef', this.#formdefChoice(f.formDefinitions)]]),
     ...this.#statisticsSections()];
     const missing = listSection('details.missing', f.missingResources);
     if (f.missingResources.length) {
