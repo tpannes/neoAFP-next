@@ -69,7 +69,7 @@
     "about.source": "Broncode",
     "about.aiTitle": "Voor 100 % door AI ontwikkeld",
     "about.aiText": "neoAFP is volledig door AI geschreven: alle code, tests en documentatie zijn gemaakt door Claude Opus (Anthropic), onder leiding van de auteur.",
-    "about.aiReview": "De code is daarnaast gecontroleerd door GPT-6.2 Astra.",
+    "about.aiReview": "De code is daarnaast gecontroleerd door GPT-6.3 Astra en Gemini 4 Neon.",
     "about.licenseTitle": "Licentie",
     "about.licenseText": "Vrije software onder de GNU Affero General Public License v3.0 of later (AGPL-3.0-or-later): u mag neoAFP gebruiken, bestuderen, wijzigen en delen. Wie een gewijzigde versie verspreidt of via een netwerk aan anderen aanbiedt, moet de broncode onder dezelfde licentie beschikbaar stellen.",
     "about.licenseLink": "Volledige licentietekst",
