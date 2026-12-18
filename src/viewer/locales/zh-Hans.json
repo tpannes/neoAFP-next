@@ -69,7 +69,7 @@
     "about.source": "源代码",
     "about.aiTitle": "100 % 由 AI 开发",
     "about.aiText": "neoAFP 完全由 AI 编写：所有代码、测试和文档均由 Claude Opus (Anthropic) 在作者指导下创建。",
-    "about.aiReview": "代码另外经过 GPT-6.2 Astra 审查。",
+    "about.aiReview": "代码另外经过 GPT-6.3 Astra 和 Gemini 4 Neon 审查。",
     "about.licenseTitle": "许可证",
     "about.licenseText": "基于 GNU Affero 通用公共许可证 v3.0 或更高版本 (AGPL-3.0-or-later) 的自由软件：您可以使用、研究、修改和分享 neoAFP。分发修改版本或通过网络向他人提供修改版本时，必须以相同许可证提供其源代码。",
     "about.licenseLink": "许可证全文",

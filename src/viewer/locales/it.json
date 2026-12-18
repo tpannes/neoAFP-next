@@ -69,7 +69,7 @@
     "about.source": "Codice sorgente",
     "about.aiTitle": "Sviluppato al 100 % dall’IA",
     "about.aiText": "neoAFP è stato scritto interamente da un’IA: tutto il codice, i test e la documentazione sono stati creati da Claude Opus (Anthropic), sotto la guida dell’autore.",
-    "about.aiReview": "Il codice è stato inoltre verificato da GPT-6.2 Astra.",
+    "about.aiReview": "Il codice è stato inoltre verificato da GPT-6.3 Astra e Gemini 4 Neon.",
     "about.licenseTitle": "Licenza",
     "about.licenseText": "Software libero sotto la GNU Affero General Public License v3.0 o successiva (AGPL-3.0-or-later): puoi usare, studiare, modificare e condividere neoAFP. Chi distribuisce una versione modificata o la offre ad altri tramite una rete deve renderne disponibile il codice sorgente con la stessa licenza.",
     "about.licenseLink": "Testo completo della licenza",

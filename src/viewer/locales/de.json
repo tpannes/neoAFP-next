@@ -69,7 +69,7 @@
     "about.source": "Quellcode",
     "about.aiTitle": "Zu 100 % mit KI entwickelt",
     "about.aiText": "neoAFP wurde vollständig von einer KI geschrieben: Der gesamte Code, die Tests und die Dokumentation stammen von Claude Opus (Anthropic), unter Anleitung des Autors.",
-    "about.aiReview": "Der Code wurde zusätzlich von GPT-6.2 Astra geprüft.",
+    "about.aiReview": "Der Code wurde zusätzlich von GPT-6.3 Astra und Gemini 4 Neon geprüft.",
     "about.licenseTitle": "Lizenz",
     "about.licenseText": "Freie Software unter der GNU Affero General Public License v3.0 oder neuer (AGPL-3.0-or-later): Sie dürfen neoAFP nutzen, untersuchen, verändern und weitergeben. Wer eine veränderte Fassung weitergibt oder anderen über ein Netzwerk anbietet, muss deren Quellcode unter derselben Lizenz bereitstellen.",
     "about.licenseLink": "Vollständiger Lizenztext",
