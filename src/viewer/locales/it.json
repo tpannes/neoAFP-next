@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "Il testo di un PTX diviso su più campi non è modificabile.",
     "textEdit.reason.initialText": "Il testo iniziale del descrittore di testo non è modificabile.",
     "textEdit.reason.missingFont": "Manca il font di questo testo; non è modificabile.",
+    "textEdit.reason.unknownEncoding": "La code page indicata per questo font non è nota; il testo non è modificabile.",
     "textEdit.reason.repeatString": "Il testo ripetuto (RPS) non è modificabile.",
     "textEdit.reason.notEditable": "Questo testo non è modificabile.",
     "textEdit.reason.unknownPiece": "Il testo è cambiato nel frattempo; fai di nuovo doppio clic.",

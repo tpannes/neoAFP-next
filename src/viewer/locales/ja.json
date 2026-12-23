@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "複数のフィールドに分割された PTX のテキストは編集できません。",
     "textEdit.reason.initialText": "テキスト記述子の初期テキストは編集できません。",
     "textEdit.reason.missingFont": "このテキストのフォントがないため、編集できません。",
+    "textEdit.reason.unknownEncoding": "このフォントに指定されたコードページは不明なため、テキストを編集できません。",
     "textEdit.reason.repeatString": "繰り返しテキスト (RPS) は編集できません。",
     "textEdit.reason.notEditable": "このテキストは編集できません。",
     "textEdit.reason.unknownPiece": "テキストがその間に変更されました。もう一度ダブルクリックしてください。",

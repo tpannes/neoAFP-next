@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "Le texte d’un PTX réparti sur plusieurs champs ne peut pas être modifié.",
     "textEdit.reason.initialText": "Le texte initial du descripteur de texte ne peut pas être modifié.",
     "textEdit.reason.missingFont": "La police de ce texte manque ; il ne peut pas être modifié.",
+    "textEdit.reason.unknownEncoding": "La page de codes indiquée pour cette police n’est pas connue ; le texte ne peut pas être modifié.",
     "textEdit.reason.repeatString": "Un texte répété (RPS) ne peut pas être modifié.",
     "textEdit.reason.notEditable": "Ce texte ne peut pas être modifié.",
     "textEdit.reason.unknownPiece": "Le texte a changé entre-temps ; double-cliquez à nouveau.",

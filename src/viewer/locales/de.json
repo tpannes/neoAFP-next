@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "Text in einem über mehrere Felder geteilten PTX kann nicht bearbeitet werden.",
     "textEdit.reason.initialText": "Anfangstext des Textdeskriptors kann nicht bearbeitet werden.",
     "textEdit.reason.missingFont": "Der Font dieses Textes fehlt; er kann nicht bearbeitet werden.",
+    "textEdit.reason.unknownEncoding": "Die für diesen Font angegebene Codepage ist nicht bekannt; der Text kann nicht bearbeitet werden.",
     "textEdit.reason.repeatString": "Wiederholter Text (RPS) kann nicht bearbeitet werden.",
     "textEdit.reason.notEditable": "Dieser Text kann nicht bearbeitet werden.",
     "textEdit.reason.unknownPiece": "Der Text hat sich inzwischen geändert; bitte erneut doppelklicken.",

@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "分布在多个字段中的 PTX 文本无法编辑。",
     "textEdit.reason.initialText": "文本描述符的初始文本无法编辑。",
     "textEdit.reason.missingFont": "此文本的字体缺失，无法编辑。",
+    "textEdit.reason.unknownEncoding": "为此字体指定的代码页未知，无法编辑文本。",
     "textEdit.reason.repeatString": "重复文本 (RPS) 无法编辑。",
     "textEdit.reason.notEditable": "此文本无法编辑。",
     "textEdit.reason.unknownPiece": "文本在此期间已更改；请再次双击。",

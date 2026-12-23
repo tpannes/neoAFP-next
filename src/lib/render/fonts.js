@@ -401,6 +401,8 @@ export class FontManager {
       baselineIncrement: (metrics.ascender - metrics.descender) * scale * 1.2,
       underscore: { position: em * 0.1, width: Math.max(1, em * 0.05) },
       split: text.split,
+      // A code page is given that neoAFP does not have: drawn as Unicode, but not to be edited.
+      unknownEncoding: Boolean(text.unknown),
       // Text in UTF-16 or UTF-8: a character's code is its code point; with a code page on the
       // MDR its code there, when the font or a linked font has a glyph for it (test report on
       // 3.0.0-beta.18 F-14).
@@ -471,8 +473,9 @@ export class FontManager {
    * @param {{cpgid: number|null, codePageName: string|null, utf8: boolean}|null} enc Encoding.
    * @returns {Promise<{split: (bytes: Uint8Array) => {code: number, length: number}[],
    *   unicode: (code: number) => string, encode?: (ch: string) => number|null,
-   *   unicodeCodes?: boolean, utf8?: boolean}>} Splitter, code → text, text → code (code
-   *   pages), whether codes are Unicode code points, and whether they are UTF-8.
+   *   unicodeCodes?: boolean, utf8?: boolean, unknown?: boolean}>} Splitter, code → text, text →
+   *   code (code pages), whether codes are Unicode code points, whether they are UTF-8, and
+   *   whether a code page is given that neoAFP does not have.
    */
   async #dataObjectEncoding(enc) {
     if (enc?.cpgid || enc?.codePageName) {
@@ -505,8 +508,11 @@ export class FontManager {
         return { split: (b) => splitCodes(b, width), unicode, encode };
       }
     }
-    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true, utf8: true };
-    return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true };
+    // A code page is given but not known here: its text is still drawn as Unicode, marked so that
+    // it is not edited (FR-046; test report on 3.0.0-beta.19, 06).
+    const unknown = Boolean(enc?.cpgid || enc?.codePageName);
+    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true, utf8: true, unknown };
+    return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true, unknown };
   }
 }
 

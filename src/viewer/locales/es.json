@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "El texto de un PTX dividido en varios campos no se puede editar.",
     "textEdit.reason.initialText": "El texto inicial del descriptor de texto no se puede editar.",
     "textEdit.reason.missingFont": "Falta la fuente de este texto; no se puede editar.",
+    "textEdit.reason.unknownEncoding": "La página de códigos indicada para esta fuente no se conoce; el texto no se puede editar.",
     "textEdit.reason.repeatString": "El texto repetido (RPS) no se puede editar.",
     "textEdit.reason.notEditable": "Este texto no se puede editar.",
     "textEdit.reason.unknownPiece": "El texto ha cambiado mientras tanto; haz doble clic de nuevo.",

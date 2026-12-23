@@ -11,7 +11,9 @@
  *     element, test report on 3.0.0-beta.18 F-06);
  *   - `{op: 'insert', after, key, bytes, first?, afterKey?}`: a new field after the field at row
  *     `after` (several inserts after the same row keep their order; `first` puts it before the
- *     fields inserted there earlier, `afterKey` right after the inserted field with that key);
+ *     fields inserted there earlier, `afterKey` right after the inserted field with that key;
+ *     `part`: it carries on the text of the field at `after`, and is in the copy only while that
+ *     field is, as text: not when it is deleted or deactivated);
  *   - `{op: 'replaceInsert', key, bytes}` and `{op: 'removeInsert', key}`: change or drop a field
  *     an earlier change inserted;
  *   - `{op: 'removeRange', from, to}`: the fields from row `from` to row `to` (a page, page group,
@@ -165,7 +167,7 @@ export class EditSession {
         else if (o.op === 'remove') rows.set(o.row, { op: 'remove' });
         else if (o.op === 'keep') rows.delete(o.row);
         else if (o.op === 'insert') {
-          const entry = { key: o.key, bytes: o.bytes };
+          const entry = { key: o.key, bytes: o.bytes, ...(o.part ? { part: true } : {}) };
           if (!inserts.has(o.after)) inserts.set(o.after, []);
           const list = inserts.get(o.after);
           // Placed right after another inserted field (`afterKey`), first after the row
@@ -192,8 +194,27 @@ export class EditSession {
     const ranges = [];
     for (const change of active) for (const o of change.ops) if (o.op === 'removeRange') ranges.push([o.from, o.to]);
     applyRanges({ rows, inserts }, ranges, this.ownerOf);
+    dropParts({ rows, inserts });
     this.folded = { rows, inserts, ranges };
     return this.folded;
+  }
+}
+
+/**
+ * Leaves out the parts a text correction split off a field (inserts with `part`) while the field
+ * itself is deleted or deactivated (test report on 3.0.0-beta.19, 03).
+ * @param {{rows: Map<number, object>, inserts: Map<number, object[]>}} state Folded state (changed in place).
+ * @returns {void}
+ */
+function dropParts({ rows, inserts }) {
+  for (const [after, list] of [...inserts]) {
+    if (!list.some((x) => x.part)) continue;
+    const c = rows.get(after);
+    const isNop = c?.op === 'replace' && c.bytes[3] === 0xd3 && c.bytes[4] === 0xee && c.bytes[5] === 0xee;
+    if (c?.op !== 'remove' && !isNop) continue;
+    const kept = list.filter((x) => !x.part);
+    if (kept.length) inserts.set(after, kept);
+    else inserts.delete(after);
   }
 }
 
