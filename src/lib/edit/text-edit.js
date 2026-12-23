@@ -243,7 +243,8 @@ export function decodeWithFont(font, bytes) {
  *   The PTX field, the piece's byte range in its data, its text and the characters of the run
  *   that show it (first and last index).
  * @throws {NotAllowedError} Reasons `notText`, `resourceText`, `glyphRun`, `segmentedText`,
- *   `initialText`, `missingFont`, `repeatString`, `notEditable`.
+ *   `initialText`, `missingFont`, `unknownEncoding`,
+ *   `repeatString`, `notEditable`.
  */
 export async function findPiece(file, item, charIndex, fontOf) {
   const { index } = file;
@@ -255,6 +256,9 @@ export async function findPiece(file, item, charIndex, fontOf) {
   if (field === undefined || index.id[field] !== PTX) throw new NotAllowedError('initial text', 'initialText');
   const font = fontOf(item.font?.ref);
   if (!font || font.kind === 'substitute' || !font.encode || !font.split) throw new NotAllowedError('font missing', 'missingFont');
+  // The font names a code page neoAFP does not have: what the bytes mean, and how to write new
+  // ones, is not known (test report on 3.0.0-beta.19, 06).
+  if (font.unknownEncoding) throw new NotAllowedError('unknown code page', 'unknownEncoding');
   const at = item.at?.[charIndex];
   if (at === undefined || at < 0) throw new NotAllowedError('repeated text', 'repeatString');
   const d = await fieldData(file, field);
@@ -324,7 +328,7 @@ export async function setText(ctx, target, text, font, label) {
   const keys = [];
   for (const bytes of fields.slice(1)) {
     const key = ctx.session.newKey();
-    ops.push({ op: 'insert', after: target.field, key, bytes, ...(keys.length ? { afterKey: keys.at(-1) } : { first: true }) });
+    ops.push({ op: 'insert', after: target.field, key, bytes, part: true, ...(keys.length ? { afterKey: keys.at(-1) } : { first: true }) });
     keys.push(key);
   }
   ctx.session.apply({ kind: 'text.set', label, ops,

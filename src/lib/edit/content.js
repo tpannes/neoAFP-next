@@ -20,7 +20,6 @@ import { fieldData } from '../modca/access.js';
 import { ebcdicName } from '../modca/bytes.js';
 import { lastSegment } from '../modca/field-index.js';
 import { NotAllowedError } from './tle-edit.js';
-import { splitKeys } from './text-edit.js';
 
 const BPG = 0xd3a8af;
 const PTX = 0xd3ee9b;
@@ -184,7 +183,7 @@ export async function deleteContent(ctx, pageNumber, ids, label) {
   checkCurrent(ctx);
   ctx.session.apply({
     kind: 'content.delete', label,
-    ops: [...elements.map((e) => ({ op: 'removeRange', from: e.from, to: e.to })), ...splitParts(ctx, elements)],
+    ops: elements.map((e) => ({ op: 'removeRange', from: e.from, to: e.to })),
     data: { content: elements.map((e) => ({ id: e.id, state: 'deleted', from: e.from, to: e.to })), page: pageNumber },
   });
   return elements.length;
@@ -218,7 +217,6 @@ export async function deactivateContent(ctx, pageNumber, ids, label) {
       ops.push({ op: 'replace', row: r, bytes, keepGap: true });
     }
   }
-  ops.push(...splitParts(ctx, elements));
   checkCurrent(ctx);
   ctx.session.apply({
     kind: 'content.deactivate', label, ops,
@@ -228,27 +226,10 @@ export async function deactivateContent(ctx, pageNumber, ids, label) {
 }
 
 /**
- * The PTX fields a text correction split off (inserted after a PTX of the elements, FR-048): they
- * go with the element (test report on 3.0.0-beta.12 F-03).
- * @param {object} ctx Context.
- * @param {ContentElement[]} elements Elements.
- * @returns {{op: 'removeInsert', key: string}[]} Operations.
- */
-function splitParts(ctx, elements) {
-  const { index } = ctx.file;
-  const ops = [];
-  for (const e of elements) {
-    for (let r = e.from; r <= e.to; r++) {
-      if (index.id[r] === PTX) for (const key of splitKeys(ctx.session, r)) ops.push({ op: 'removeInsert', key });
-    }
-  }
-  return ops;
-}
-
-/**
  * Activates deactivated elements of a page again as one change: every field gets back the bytes
  * it had before the deactivation (the file's, or those of a text correction), and the parts a
- * text correction split off come back.
+ * text correction split off come back. A PTX field deactivated on its own stays so when its text
+ * object is activated, and is skipped while the object is deactivated.
  * @param {object} ctx Context.
  * @param {number} pageNumber Page.
  * @param {number[]} ids Element ids (deactivated ones; others are skipped).
@@ -268,36 +249,36 @@ export async function activateContent(ctx, pageNumber, ids, label) {
     if (!e) throw Object.assign(new NotAllowedError(`no content element ${id} on page ${pageNumber}`, 'unknownContent'), { id });
     // Only what was deactivated itself: a PTX field of a deactivated text object comes back with
     // the object (test report on 3.0.0-beta.18 F-01).
-    if (e.state === 'deactivated' && own.get(e.id)?.state === 'deactivated') elements.push(e);
+    if (e.state !== 'deactivated' || own.get(e.id)?.state !== 'deactivated') continue;
+    // Inside a text object that stays deactivated it cannot be text again (test report on
+    // 3.0.0-beta.19, 03).
+    if (e.parent !== null && own.get(e.parent)?.state === 'deactivated' && !ids.includes(e.parent)) continue;
+    elements.push(e);
   }
   if (!elements.length) return 0;
-  const ops = [];
-  for (const e of elements) {
-    const deactivations = new Set(session.active.filter((c) => c.kind === 'content.deactivate' && c.data?.content?.some((x) => x.id === e.id)));
-    for (let r = e.from; r <= e.to; r++) {
-      if (index.id[r] === NOP) continue;
-      // What the field was before: the last replacement by any other change, else the file's bytes.
-      let bytes = null;
-      for (const c of session.active) {
-        if (deactivations.has(c)) continue;
-        for (const o of c.ops) {
-          if (o.op === 'replace' && o.row === r) bytes = o.bytes;
-          else if (o.op === 'keep' && o.row === r) bytes = null;
-        }
-      }
-      // Without one: the field of the file, as it is (F-06: its padding stays, nothing is checked anew).
-      if (bytes) ops.push({ op: 'replace', row: r, bytes, keepGap: bytes.length === index.length[r] });
-      else ops.push({ op: 'keep', row: r });
-      // The parts its latest text correction split off, under their keys.
-      if (index.id[r] === PTX) {
-        const keys = new Set(splitKeys(session, r));
-        for (const c of session.active) {
-          if (c.kind !== 'text.set' || !c.data?.text?.some((x) => x.field === r)) continue;
-          for (const o of c.ops) if (o.op === 'insert' && keys.has(o.key)) ops.push({ ...o });
-        }
-      }
+  // PTX fields of an activated text object that were deactivated on their own stay so.
+  const activated = new Set(elements.map((e) => e.id));
+  const rows = new Set();
+  for (const e of elements) for (let r = e.from; r <= e.to; r++) if (index.id[r] !== NOP) rows.add(r);
+  for (const [id, x] of own) {
+    if (x.state !== 'deactivated' || activated.has(id) || !elements.some((e) => id > e.from && x.to <= e.to)) continue;
+    for (let r = x.from; r <= x.to; r++) rows.delete(r);
+  }
+  // What a field is without any deactivation: the last replacement by another change (a text
+  // correction), else the field of the file as it is (F-06: its padding stays, nothing is checked
+  // anew). The parts a correction split off follow their field (session.js `part`).
+  const before = new Map();
+  for (const c of session.active) {
+    if (c.kind === 'content.deactivate' || c.kind === 'content.activate') continue;
+    for (const o of c.ops) {
+      if (o.op === 'replace' && rows.has(o.row)) before.set(o.row, o.bytes);
+      else if (o.op === 'keep') before.delete(o.row);
     }
   }
+  const ops = [...rows].map((row) => {
+    const bytes = before.get(row);
+    return bytes ? { op: 'replace', row, bytes, keepGap: bytes.length === index.length[row] } : { op: 'keep', row };
+  });
   checkCurrent(ctx);
   session.apply({
     kind: 'content.activate', label, ops,

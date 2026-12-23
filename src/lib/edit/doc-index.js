@@ -224,7 +224,8 @@ export function withIndexUpdates(state, updates) {
 /**
  * The page or page group each Index Element of the file's document indexes names, matched as
  * planIndexUpdates does (by byte offset where that points at the right Begin field, else the next
- * object of that kind and name), and the index TLEs naming one (FQN X'87' or X'0D'). For removing
+ * object of that kind and name), and the index TLEs of one: those naming it (FQN X'87' or X'0D')
+ * and those that take the reference of the Index Element before them. For removing
  * pages and page groups (FR-030, FR-032, task T043): their entries leave the index. An entry
  * marked outside the document (X'FFFFFFFF') names no object here, and one whose byte offset
  * points elsewhere than the object its name finds is left alone (re-review on 3.0.0-beta.12,
@@ -243,6 +244,8 @@ export async function indexTargets(file) {
     if (bdt < 0) continue;
     let next = 0;
     let lastIel = 0;
+    // The Index Element before a TLE, as the TLE table reads it (meta/tle.js collectTles).
+    let iel = null;
     for (let row = bdi + 1; row < last; row++) {
       if ((index.id[row] !== IEL && index.id[row] !== TLE) || index.parent[row] !== bdi) continue;
       // A field over several segments is read as one, from its first (test report on
@@ -251,9 +254,18 @@ export async function indexTargets(file) {
       const d = await segmentedData(file, row);
       const named = await fqnText(file, row, parseTriplets(d), [FQN_PAGE, FQN_GROUP]);
       if (index.id[row] === TLE) {
-        // An index TLE names its page or page group; searched from the IEL before it, else from
-        // the start (it may follow later IELs, F-10).
-        if (!named) continue;
+        // A TLE without a reference takes that of the IEL before it (MO:DCA TLE), and one naming
+        // the same object means the IEL's: it leaves the index exactly when the IEL does, so it
+        // never passes to another IEL, and stays with an object outside the document (test
+        // report on 3.0.0-beta.19, 01 and 02).
+        const same = iel && (!named || (named.type === iel.type && named.text !== null && named.text === iel.text));
+        if (same && iel.begin >= 0) {
+          out.push({ row, begin: iel.begin });
+          continue;
+        }
+        if (!named || (same && iel.outside)) continue;
+        // Another object by its name: searched from the IEL before it, else from the start (it
+        // may follow later IELs, F-10).
         const ref = { kind: named.type === FQN_PAGE ? BPG : BNG, name: named.text, byteOffset: null };
         const found = await findIndexed(file, bdt, ref, lastIel) ?? (lastIel ? await findIndexed(file, bdt, ref, 0) : null);
         if (found) out.push({ row, begin: found.row });
@@ -261,7 +273,9 @@ export async function indexTargets(file) {
       }
       const offsetTriplet = tripletsAt(d).find((t) => t.id === 0x2d && (t.length === 6 || t.length === 10));
       const byteOffset = offsetTriplet ? readValue(d, offsetTriplet.at, offsetTriplet.length) : null;
-      if (offsetTriplet?.length === 6 && byteOffset === 0xffffffff) continue;
+      const outside = offsetTriplet?.length === 6 && byteOffset === 0xffffffff;
+      iel = { type: named?.type ?? null, text: named?.text ?? null, outside, begin: -1 };
+      if (outside) continue;
       const found = await findIndexed(file, bdt, {
         kind: named?.type === FQN_PAGE ? BPG : named?.type === FQN_GROUP ? BNG : 0,
         name: named?.text ?? null,
@@ -271,6 +285,7 @@ export async function indexTargets(file) {
       next = found.position + 1;
       lastIel = found.position;
       if (byteOffset !== null && index.offset[found.row] !== index.offset[bdt] + byteOffset) continue;
+      iel.begin = found.row;
       out.push({ row, begin: found.row });
     }
   }

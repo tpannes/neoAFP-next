@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "Tekst in een PTX die over meerdere velden is verdeeld, kan niet worden bewerkt.",
     "textEdit.reason.initialText": "Begintekst van de tekstdescriptor kan niet worden bewerkt.",
     "textEdit.reason.missingFont": "Het lettertype van deze tekst ontbreekt; hij kan niet worden bewerkt.",
+    "textEdit.reason.unknownEncoding": "De codepagina die voor dit lettertype is opgegeven, is niet bekend; de tekst kan niet worden bewerkt.",
     "textEdit.reason.repeatString": "Herhaalde tekst (RPS) kan niet worden bewerkt.",
     "textEdit.reason.notEditable": "Deze tekst kan niet worden bewerkt.",
     "textEdit.reason.unknownPiece": "De tekst is intussen gewijzigd; dubbelklik opnieuw.",

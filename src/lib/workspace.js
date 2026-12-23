@@ -2357,6 +2357,7 @@ export class Workspace {
       const ctx = await this.#removeContext(fileId);
       const font = this.fontHandles.get(piece.fontRef);
       if (!font || font.kind === 'substitute' || !font.encode) throw new NotAllowedError('font missing', 'missingFont');
+      if (font.unknownEncoding) throw new NotAllowedError('unknown code page', 'unknownEncoding');
       const changed = await setPieceText(ctx, piece, text, font, label);
       const warnings = changed ? await this.#textWarnings(fileId, pageNumber, piece.field, changed) : { overlap: false, outside: false };
       return { ...this.getEditState(fileId), touched: changed ? 1 : 0, ...warnings };

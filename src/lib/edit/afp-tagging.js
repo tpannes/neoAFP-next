@@ -17,9 +17,8 @@
  * ('count', 'page' as found by the reference check).
  */
 
-import { fieldData, collectFields } from '../modca/access.js';
+import { fieldData, collectFields, mergeSegments } from '../modca/access.js';
 import { firstSegment } from '../modca/field-index.js';
-import { isContinuation } from '../meta/owner.js';
 import { fieldId, PTOCA_CONTROLS, controlPositions, tagScope } from '../meta/afp-tagging.js';
 import { readMetadataObject } from '../meta/xmp.js';
 import { MAX_FIELD_LENGTH } from './fields.js';
@@ -44,7 +43,8 @@ function idOf(bytes) {
  * @typedef {object} Changes
  * @property {Set<number>} removed Rows left out of the copy.
  * @property {Map<number, number>} changed Replaced rows → the id they get.
- * @property {Map<number, number[]>} inserted Rows new fields follow → their ids.
+ * @property {Map<number, number>} flags Replaced rows → the flag byte they get.
+ * @property {Map<number, {id: number, flags: number}[]>} inserted Rows new fields follow → them.
  */
 
 /**
@@ -56,26 +56,18 @@ function idOf(bytes) {
 export function changesOf(file, state) {
   const removed = new Set();
   const changed = new Map();
+  const flags = new Map();
   for (const [row, c] of state.rows) {
-    if (c.op === 'remove') removed.add(row);
-    else changed.set(row, c.bytes ? idOf(c.bytes) : file.index.id[row]);
+    if (c.op === 'remove') {
+      removed.add(row);
+      continue;
+    }
+    changed.set(row, c.bytes ? idOf(c.bytes) : file.index.id[row]);
+    if (c.bytes) flags.set(row, c.bytes[6]);
   }
   const inserted = new Map();
-  for (const [after, list] of state.inserts) inserted.set(after, list.map((x) => idOf(x.bytes)));
-  return { removed, changed, inserted };
-}
-
-/**
- * Whether a row stays in the copy as a field of a kind.
- * @param {object} index Field index.
- * @param {Changes} ch Changes.
- * @param {number} r Row.
- * @param {number} id Field id.
- * @returns {boolean} True if it does.
- */
-function staysAs(index, ch, r, id) {
-  if (ch.removed.has(r) || isContinuation(index, r) || firstSegment(index, r) !== r) return false;
-  return (ch.changed.get(r) ?? index.id[r]) === id;
+  for (const [after, list] of state.inserts) inserted.set(after, list.map((x) => ({ id: idOf(x.bytes), flags: x.bytes[6] })));
+  return { removed, changed, flags, inserted };
 }
 
 /**
@@ -90,12 +82,21 @@ function staysAs(index, ch, r, id) {
  * @returns {number} Count.
  */
 function fieldCount(index, ch, id, from, target, through = false) {
-  let n = 0;
-  for (let r = from; r <= target; r++) if (staysAs(index, ch, r, id)) n++;
   // Only text is split into parts; a NOP or TLE added after the target is no part of it (test
   // report on 3.0.0-beta.18 F-11).
   const parts = through && id === PTX;
-  for (const [after, ids] of ch.inserted) if (after >= from && (after < target || (parts && after === target))) n += ids.filter((x) => x === id).length;
+  let n = 0;
+  // The fields as the copy has them: a field over several segments counts once, segments that
+  // became fields of their own (deactivated text) each (test report on 3.0.0-beta.19, 05).
+  let last = null;
+  const count = (f) => {
+    if (f.id === id && !(last?.id === id && last.flags & 0x20)) n++;
+    last = f;
+  };
+  for (let r = from; r <= target; r++) {
+    if (!ch.removed.has(r)) count({ id: ch.changed.get(r) ?? index.id[r], flags: ch.flags.get(r) ?? index.flags[r] });
+    if (r < target || parts) for (const f of ch.inserted.get(r) ?? []) count(f);
+  }
   return n;
 }
 
@@ -114,11 +115,14 @@ function fieldCount(index, ch, id, from, target, through = false) {
 async function controlCount(file, ch, kind, count, from, target) {
   const { index } = file;
   let n = count;
+  // Counted in the text as the reader joins it: a control may run over a segment boundary (test
+  // report on 3.0.0-beta.19, 04). The segments of a field leave the copy together.
+  const gone = [];
   for (let r = from; r < target; r++) {
     if (index.id[r] !== PTX) continue;
-    const gone = ch.removed.has(r) || (ch.changed.has(r) && ch.changed.get(r) !== PTX);
-    if (gone) n -= controlPositions(await fieldData(file, r), PTOCA_CONTROLS[kind]).length;
+    if (ch.removed.has(r) || (ch.changed.has(r) && ch.changed.get(r) !== PTX)) gone.push({ row: r, id: PTX, data: await fieldData(file, r) });
   }
+  for (const m of mergeSegments(gone, index)) n -= controlPositions(m.data, PTOCA_CONTROLS[kind]).length;
   return n;
 }
 

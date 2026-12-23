@@ -457,6 +457,7 @@
     "textEdit.reason.segmentedText": "Text in a PTX split over several fields cannot be edited.",
     "textEdit.reason.initialText": "Initial text of the text descriptor cannot be edited.",
     "textEdit.reason.missingFont": "The font of this text is missing; it cannot be edited.",
+    "textEdit.reason.unknownEncoding": "The code page this font names is not known; its text cannot be edited.",
     "textEdit.reason.repeatString": "Repeated text (RPS) cannot be edited.",
     "textEdit.reason.notEditable": "This text cannot be edited.",
     "textEdit.reason.unknownPiece": "The text has changed meanwhile; double-click it again.",
