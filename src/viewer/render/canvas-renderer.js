@@ -147,7 +147,7 @@ export class CanvasRenderer {
         while (end + 1 < items.length && items[end + 1].blend === 'multiply') end++;
         const layer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(canvas.width, canvas.height)
           : Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
-        const lctx = layer.getContext('2d');
+        const lctx = layer.getContext('2d', { willReadFrequently: Boolean(ctx.getContextAttributes?.().willReadFrequently) });
         lctx.setTransform(px, 0, 0, px, 0, 0);
         lctx.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
         for (let k = index; k <= end; k++) await this.#drawItem(lctx, items[k]);

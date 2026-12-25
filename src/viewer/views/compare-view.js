@@ -214,6 +214,8 @@ export class CompareView extends HTMLElement {
       el('label', { className: 'compare-filter' }, filter, el('span', { i18n: 'compare.onlyDifferences' })), this.list);
 
     this.pages = document.createElement('compare-pages');
+    this.pages.setAttribute('role', 'region');
+    this.pages.dataset.i18nAttr = 'aria-label:compare.level.pages';
     this.pages.attach({
       renderer: this.renderer,
       model: (s, page) => this.client.request({ method: 'getRenderModel', args: [s === 'left' ? this.leftId : this.rightId, page], priority: 'high' }),
@@ -485,7 +487,11 @@ export class CompareView extends HTMLElement {
    * @returns {void}
    */
   #stepDifference(direction) {
+    const [button, other] = direction > 0 ? [this.downButton, this.upButton] : [this.upButton, this.downButton];
+    const held = document.activeElement === button;
     this.#goTo(this.run.nextDifference(direction));
+    // At the last difference the button is disabled: the focus must not get lost.
+    if (held && button.disabled) (other.disabled ? this.list : other).focus();
   }
 
   /**

@@ -1,6 +1,7 @@
 /** Structure comparison of two files (specs/003-afp-compare, user story 4). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
 import { bytes, ebcdic, field, group, ID, triplet, uint, documentOf, environmentGroup, pageGroup, resource, resourceGroup } from '../helpers/afp-builder.js';
 import { AMI, AMB, SCFL, TRN, mapCodedFont } from '../helpers/fixture-text.js';
@@ -126,4 +127,38 @@ test('rows lead to the field in each file; files with pending changes are refuse
   ws.startEdit(l.id);
   await ws.removePages(l.id, [2], 'x');
   await assert.rejects(ws.compareStructure(l.id, r.id, what), (e) => e.code === 'pendingChanges');
+});
+
+/**
+ * Edits a file and compares the saved copy with the original.
+ * @param {Uint8Array} original File.
+ * @param {(ws: object, id: string) => Promise<any>} edit Makes the changes.
+ * @param {[number, number][]} [pairs] Page pairs.
+ * @returns {Promise<object[]>} All differences.
+ */
+async function edited(original, edit, pairs) {
+  const ws = createWorkspace({});
+  const [f] = await ws.addFiles([createBufferSource(original, 'a.afp')], 'file');
+  ws.startEdit(f.id);
+  await edit(ws, f.id);
+  const { blob } = await ws.buildCopy(f.id);
+  return compare(original, new Uint8Array(await blob.arrayBuffer()), pairs);
+}
+
+test('an edited copy differs from the original in exactly the edits: one TLE, one text', async () => {
+  const values = (found) => found.map((d) => d.parts.map((p) => [p.left, p.right]));
+  const one = await edited(invoice(), async (ws, id) => {
+    const { rows } = await ws.queryTleTable(id, { count: 1 });
+    await ws.setTleColumn(id, { rows: [rows[0].row] }, 'City', 'Köln');
+  });
+  assert.deepEqual(brief(one), ['tle changed TLE City']);
+  assert.deepEqual(values(one), [[['Bonn', 'Köln']]]);
+
+  const letter = new Uint8Array(await readFile(new URL('../fixtures/synthetic/us1-text.afp', import.meta.url)));
+  const two = await edited(letter, async (ws, id) => {
+    const run = (await ws.getRenderModel(id, 1)).items.find((x) => x.type === 'glyphRun' && x.text === 'BAC');
+    await ws.setText(id, 1, await ws.getTextPiece(id, run, 0), 'CCA');
+  }, [[1, 1]]);
+  assert.deepEqual(brief(two), ['content changed PTX']);
+  assert.deepEqual(values(two), [[['BAC', 'CCA']]]);
 });

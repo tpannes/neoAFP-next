@@ -96,6 +96,18 @@ How much code was written, how many tokens it took and what it cost up to versio
   A document index in the file is adjusted to the copy. Before saving, neoAFP lists the
   references it cannot adjust: AFP Tagging pointers, links to removed or deleted elements, and
   an index kept in a separate file.
+- **Compare two AFP files.** AFP Compare pairs the pages of two open files by their content, so
+  that an added or missing page does not shift all the others, and compares them in the
+  background while you already look at the results.
+  - *Pages:* side by side or laid over each other, with the differences marked and the changed
+    words listed. A slider sets the shift that is no difference, from exact to 2 mm.
+  - *Areas left out:* draw rectangles over print dates or page counters; their content does not
+    count, on all pages, only on the first or only on the following pages of a document. Areas
+    are kept in named templates in your browser.
+  - *Structure:* added, removed and changed structured fields, with both values of every changed
+    parameter, triplet and text control sequence; one click opens the field in the structure view.
+  - *Report:* save the result as HTML, with images of the differing pages if you like, or as
+    Markdown.
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
   EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
   (headings, paragraphs, tables, figures with their alternate text), with each tagged element

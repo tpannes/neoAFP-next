@@ -96,7 +96,9 @@ export function outlineOf(cache, ref, id) {
  */
 function toImage(g, color) {
   const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(g.width, g.height) : Object.assign(document.createElement('canvas'), { width: g.width, height: g.height });
-  const ctx = canvas.getContext('2d');
+  // Kept in main memory: the comparison draws onto canvases there, and fetching the image from the
+  // graphics card for every character took up to 0.8 s per page. On the screen it makes no difference.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const img = ctx.createImageData(g.width, g.height);
   const r = parseInt(color.slice(1, 3), 16);
   const gr = parseInt(color.slice(3, 5), 16);
