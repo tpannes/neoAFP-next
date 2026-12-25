@@ -17,7 +17,7 @@ export class GlyphCache {
     this.bitmaps = new Map();
     /** @type {Map<string, number>} font ref → resolution (dpi) */
     this.resolution = new Map();
-    /** @type {Map<string, CanvasImageSource>} "ref|id|color" → image */
+    /** @type {Map<string, CanvasImageSource>} "ref|id|color|read" → image */
     this.images = new Map();
     /** @type {Map<string, number>} font ref → units per em (outline fonts) */
     this.unitsPerEm = new Map();
@@ -48,16 +48,17 @@ export class GlyphCache {
    * @param {string} ref Font reference.
    * @param {string} id Glyph id.
    * @param {string} color CSS color "#rrggbb".
+   * @param {boolean} [read] For a canvas in main memory, whose pixels are read (AFP compare).
    * @returns {{image: CanvasImageSource, data: object, scale: number}|null} Image, bitmap data
    *   and page units per font unit; null if the glyph has no bitmap.
    */
-  get(ref, id, color) {
+  get(ref, id, color, read = false) {
     const data = this.bitmaps.get(ref)?.get(id);
     if (!data) return null;
-    const key = `${ref}|${id}|${color}`;
+    const key = `${ref}|${id}|${color}|${read}`;
     let image = this.images.get(key);
     if (!image) {
-      image = toImage(data, color);
+      image = toImage(data, color, read);
       this.images.set(key, image);
     }
     return { image, data, scale: 1440 / (this.resolution.get(ref) || 240) };
@@ -92,13 +93,14 @@ export function outlineOf(cache, ref, id) {
  * Turns a 1-bit bitmap into a colored canvas with transparent background.
  * @param {{width: number, height: number, rowBytes: number, bits: Uint8Array}} g Bitmap.
  * @param {string} color CSS color "#rrggbb".
+ * @param {boolean} read Keep the image in main memory. The comparison draws onto canvases there,
+ *   and fetching the image from the graphics card for every character took up to 0.8 s per page.
+ *   Not for the screen: scaled down, the characters come out paler there.
  * @returns {OffscreenCanvas|HTMLCanvasElement} Image.
  */
-function toImage(g, color) {
+function toImage(g, color, read) {
   const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(g.width, g.height) : Object.assign(document.createElement('canvas'), { width: g.width, height: g.height });
-  // Kept in main memory: the comparison draws onto canvases there, and fetching the image from the
-  // graphics card for every character took up to 0.8 s per page. On the screen it makes no difference.
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const ctx = canvas.getContext('2d', { willReadFrequently: read });
   const img = ctx.createImageData(g.width, g.height);
   const r = parseInt(color.slice(1, 3), 16);
   const gr = parseInt(color.slice(3, 5), 16);

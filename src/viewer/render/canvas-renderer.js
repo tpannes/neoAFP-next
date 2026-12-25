@@ -237,8 +237,9 @@ export class CanvasRenderer {
     ctx.fillStyle = run.color;
     const { font } = run;
     if (font.kind === 'raster') {
+      const read = Boolean(ctx.getContextAttributes?.().willReadFrequently);
       run.ids.forEach((id, i) => {
-        const g = this.glyphs.get(font.ref, id, run.color);
+        const g = this.glyphs.get(font.ref, id, run.color, read);
         if (!g) return;
         const s = g.scale;
         ctx.drawImage(g.image, run.dx[i] + g.data.a * s, -g.data.baseOffset * s, g.data.width * s, g.data.height * s);
