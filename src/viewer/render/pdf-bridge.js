@@ -8,6 +8,7 @@
  */
 
 import { registerItemRenderer } from './canvas-renderer.js';
+import { DrawableCache } from './drawable-cache.js';
 
 const VENDOR = new URL('../../../vendor/pdfjs/', import.meta.url);
 
@@ -15,8 +16,8 @@ const VENDOR = new URL('../../../vendor/pdfjs/', import.meta.url);
 let pdfjs = null;
 /** objectRef → Promise of a PDF document. */
 const documents = new Map();
-/** "objectRef|page|width" → Promise of a rendered canvas. */
-const pages = new Map();
+/** "objectRef|page|width|transparent" → rendered canvas. */
+const pages = new DrawableCache();
 
 /**
  * Loads pdf.js on first use.
@@ -40,7 +41,7 @@ function loadPdfJs() {
  */
 function openDocument(client, objectRef) {
   if (!documents.has(objectRef)) {
-    documents.set(objectRef, (async () => {
+    const opened = (async () => {
       const lib = await loadPdfJs();
       const { bytes } = await client.request({ method: 'getEmbeddedObjectBytes', args: [objectRef], priority: 'high' });
       return lib.getDocument({
@@ -53,7 +54,10 @@ function openDocument(client, objectRef) {
         wasmUrl: new URL('wasm/', VENDOR).href,
         iccUrl: new URL('iccs/', VENDOR).href,
       }).promise;
-    })());
+    })();
+    documents.set(objectRef, opened);
+    // Not kept when it fails: the next use tries again.
+    opened.catch(() => documents.delete(objectRef));
   }
   return documents.get(objectRef);
 }
@@ -70,20 +74,17 @@ function openDocument(client, objectRef) {
 function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false) {
   const bucket = Math.max(64, Math.ceil(pixelWidth / 128) * 128); // reuse renders of similar size
   const key = `${objectRef}|${pageNumber}|${bucket}|${transparent}`;
-  if (!pages.has(key)) {
-    pages.set(key, (async () => {
-      const doc = await openDocument(client, objectRef);
-      const page = await doc.getPage(Math.min(Math.max(1, pageNumber), doc.numPages));
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: bucket / base.width });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, ...(transparent ? { background: 'rgba(0,0,0,0)' } : {}) }).promise;
-      return canvas;
-    })());
-  }
-  return pages.get(key);
+  return pages.get(key, async () => {
+    const doc = await openDocument(client, objectRef);
+    const page = await doc.getPage(Math.min(Math.max(1, pageNumber), doc.numPages));
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: bucket / base.width });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, ...(transparent ? { background: 'rgba(0,0,0,0)' } : {}) }).promise;
+    return canvas;
+  });
 }
 
 registerItemRenderer('pdf', async (ctx, item, renderer) => {
