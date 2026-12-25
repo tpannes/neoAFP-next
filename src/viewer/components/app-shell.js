@@ -1,10 +1,11 @@
 /**
- * <neoafp-app>: the viewer's frame (FR-093, FR-095). Two screens share it:
+ * <neoafp-app>: the viewer's frame (FR-093, FR-095). Three screens share it:
  * - the AFP-Viewer (views/afp-viewer.js), shown from the start, also before any file is open;
- * - the Resource-Explorer (views/resources-view.js).
+ * - the Resource-Explorer (views/resources-view.js);
+ * - AFP compare (views/compare-view.js, feature 003).
  * The top bar always shows the neoAFP logo on the left and the settings menu on the right; in
- * between the active screen's own controls, the buttons to open files or a folder and the button
- * that switches between the two screens (to the Resource-Explorer, or back to the AFP-Viewer).
+ * between the active screen's own controls, the buttons to open files or a folder and the buttons
+ * that switch between the screens (to AFP compare and the Resource-Explorer, or back to the AFP-Viewer).
  * Below the top bar, while a file is edited: the edit bar (feature 002), at the same place in every
  * view of the AFP-Viewer.
  * Below the screens: the Log Viewer (the diagnostics list, opened from the status bar) and the
@@ -96,6 +97,9 @@ export class AppShell extends HTMLElement {
     openFolder.addEventListener('click', async () => this.openFiles(await pickFiles({ folder: true }), 'folder'));
     this.toResources = iconButton('resources', 'toolbar.resourceExplorer', { className: 'screen-switch' });
     this.toResources.addEventListener('click', () => this.showScreen('resources'));
+    this.toCompare = iconButton('compare', 'toolbar.compare', { className: 'screen-switch to-compare' });
+    this.toCompare.dataset.i18nAttr = 'title:toolbar.compare,aria-label:toolbar.compare';
+    this.toCompare.addEventListener('click', () => this.showScreen('compare'));
     this.toViewer = iconButton('back', 'toolbar.backToViewer', { className: 'screen-switch' });
     this.toViewer.addEventListener('click', () => this.showScreen('viewer'));
     this.settings = el('settings-menu');
@@ -106,7 +110,7 @@ export class AppShell extends HTMLElement {
     openFolder.dataset.i18nAttr = 'title:toolbar.openFolder,aria-label:toolbar.openFolder';
     const opens = el('div', { className: 'topbar-group' });
     opens.append(open, openFolder);
-    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.settings);
+    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toCompare, this.toResources, this.toViewer, this.settings);
 
     const workspace = el('div', { className: 'workspace' });
     this.main = el('main', { className: 'main-area' });
@@ -162,7 +166,7 @@ export class AppShell extends HTMLElement {
 
   /**
    * Adds a screen.
-   * @param {'viewer'|'resources'} name Screen name.
+   * @param {'viewer'|'resources'|'compare'} name Screen name.
    * @param {HTMLElement} element Screen element (may have `barItems`).
    * @returns {void}
    */
@@ -176,7 +180,7 @@ export class AppShell extends HTMLElement {
 
   /**
    * Shows one screen and its top bar controls.
-   * @param {'viewer'|'resources'} name Screen name.
+   * @param {'viewer'|'resources'|'compare'} name Screen name.
    * @returns {void}
    */
   showScreen(name) {
@@ -191,8 +195,9 @@ export class AppShell extends HTMLElement {
   #updateBar() {
     const items = this.screens.get(this.activeScreen)?.barItems;
     this.screenItems.replaceChildren(...(items ? [items] : []));
-    this.toResources.hidden = this.activeScreen === 'resources';
-    this.toViewer.hidden = this.activeScreen !== 'resources';
+    this.toResources.hidden = this.activeScreen !== 'viewer';
+    this.toCompare.hidden = this.activeScreen !== 'viewer';
+    this.toViewer.hidden = this.activeScreen === 'viewer';
   }
 
   /**

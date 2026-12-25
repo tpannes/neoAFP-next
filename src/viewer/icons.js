@@ -37,6 +37,14 @@ const ICONS = {
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>',
+  // AFP compare: two pages with a line between them, sides swapped, pages laid over each other,
+  // previous and next difference.
+  compare: '<path d="M12 2.5v19"/><path d="M9 5H4v14h5M15 5h5v14h-5"/><path d="M6 9h3M6 12h3M15 12h3M15 15h3"/>',
+  swap: '<path d="M5 8h14M16 5l3 3-3 3M19 16H5M8 13l-3 3 3 3"/>',
+  laidOver: '<rect x="3" y="3" width="12" height="15" rx="1"/><rect x="9" y="6" width="12" height="15" rx="1"/>',
+  diffUp: '<path d="M12 21V9M7 14l5-5 5 5"/><circle cx="12" cy="4" r="1.6"/>',
+  diffDown: '<path d="M12 3v12M7 10l5 5 5-5"/><circle cx="12" cy="20" r="1.6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   inspect: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
   // Color picker: an eyedropper, bulb at the top right, tip at the bottom left.

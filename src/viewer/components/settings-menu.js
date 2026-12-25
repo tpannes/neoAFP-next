@@ -204,6 +204,7 @@ export class SettingsMenu extends HTMLElement {
   /** Shows the state of the edit switch (edit mode, shown file or screen changed). */
   update() {
     const reason = this.app.activeScreen === 'resources' ? 'settings.editResources'
+      : this.app.activeScreen === 'compare' ? 'settings.editCompare'
       : this.editBar.fileId ? null : 'settings.editNoFile';
     this.editSwitch.setAttribute('aria-checked', String(this.editBar.on));
     this.editSwitch.disabled = reason !== null;

@@ -22,6 +22,8 @@ import { readFormDefinition } from './formdef/formdef.js';
 import { isSystemFile } from './io/system-files.js';
 import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
+import { pageWords } from './compare/text-compare.js';
+import { wordSignature } from './compare/page-match.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
 import { placeItem } from './render/transform.js';
 import { decodeIncludePage } from './render/include-page.js';
@@ -1051,6 +1053,33 @@ export class Workspace {
    */
   async getPageText(documentId, pageNumber) {
     return pageTextLines(await this.getRenderModel(documentId, pageNumber)).join('\n');
+  }
+
+  /**
+   * Returns what the comparison of two files needs of a page (specs/003-afp-compare): how it
+   * looks and its words.
+   * @param {string} documentId Document file id.
+   * @param {number} pageNumber Page number starting at 1.
+   * @param {{hideTestPrint?: boolean}} [options] Whether test print marks are left out of the words.
+   * @returns {Promise<{model: object, words: import('./compare/text-compare.js').Word[]}>} Render
+   *   model and words in reading order.
+   */
+  async getComparePage(documentId, pageNumber, options = {}) {
+    const model = await this.getRenderModel(documentId, pageNumber);
+    return { model, words: pageWords(model, options) };
+  }
+
+  /**
+   * Returns the signature by which the comparison pairs pages with text (FR-010).
+   * @param {string} documentId Document file id.
+   * @param {number} pageNumber Page number starting at 1.
+   * @param {{hideTestPrint?: boolean}} [options] Whether test print marks are left out.
+   * @returns {Promise<import('./compare/page-match.js').PageSignature|null>} Signature, or null for
+   *   a page without text (its signature is made from the drawn page).
+   */
+  async getCompareSignature(documentId, pageNumber, options = {}) {
+    const words = pageWords(await this.getRenderModel(documentId, pageNumber), options);
+    return words.length ? wordSignature(words.map((w) => w.text)) : null;
   }
 
   /**

@@ -1,6 +1,6 @@
 /**
  * Viewer start-up: loads the interface language, starts the parser worker and connects the
- * application frame (<neoafp-app>) and its two screens, the AFP-Viewer and the Resource-Explorer.
+ * application frame (<neoafp-app>) and its screens: the AFP-Viewer, the Resource-Explorer and AFP compare.
  */
 
 import { initI18n } from './i18n/i18n.js';
@@ -11,6 +11,7 @@ import { confirmDialog } from './components/edit-dialog.js';
 import './components/app-shell.js';
 import './views/afp-viewer.js';
 import './views/resources-view.js';
+import './views/compare-view.js';
 
 /**
  * Starts the viewer.
@@ -28,6 +29,9 @@ async function start() {
   const resources = document.createElement('resources-view');
   app.registerScreen('resources', resources);
   resources.attach(client, app);
+  const compare = document.createElement('compare-view');
+  app.registerScreen('compare', compare);
+  compare.attach(client, app, () => viewer.doc?.id ?? null);
   app.showScreen('viewer');
   // Files opened by double-click in the installed app (one window per launch). A single
   // resource without an AFP file opens straight in the Resource-Explorer's fullscreen view.

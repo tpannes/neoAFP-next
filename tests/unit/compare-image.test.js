@@ -1,0 +1,93 @@
+/** Image comparison with a tolerance for shifts (src/lib/compare/image-compare.js). */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compareImages, toleranceRadius } from '../../src/lib/compare/image-compare.js';
+
+const W = 240;
+const H = 200;
+/** Marks: x, y, width, height in pixels and color: lines, dots, letters of bars, pale and colored areas. */
+const MARKS = [
+  [20, 20, 180, 1], [20, 30, 180, 0.6], [20, 40, 180, 2], [30, 50, 1, 60], [40, 50, 2.4, 60], [60, 60, 1, 1], [70, 60, 1.5, 1.5],
+  [80, 60, 3, 3], [100, 60, 20, 20], ...Array.from({ length: 20 }, (_, i) => [130 + i * 4, 60, 1.4, 11]), ...Array.from({ length: 20 }, (_, i) => [130 + i * 4, 80 + (i % 3) * 2, 2.6, 1.2]),
+  [20, 130, 60, 20, [255, 255, 170]], [100, 130, 60, 20, [200, 40, 40]], [180, 130, 30, 20, [235, 235, 235]],
+];
+
+/**
+ * Draws marks with exact coverage (like a renderer with smoothed edges), moved by dx and dy.
+ * @param {any[][]} marks Marks.
+ * @param {number} [dx] Shift.
+ * @param {number} [dy] Shift.
+ * @param {number} [width] Page width.
+ * @returns {{width: number, height: number, pixels: Uint8ClampedArray}} Page.
+ */
+function draw(marks, dx = 0, dy = 0, width = W) {
+  const pixels = new Uint8ClampedArray(width * H * 4).fill(255);
+  const cover = (from, to, at) => Math.max(0, Math.min(to, at + 1) - Math.max(from, at));
+  for (const [x, y, w, h, color = [0, 0, 0]] of marks) {
+    for (let r = Math.floor(y + dy); r < y + dy + h; r++) {
+      for (let c = Math.floor(x + dx); c < x + dx + w; c++) {
+        const k = cover(x + dx, x + dx + w, c) * cover(y + dy, y + dy + h, r);
+        for (let n = 0; n < 3; n++) pixels[(r * width + c) * 4 + n] = Math.round(pixels[(r * width + c) * 4 + n] * (1 - k) + color[n] * k);
+      }
+    }
+  }
+  return { width, height: H, pixels };
+}
+
+test('exact: equal pages are identical, one changed pixel counts', () => {
+  const a = draw(MARKS);
+  assert.deepEqual(compareImages(a, draw(MARKS)), { width: W, height: H, identical: true, changed: 0, boxes: [] });
+  const b = draw(MARKS);
+  b.pixels[(150 * W + 200) * 4] = 100;
+  const r = compareImages(a, b);
+  assert.equal(r.changed, 1);
+  assert.equal(r.boxes.length, 1);
+  const [box] = r.boxes;
+  assert.ok(box.x * W <= 200 && (box.x + box.w) * W > 200 && box.y * H <= 150 && (box.y + box.h) * H > 150);
+});
+
+test('millimeters to pixels', () => {
+  assert.deepEqual([0, 0.1, 0.17, 0.3, 0.5, 2].map(toleranceRadius), [0, 1, 2, 2, 3, 12]);
+});
+
+test('shifts up to the tolerance are no change, also by parts of a pixel', () => {
+  const a = draw(MARKS);
+  for (const radius of [1, 2, 3, 6, 12]) {
+    for (const f of [0.1, 0.25, 0.5, 0.75, 1]) {
+      for (const [sx, sy] of [[1, 0], [0, 1], [1, 1], [-1, 0.5], [-0.3, -1]]) {
+        const d = radius - 1 + f;
+        const r = compareImages(a, draw(MARKS, sx * d, sy * d), { radius });
+        assert.equal(r.changed, 0, `radius ${radius}, shift ${sx * d}/${sy * d}: ${r.changed} pixels`);
+        assert.equal(r.identical, false);
+      }
+    }
+  }
+});
+
+test('larger shifts count', () => {
+  const a = draw(MARKS);
+  for (const radius of [0, 1, 2, 3]) assert.ok(compareImages(a, draw(MARKS, radius + 1.5, 0), { radius }).changed, `radius ${radius}`);
+});
+
+test('missing marks count at every tolerance, also pale and small ones, in both directions', () => {
+  const a = draw(MARKS);
+  for (const radius of [0, 1, 3]) {
+    for (const [i, name] of [[0, 'line'], [8, 'square'], [MARKS.length - 3, 'pale yellow'], [MARKS.length - 1, 'pale gray'], [7, 'dot'], [5, 'dot of one pixel']]) {
+      const b = draw(MARKS.filter((_, k) => k !== i));
+      assert.ok(compareImages(a, b, { radius }).changed, `${name} missing right at ${radius}`);
+      assert.ok(compareImages(b, a, { radius }).changed, `${name} missing left at ${radius}`);
+    }
+  }
+});
+
+test('missing page, other page size and overlay', () => {
+  const a = draw(MARKS);
+  const none = compareImages(a, null, { radius: 2, overlay: true });
+  assert.ok(none.changed);
+  assert.equal(none.overlay.length, W * H * 4);
+  const p = (70 * W + 110) * 4; // inside the square: only on the left, red
+  assert.ok(none.overlay[p] > none.overlay[p + 1] + 100);
+  const wide = compareImages(a, draw(MARKS, 0, 0, W + 30));
+  assert.equal(wide.width, W + 30);
+  assert.equal(wide.changed, 0); // the extra margin is white; the page size is compared separately
+});

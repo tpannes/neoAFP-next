@@ -1,0 +1,60 @@
+/** Page matching (src/lib/compare/page-match.js), with the findings of neoPCL's test report. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { matchPages, wordSignature, inkSignature, similarity } from '../../src/lib/compare/page-match.js';
+
+const pages = (...texts) => texts.map((x) => wordSignature(x.split(' ')));
+const short = (pairs) => pairs.map((p) => `${p.left}-${p.right}`).join(' ');
+const A = 'alpha one two three';
+const B = 'beta four five six';
+const C = 'gamma seven eight nine';
+const X = 'extra ten eleven twelve';
+
+test('inserted, removed and changed pages', () => {
+  assert.equal(short(matchPages(pages(A, B, C), pages(A, B, C))), '1-1 2-2 3-3');
+  assert.equal(short(matchPages(pages(A, B, C), pages(A, X, B, C))), '1-1 0-2 2-3 3-4');
+  assert.equal(short(matchPages(pages(A, X, B, C), pages(A, B, C))), '1-1 2-0 3-2 4-3');
+  assert.equal(short(matchPages(pages(A, B, C), pages(A, X, C))), '1-1 2-2 3-3');
+  assert.equal(short(matchPages(pages(A, B, C), pages(A, 'beta four five seven', C))), '1-1 2-2 3-3');
+});
+
+test('empty lists and equal pages', () => {
+  assert.equal(short(matchPages([], [])), '');
+  assert.equal(short(matchPages(pages(A, B), [])), '1-0 2-0');
+  assert.equal(short(matchPages([], pages(A))), '0-1');
+  assert.equal(short(matchPages(pages(A, A), pages(A, A, A))), '1-1 2-2 0-3');
+});
+
+test('very different lengths: bounded memory, mirrored when swapped (V2)', () => {
+  const real = Int32Array;
+  let most = 0;
+  globalThis.Int32Array = class extends real {
+    /** @param {number} n Length. */
+    constructor(n) { most = Math.max(most, n); super(n); }
+  };
+  try {
+    const long = Array.from({ length: 5000 }, (_, i) => wordSignature([`p${i}`, `q${i}`]));
+    const one = [wordSignature(['p4000', 'q4000'])];
+    const l = matchPages(long, one);
+    const r = matchPages(one, long);
+    assert.equal(l.length, 5000);
+    assert.deepEqual(l[4000], { left: 4001, right: 1 });
+    assert.deepEqual(r, l.map((p) => ({ left: p.right, right: p.left })));
+    matchPages(long, Array.from({ length: 2500 }, (_, i) => wordSignature([`z${i}`])));
+  } finally {
+    globalThis.Int32Array = real;
+  }
+  assert.ok(most <= 4e6, `table of ${most} cells`);
+});
+
+test('pages without text are matched by their ink', () => {
+  const image = (at) => {
+    const pixels = new Uint8ClampedArray(40 * 40 * 4).fill(255);
+    for (let y = at; y < at + 12; y++) for (let x = 0; x < 40; x++) pixels.fill(0, (y * 40 + x) * 4, (y * 40 + x) * 4 + 3);
+    return inkSignature({ width: 40, height: 40, pixels });
+  };
+  assert.equal(similarity(image(0), image(0)), 1000);
+  assert.ok(similarity(image(0), image(24)) < 400);
+  assert.equal(similarity(image(0), wordSignature(['a'])), 0);
+  assert.equal(short(matchPages([image(0), image(24)], [image(0), image(12), image(24)])), '1-1 0-2 2-3');
+});
