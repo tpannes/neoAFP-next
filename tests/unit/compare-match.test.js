@@ -70,3 +70,22 @@ test('swapped files of the same length give mirrored pairs (GPT report on beta.5
     assert.deepEqual(matchPages(pages(...b), pages(...a)), mirrored(matchPages(pages(...a), pages(...b))));
   }
 });
+
+test('lists too long for one table are divided at equal pages; what cannot be aligned is reported (reports on beta.7, GPT 02)', () => {
+  const n = 31000;
+  const left = Array.from({ length: n }, (_, i) => wordSignature([String(i)]));
+  const right = [wordSignature(['new']), ...left.slice(0, -1), wordSignature(['last'])];
+  let unaligned = 0;
+  const pairs = matchPages(left, right, () => { unaligned++; });
+  assert.equal(pairs.filter((p) => p.left && p.left < n && p.right === p.left + 1).length, n - 1);
+  assert.deepEqual([pairs[0], unaligned], [{ left: 0, right: 1 }, 0]);
+  assert.deepEqual(matchPages(right, left), pairs.map((p) => ({ left: p.right, right: p.left })));
+  // The same divided and undivided: pages in both, in one only, repeated and moved.
+  const word = (i) => `w${(i * 7919) % 997}`;
+  const small = (k, skip) => Array.from({ length: k }, (_, i) => i).filter((i) => i % skip).map((i) => wordSignature([word(i), `x${i}`]));
+  const [a, b] = [small(5000, 50), small(5000, 70)];
+  const found = matchPages(a, b).filter((p) => p.left && p.right);
+  assert.equal(found.filter((p) => a[p.left - 1].order === b[p.right - 1].order).length, Array.from({ length: 5000 }, (_, i) => i).filter((i) => i % 50 && i % 70).length);
+  matchPages(left.slice(0, 5000), Array.from({ length: 2500 }, (_, i) => wordSignature([`z${i}`])), () => { unaligned++; });
+  assert.equal(unaligned, 1, 'nothing in common');
+});

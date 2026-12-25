@@ -94,11 +94,15 @@ export function valueText(t, part, value) {
  * @param {Translator} t Translator.
  * @param {string} language Language tag.
  * @param {{left: object, right: object}} files Files (listDocuments).
- * @returns {string[]} One sentence per such file.
+ * @returns {{name: string, before: string, after: string}[]} One sentence per such file, divided
+ *   at the file name, which is text from outside.
  */
 export function truncatedNotes(t, language, { left, right }) {
   return [left, right].filter((f, i, all) => typeof f?.truncatedAt === 'number' && all.findIndex((x) => x?.id === f.id && x?.name === f.name) === i)
-    .map((f) => t('compare.truncated', { name: f.name, offset: new Intl.NumberFormat(language).format(f.truncatedAt) }));
+    .map((f) => {
+      const [before, after] = t('compare.truncated', { name: '\ue000', offset: new Intl.NumberFormat(language).format(f.truncatedAt) }).split('\ue000');
+      return { name: f.name, before, after };
+    });
 }
 
 /**

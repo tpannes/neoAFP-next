@@ -13,6 +13,7 @@
 
 import { diffSequences } from './sequence-diff.js';
 import { splitControls, TRN, UCT } from './text-controls.js';
+import { withoutTestPrint } from './test-print-structure.js';
 import { compareFields, compareBytes, hexPairs, shorten } from './field-compare.js';
 import { getField } from '../modca/fields.js';
 import { sequentialReader, SCAN_WINDOW } from '../modca/access.js';
@@ -32,6 +33,7 @@ const BRG = 0xd3a8c6;
 const BRS = 0xd3a8ce;
 const TLE = 0xd3a090;
 const NOP = 0xd3eeee;
+const BPT = 0xd3a89b;
 const PTX = 0xd3ee9b;
 const BDA = 0xd3eeeb;
 const IEL = 0xd3b2a7;
@@ -103,9 +105,6 @@ class Hash {
   }
 }
 
-/** Begin rows without an End field, by field index. */
-const openRows = new WeakMap();
-
 /** One of the two files. */
 class Side {
   /**
@@ -120,6 +119,8 @@ class Side {
     this.read = sequentialReader(file);
     this.tleCodePage = tleCodePage;
     this.nopCodePage = nopCodePage;
+    /** @type {import('./test-print-structure.js').TestPrintMarks|null} Set on a page pair with a test print: what draws it. */
+    this.marks = null;
     this.seen = 0;
   }
 
@@ -142,6 +143,16 @@ class Side {
   }
 
   /**
+   * The control sequences of a text object; on a page pair with a test print without it.
+   * @param {number[]} rows Rows of its PTX fields.
+   * @returns {Promise<import('./text-controls.js').Control[]>} Control sequences.
+   */
+  async controls(rows) {
+    const all = splitControls(await this.data(rows));
+    return this.marks ? withoutTestPrint(all, this.marks.rules.get(this.index.parent[rows[0]])) : all;
+  }
+
+  /**
    * The last row of an object.
    * @param {number} row Begin row.
    * @returns {number} Row of its End field; without one, the last row inside it.
@@ -156,6 +167,17 @@ class Side {
       r++;
     }
     return r - 1;
+  }
+
+  /**
+   * The first row of the End field of an object (it can have several segments).
+   * @param {number} row Begin row of an object with an End field.
+   * @returns {number} Row.
+   */
+  endStart(row) {
+    let r = this.index.end[row];
+    while (isContinuation(this.index, r)) r--;
+    return r;
   }
 
   /**
@@ -192,34 +214,18 @@ class Side {
   }
 
   /**
-   * Whether an object of a type and name has no End field in this file (it is damaged).
-   * @param {number} id Begin field identifier.
-   * @param {Uint8Array} name First 8 bytes of the Begin field.
-   * @returns {Promise<boolean>} True with such an object.
-   */
-  async hasOpen(id, name) {
-    const { index } = this;
-    if (!openRows.has(index)) {
-      const rows = [];
-      for (let r = 0; r < index.count; r++) if (index.end[r] < 0 && isBegin(index.id[r])) rows.push(r);
-      openRows.set(index, rows);
-    }
-    for (const row of openRows.get(index)) {
-      if (index.id[row] !== id) continue;
-      const own = await this.nameBytes(row);
-      if (own.length === name.length && own.every((v, i) => v === name[i])) return true;
-    }
-    return false;
-  }
-
-  /**
-   * The bytes of the name of a Begin field.
-   * @param {number} row Row.
+   * The bytes of the name of a Begin field, which can lie in several segments.
+   * @param {number} row Row of its first segment.
    * @returns {Promise<Uint8Array>} At most 8 bytes.
    */
-  nameBytes(row) {
+  async nameBytes(row) {
     const { offset, header, dataLength } = this.index;
-    return this.file.byteSource.read(offset[row] + header[row], Math.min(8, dataLength[row]));
+    const out = [];
+    // Read on its own, not through the sequential reader, which would jump back in the file.
+    for (let r = row, last = lastSegment(this.index, row); r <= last && out.length < 8; r++) {
+      out.push(...await this.file.byteSource.read(offset[r] + header[r], Math.min(8 - out.length, dataLength[r])));
+    }
+    return Uint8Array.from(out);
   }
 
   /**
@@ -240,8 +246,21 @@ class Side {
  * `cut` tells how the data is spread over fields; the hash of an object includes the cuts inside,
  * its `content` does not.
  * @typedef {{type: 'field'|'data'|'group'|'page', id: number, rows: number[], key: string,
- *   hash: string, content?: string, cut: string, begin?: object, children?: object[], end?: object|null, fields: number}} Entry
+ *   hash: string, content?: string, cut: string, begin?: object, children?: object[], end?: object|null, of?: number, fields: number}} Entry
+ *   `of`: of an End field, the row of its Begin field, −1 for none.
  */
+
+/**
+ * Two Begin fields that belong together, by rows; null: only the other file has the object.
+ * @typedef {{left: number|null, right: number|null}} OpenPair
+ */
+
+/**
+ * Whether an entry is the Begin field of an object listed field by field, because it holds pages.
+ * @param {Entry} e Entry.
+ * @returns {boolean} True for such a field.
+ */
+const isContainer = (e) => e.type === 'field' && isBegin(e.id);
 
 /**
  * Whether the fields of a type carry one stream of data that they may cut anywhere: PTX, IPD, GAD,
@@ -286,7 +305,7 @@ async function fieldEntry(side, row) {
   const data = await side.data(rows);
   const hash = new Hash();
   for (const part of await counting(side, row, id, data)) hash.add(part);
-  return { type: 'field', id, rows, key: String(id), hash: `${id}.${hash}`, cut: String(rows.length), fields: 1 };
+  return { type: 'field', id, rows, key: String(id), hash: `${id}.${hash}`, cut: String(rows.length), fields: 1, ...(isEnd(id) ? { of: side.beginOf(row) } : {}) };
 }
 
 /**
@@ -308,8 +327,9 @@ async function groupEntry(side, row) {
   const last = side.endOf(row);
   const closed = index.end[row] >= 0;
   const begin = await fieldEntry(side, row);
-  const children = await entries(side, begin.rows.at(-1) + 1, closed ? last - 1 : last);
-  const end = closed ? await fieldEntry(side, last) : null;
+  const endStart = closed ? side.endStart(row) : last + 1;
+  const children = await entries(side, begin.rows.at(-1) + 1, endStart - 1);
+  const end = closed ? await fieldEntry(side, endStart) : null;
   const hashOf = (text) => `${id}.${new Hash().add(new TextEncoder().encode([begin, ...children, end].map((e) => (e ? text(e) : '-')).join()))}`;
   return { type: 'group', id, rows: [row], key: String(id), hash: hashOf((e) => `${e.hash}/${e.cut}`), content: hashOf(contentOf), cut: '', begin, children, end, fields: last - row + 1 };
 }
@@ -329,8 +349,8 @@ async function entries(side, from, to) {
   for (let row = from; row <= to;) {
     if (++side.seen % TURN === 0) await new Promise((done) => { setTimeout(done, 0); });
     const id = index.id[row];
-    if (id === BRG) {
-      row = side.endOf(row) + 1;
+    if (id === BRG || side.marks?.rows.has(row)) {
+      row = (isBegin(id) ? side.endOf(row) : lastSegment(index, row)) + 1;
       continue;
     }
     if (isBegin(id)) {
@@ -341,7 +361,9 @@ async function entries(side, from, to) {
         continue;
       }
       if (last <= to && !side.hasPage(row, last)) {
-        out.push(await groupEntry(side, row));
+        const group = await groupEntry(side, row);
+        // Beside a test print, a text object that draws nothing else counts as not there.
+        if (!side.marks || id !== BPT || group.children.some((e) => e.id === PTX)) out.push(group);
         row = last + 1;
         continue;
       }
@@ -364,6 +386,15 @@ async function entries(side, from, to) {
     row = field.rows.at(-1) + 1;
   }
   for (const s of streams.values()) {
+    if (side.marks && s.id === PTX) {
+      // Beside a test print, text counts by its control sequences, not by how fields cut it.
+      const controls = await side.controls(s.rows);
+      if (!controls.length) out.splice(out.indexOf(s), 1);
+      s.hash = new Hash();
+      for (const c of controls) s.hash.add(Uint8Array.of(c.type ?? 0, c.data.length >> 8, c.data.length)).add(c.data);
+      s.hash = `${s.id}.${s.hash}`;
+      continue;
+    }
     s.hash = `${s.id}.${s.hash}`;
     s.cut = String(new Hash().add(new TextEncoder().encode(s.rows.map((r) => index.dataLength[r]).join())));
   }
@@ -385,6 +416,8 @@ class Step {
     /** @type {Difference[]} */
     this.differences = [];
     this.more = 0;
+    /** Begin field → the one it is paired with, null: none; by rows, for objects listed field by field. */
+    this.mates = { left: new Map(), right: new Map() };
   }
 
   /**
@@ -419,35 +452,112 @@ class Step {
    * @returns {Promise<void>} Resolves when compared.
    */
   async lists(a, b) {
-    for (const c of diffSequences(a.length, b.length, (i, j) => a[i].hash === b[j].hash && a[i].cut === b[j].cut && a[i].type !== 'page')) {
-      let i = c.a0;
-      let j = c.b0;
-      // TLEs are told apart by their attribute name, as text: files can use different code pages.
-      if (c.a1 > c.a0 && c.b1 > c.b0) for (const [side, list] of [[this.left, a.slice(c.a0, c.a1)], [this.right, b.slice(c.b0, c.b1)]]) for (const e of list) if (e.id === TLE) e.key = await tleKey(side, e);
-      const alike = (p, q) => a[c.a0 + p].key === b[c.b0 + q].key && a[c.a0 + p].type === b[c.b0 + q].type && a[c.a0 + p].type !== 'page';
-      const gaps = diffSequences(c.a1 - c.a0, c.b1 - c.b0, alike);
-      for (const g of [...gaps, { a0: c.a1 - c.a0, a1: c.a1 - c.a0, b0: c.b1 - c.b0, b1: c.b1 - c.b0 }]) {
-        while (i < c.a0 + g.a0) await this.entry(a[i++], b[j++]);
-        while (i < c.a0 + g.a1) await this.single(a[i++], null);
-        while (j < c.b0 + g.b1) await this.single(null, b[j++]);
-      }
+    for (const [x, y] of await this.#align(a, b)) {
+      if (x && y) await this.entry(x, y);
+      else await this.single(x, y);
     }
   }
 
   /**
+   * Compares the fields between two page pairs. Documents and page groups that hold pages are
+   * listed field by field, so their Begin and End fields can lie in different stretches: which
+   * Begin fields belong together is handed on, and End fields are paired only when theirs do.
+   * @param {Entry[]} a Left entries.
+   * @param {Entry[]} b Right entries.
+   * @param {OpenPair[]} open Begin fields before this stretch whose End fields are still to come.
+   * @returns {Promise<void>} Resolves when compared.
+   */
+  async stretch(a, b, open) {
+    for (const { left, right } of open) this.#pairBegins(left, right);
+    if ([...a, ...b].some(isContainer)) {
+      // First without the End fields, which cannot be paired before their Begin fields are.
+      const [p, q] = [a, b].map((list) => list.filter((e) => !(e.of >= 0)));
+      for (const [x, y] of await this.#align(p, q)) if (isContainer(x ?? y)) this.#pairBegins(x?.rows[0] ?? null, y?.rows[0] ?? null);
+    }
+    await this.lists(a, b);
+  }
+
+  /**
+   * Notes which Begin fields belong together.
+   * @param {number|null} left Row on the left, null if only the right file has the object.
+   * @param {number|null} right Row on the right.
+   * @returns {void}
+   */
+  #pairBegins(left, right) {
+    if (left !== null) this.mates.left.set(left, right);
+    if (right !== null) this.mates.right.set(right, left);
+  }
+
+  /**
+   * The noted Begin fields whose End field comes after a stretch.
+   * @param {number} leftTo Last row of the stretch on the left.
+   * @param {number} rightTo Last row on the right.
+   * @returns {OpenPair[]} Pairs for the next step.
+   */
+  openAfter(leftTo, rightTo) {
+    const goesOn = (side, row, to) => row !== null && !(side.index.end[row] >= 0 && side.index.end[row] <= to);
+    return [...Array.from(this.mates.left, ([left, right]) => ({ left, right })),
+      ...Array.from(this.mates.right, ([right, left]) => ({ left, right })).filter((o) => o.left === null)]
+      .filter((o) => goesOn(this.left, o.left, leftTo) || goesOn(this.right, o.right, rightTo));
+  }
+
+  /**
+   * Whether two entries may be paired as far as Begin fields and their End fields are concerned.
+   * @param {Entry} x Left entry.
+   * @param {Entry} y Right entry.
+   * @returns {boolean} False if they belong to different objects.
+   */
+  #fits(x, y) {
+    const { left, right } = this.mates;
+    const same = (p, q) => {
+      if (left.has(p) && right.has(q)) return left.get(p) === q;
+      return !left.has(p) && !right.has(q);
+    };
+    if (isEnd(x.id)) return x.of >= 0 && y.of >= 0 ? same(x.of, y.of) : x.of < 0 && y.of < 0;
+    return !isContainer(x) || same(x.rows[0], y.rows[0]);
+  }
+
+  /**
+   * Aligns two lists of entries: equal ones, then what is left between them by type.
+   * @param {Entry[]} a Left entries.
+   * @param {Entry[]} b Right entries.
+   * @returns {Promise<[Entry|null, Entry|null][]>} Pairs in order; null: only the other file has it.
+   */
+  async #align(a, b) {
+    const out = [];
+    let i = 0;
+    let j = 0;
+    const both = (toA) => { while (i < toA) out.push([a[i++], b[j++]]); };
+    const fits = (p, q) => p.id === q.id && p.type === q.type && p.type !== 'page' && this.#fits(p, q);
+    for (const c of diffSequences(a.length, b.length, (p, q) => a[p].hash === b[q].hash && a[p].cut === b[q].cut && fits(a[p], b[q]))) {
+      both(c.a0);
+      // TLEs are told apart by their attribute name, as text: files can use different code pages.
+      if (c.a1 > c.a0 && c.b1 > c.b0) for (const [side, list] of [[this.left, a.slice(c.a0, c.a1)], [this.right, b.slice(c.b0, c.b1)]]) for (const e of list) if (e.id === TLE) e.key = await tleKey(side, e);
+      const alike = (p, q) => a[c.a0 + p].key === b[c.b0 + q].key && fits(a[c.a0 + p], b[c.b0 + q]);
+      for (const g of diffSequences(c.a1 - c.a0, c.b1 - c.b0, alike)) {
+        both(c.a0 + g.a0);
+        while (i < c.a0 + g.a1) out.push([a[i++], null]);
+        while (j < c.b0 + g.b1) out.push([null, b[j++]]);
+      }
+      both(c.a1);
+    }
+    both(a.length);
+    return out;
+  }
+
+  /**
    * An entry only one file has. The End field of an object listed field by field goes with its
-   * Begin field, unless the other file has the object without its end (a cut-off file).
+   * Begin field if only this file has that too; else the object ends elsewhere in the other file,
+   * or not at all (a cut-off file).
    * @param {Entry|null} a Left entry.
    * @param {Entry|null} b Right entry.
    * @returns {Promise<void>} Resolves when added.
    */
   async single(a, b) {
     const e = a ?? b;
-    if (isEnd(e.id)) {
-      const [side, other] = a ? [this.left, this.right] : [this.right, this.left];
-      const begin = side.beginOf(e.rows.at(-1));
-      if (begin >= 0 && !await other.hasOpen(side.index.id[begin], await side.nameBytes(begin))) return;
-    }
+    const mates = a ? this.mates.left : this.mates.right;
+    if (isContainer(e)) mates.set(e.rows[0], null);
+    if (e.of >= 0 && typeof mates.get(e.of) !== 'number') return;
     await this.add(a, b);
   }
 
@@ -510,13 +620,8 @@ class Step {
       await this.add(a, b, { parts });
       return;
     }
-    let parts;
-    // getField reads one field of the file; a segmented one is compared by its joined bytes.
-    if (a.rows.length > 1 || b.rows.length > 1) parts = compareBytes(await this.left.data(a.rows), await this.right.data(b.rows));
-    else {
-      const fields = [await getField(this.left.file, a.rows[0], this.left.tleCodePage), await getField(this.right.file, b.rows[0], this.right.tleCodePage)];
-      parts = compareFields(...fields, { isBegin: isBegin(a.id), skipTriplets: a.id === IEL ? POSITIONS : undefined });
-    }
+    const fields = [await logicalField(this.left, a), await logicalField(this.right, b)];
+    const parts = compareFields(...fields, { isBegin: isBegin(a.id), skipTriplets: a.id === IEL ? POSITIONS : undefined });
     await this.add(a, b, { parts, kind: parts.length && parts.every((p) => p.isName) ? 'name' : undefined });
   }
 
@@ -527,8 +632,8 @@ class Step {
    * @returns {Promise<void>} Resolves when compared.
    */
   async #text(a, b) {
-    const left = splitControls(await this.left.data(a.rows));
-    const right = splitControls(await this.right.data(b.rows));
+    const left = await this.left.controls(a.rows);
+    const right = await this.right.controls(b.rows);
     const equal = (p, q) => p.type === q.type && p.data.length === q.data.length && p.data.every((v, i) => v === q.data[i]);
     const parts = [];
     let first = null;
@@ -559,6 +664,23 @@ class Step {
     }
     await this.add(a, b, { parts, rows: [rowAt(this.left, a, first[0]), rowAt(this.right, b, first[1])] });
   }
+}
+
+/**
+ * A field as the structure view shows it; the segments of a segmented one are read as one field.
+ * @param {Side} side File.
+ * @param {Entry} e Entry of a field.
+ * @returns {Promise<object>} Field (getField).
+ */
+async function logicalField(side, e) {
+  const [row] = e.rows;
+  if (e.rows.length === 1) return getField(side.file, row, side.tleCodePage);
+  // An introducer without flags; getField does not look at its length, which can be too small here.
+  const data = await side.data(e.rows);
+  const whole = new Uint8Array(9 + data.length);
+  whole.set([0x5a, 0, 0, e.id >> 16, (e.id >> 8) & 0xff, e.id & 0xff]);
+  whole.set(data, 9);
+  return getField(side.file, row, side.tleCodePage, { bytes: whole, near: row });
 }
 
 /**
@@ -627,7 +749,8 @@ async function nopText(side, e) {
  */
 async function labelOf(side, e) {
   if (e.type === 'data') return '';
-  const data = await side.data(e.type === 'field' ? e.rows : [e.rows[0]]);
+  const [row] = e.rows;
+  const data = await side.data(e.type === 'field' ? e.rows : Array.from({ length: lastSegment(side.index, row) - row + 1 }, (_, i) => row + i));
   if (e.id === TLE) return (await tlePreview(side.file, e.rows[0], data, side.tleCodePage).catch(() => null))?.name ?? '';
   if (e.id === NOP) return (await nopText(side, e)).slice(0, 60);
   return isBegin(e.id) || isEnd(e.id) || NAMED.has(e.id) ? ebcdicName(data, 0, Math.min(8, data.length)) : '';
@@ -662,10 +785,11 @@ async function inlineResources(side) {
   for (let group = 0; group < index.count; group++) {
     if (index.id[group] !== BRG) continue;
     const last = side.endOf(group);
+    const endStart = index.end[group] >= 0 ? side.endStart(group) : -1;
     for (let row = lastSegment(index, group) + 1; row <= last;) {
       const id = index.id[row];
       if (!isBegin(id)) {
-        if (row === index.end[group]) break;
+        if (row === endStart) break;
         const field = await fieldEntry(side, row);
         loose.push(field);
         row = field.rows.at(-1) + 1;
@@ -674,8 +798,9 @@ async function inlineResources(side) {
       const end = side.endOf(row);
       let object = id;
       if (id === BRS) {
-        // Other fields, such as a NOP, can stand before the object.
-        let inside = row + 1;
+        // Other fields, such as a NOP, can stand before the object. The segments of the Begin
+        // Resource are its first children.
+        let inside = lastSegment(index, row) + 1;
         while (inside <= end && !(isBegin(index.id[inside]) && index.parent[inside] === row)) inside++;
         if (inside <= end) object = index.id[inside];
       }
@@ -723,7 +848,8 @@ async function compareResources(left, right) {
         }
         // Only the End fields differ: nothing the resource is used for.
         if (!parts.length) continue;
-        if (inner.differences.length && inner.differences.every((d) => d.kind === 'encoding')) kind = 'encoding';
+        // Changed content of the other resources is a part, not a difference inside.
+        if ((same || DETAILED.has(object)) && inner.differences.length && inner.differences.every((d) => d.kind === 'encoding')) kind = 'encoding';
       }
       await step.add(e, f, { kind, parts });
       const added = step.differences.at(-1);
@@ -747,21 +873,33 @@ function asParts(d) {
 }
 
 /**
+ * @typedef {object} StepFile
+ * @property {object} file File record.
+ * @property {string|null} tle Code page chosen for TLEs.
+ * @property {string|null} nop Code page chosen for NOPs.
+ * @property {(page: number) => Promise<import('./test-print-structure.js').TestPrintMarks|null>} [testPrint]
+ *   Finds what draws the test print of a page, which is left out (FR-047); asked for differing pages only.
+ */
+
+/**
  * Compares one step of two files.
- * @param {{file: object, tle: string|null, nop: string|null}} a Left file and chosen code pages.
- * @param {{file: object, tle: string|null, nop: string|null}} b Right file.
- * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}}} what
+ * @param {StepFile} a Left file.
+ * @param {StepFile} b Right file.
+ * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}, open?: OpenPair[]}} what
  *   The resources; or what follows the page pair `from` (page numbers, 0 for the start of the
- *   file) up to and including the page pair `to` (0 for the end of the file).
- * @returns {Promise<{differences: Difference[], more: number, page: {differences: Difference[], more: number}|null}>}
- *   Differences outside the page pair (or of the resources), those inside, and how many were left out.
+ *   file) up to and including the page pair `to` (0 for the end of the file), with `open` of the
+ *   step before.
+ * @returns {Promise<{differences: Difference[], more: number, page: {differences: Difference[], more: number}|null, open?: OpenPair[]}>}
+ *   Differences outside the page pair (or of the resources), those inside, and how many were left
+ *   out; `open` for the next step.
  */
 export async function compareStructureStep(a, b, what) {
   const left = new Side(a.file, a.tle, a.nop);
   const right = new Side(b.file, b.tle, b.nop);
   if (what.resources) return { ...await compareResources(left, right), page: null };
+  const lastRow = (side, to) => (to ? side.index.pages[to - 1] - 1 : side.index.count - 1);
   const stretch = (side, from, to) => {
-    const rows = [from ? side.endOf(side.index.pages[from - 1]) + 1 : 0, to ? side.index.pages[to - 1] - 1 : side.index.count - 1];
+    const rows = [from ? side.endOf(side.index.pages[from - 1]) + 1 : 0, lastRow(side, to)];
     side.expect(...rows);
     return entries(side, ...rows);
   };
@@ -771,12 +909,20 @@ export async function compareStructureStep(a, b, what) {
     return groupEntry(side, row);
   };
   const outside = new Step(left, right, 'document');
-  await outside.lists(await stretch(left, what.from.left, what.to.left), await stretch(right, what.from.right, what.to.right));
+  await outside.stretch(await stretch(left, what.from.left, what.to.left), await stretch(right, what.from.right, what.to.right), what.open ?? []);
   let page = null;
   if (what.to.left && what.to.right) {
     const inside = new Step(left, right, 'content');
-    await inside.lists([await pageOf(left, what.to.left)], [await pageOf(right, what.to.right)]);
+    let [p, q] = [await pageOf(left, what.to.left), await pageOf(right, what.to.right)];
+    if (p.hash !== q.hash) {
+      const marks = [await a.testPrint?.(what.to.left), await b.testPrint?.(what.to.right)];
+      if (marks.some(Boolean)) {
+        [left.marks, right.marks] = marks.map((m) => m ?? { rules: new Map(), rows: new Set() });
+        [p, q] = [await pageOf(left, what.to.left), await pageOf(right, what.to.right)];
+      }
+    }
+    await inside.lists([p], [q]);
     page = { differences: inside.differences, more: inside.more };
   }
-  return { differences: outside.differences, more: outside.more, page };
+  return { differences: outside.differences, more: outside.more, page, open: outside.openAfter(lastRow(left, what.to.left), lastRow(right, what.to.right)) };
 }

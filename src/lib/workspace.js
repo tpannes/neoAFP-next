@@ -24,6 +24,7 @@ import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
 import { pageWords } from './compare/text-compare.js';
 import { wordsOutside } from './compare/areas.js';
+import { testPrintMarks } from './compare/test-print-structure.js';
 import { compareStructureStep } from './compare/structure-compare.js';
 import { wordSignature } from './compare/page-match.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
@@ -1063,26 +1064,25 @@ export class Workspace {
    * looks and its words.
    * @param {string} documentId Document file id.
    * @param {number} pageNumber Page number starting at 1.
-   * @param {{hideTestPrint?: boolean}} [options] Whether test print marks are left out of the words.
    * @returns {Promise<{model: object, words: import('./compare/text-compare.js').Word[]}>} Render
    *   model and words in reading order.
    */
-  async getComparePage(documentId, pageNumber, options = {}) {
+  async getComparePage(documentId, pageNumber) {
     const model = await this.getRenderModel(documentId, pageNumber);
-    return { model, words: pageWords(model, options) };
+    return { model, words: pageWords(model) };
   }
 
   /**
    * Returns the signature by which the comparison pairs pages with text (FR-010).
    * @param {string} documentId Document file id.
    * @param {number} pageNumber Page number starting at 1.
-   * @param {{hideTestPrint?: boolean, areas?: import('./compare/areas.js').Area[]}} [options]
-   *   Whether test print marks are left out; areas of this page whose words do not count.
+   * @param {{areas?: import('./compare/areas.js').Area[]}} [options] Areas of this page whose words
+   *   do not count.
    * @returns {Promise<import('./compare/page-match.js').PageSignature|null>} Signature, or null for
    *   a page without text that counts (its signature is made from the drawn page).
    */
   async getCompareSignature(documentId, pageNumber, options = {}) {
-    const words = wordsOutside(pageWords(await this.getRenderModel(documentId, pageNumber), options), options.areas ?? []);
+    const words = wordsOutside(pageWords(await this.getRenderModel(documentId, pageNumber)), options.areas ?? []);
     return words.length ? wordSignature(words.map((w) => w.text)) : null;
   }
 
@@ -1092,16 +1092,20 @@ export class Workspace {
    * the original.
    * @param {string} leftId Left file.
    * @param {string} rightId Right file.
-   * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}}} what
-   *   The inline resources, or what follows one page pair up to and including the next one.
+   * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}, open?: object[]}} what
+   *   The inline resources, or what follows one page pair up to and including the next one, with
+   *   `open` of the step before.
    * @returns {Promise<{differences: import('./compare/structure-compare.js').Difference[], more: number,
-   *   page: {differences: object[], more: number}|null}>} Differences.
+   *   page: {differences: object[], more: number}|null, open?: object[]}>} Differences.
    */
   async compareStructure(leftId, rightId, what) {
     const { tle = null, nop = null } = this.codePageOverrides;
     const sides = [leftId, rightId].map((id) => {
       if (this.editSessions?.get(id)?.active.length) throw Object.assign(new Error('pending changes'), { code: 'pendingChanges' });
-      return { file: this.#document(id), tle, nop };
+      const file = this.#document(id);
+      // A page that cannot be drawn is compared with all its fields.
+      const testPrint = (page) => this.getRenderModel(id, page).then((m) => testPrintMarks(file, m.items), () => null);
+      return { file, tle, nop, testPrint };
     });
     return compareStructureStep(...sides, what);
   }

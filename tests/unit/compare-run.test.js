@@ -208,3 +208,18 @@ test('nothing counts as done while pages are paired again; a report can wait for
   await run.whenMatched(() => {}, () => true);
   assert.equal(run.matched, false, 'cancelled');
 });
+
+test('waiting for the pairs ends when the comparison is stopped, not when an area changes (reports on beta.7, Gemini F-04)', async () => {
+  const run = await compare(compareFile([['A'], ['B']]), compareFile([['B'], ['A']]));
+  const area = (h) => [{ id: 'a', x: 0, y: 0, w: 3000, h, pages: 'all' }];
+  run.setAreas(area(3000));
+  let steps = 0;
+  await run.whenMatched(() => { if (++steps === 1) run.setAreas(area(2900)); }, () => false);
+  assert.deepEqual([run.matched, steps > 1], [true, true]);
+  run.setAreas(area(2800));
+  await run.whenMatched(() => run.pause(), () => false);
+  assert.deepEqual([run.matched, run.running], [false, false]);
+  const empty = new CompareRun({});
+  await empty.whenMatched(() => {}, () => false);
+  assert.equal(empty.running, false, 'without files there is nothing to wait for');
+});

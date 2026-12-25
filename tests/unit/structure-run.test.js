@@ -85,3 +85,16 @@ test('comparing to the end for a report ends when stopped or cancelled (test rep
   await work;
   assert.equal(before.finished, true);
 });
+
+test('open objects are handed from step to step, also past a failed one (reports on beta.7, GPT 01)', async () => {
+  const asked = [];
+  const run = new StructureRun(async (_, [, , step]) => {
+    asked.push(step.open);
+    if (asked.length === 3) throw new Error('broken');
+    return { ...found(0), page: null, open: step.resources || !step.to.left ? undefined : [{ left: step.to.left, right: 7 }] };
+  });
+  run.setFiles('a', 'b');
+  run.setPairs([{ left: 1, right: 1 }, { left: 2, right: 2 }]);
+  await run.start();
+  assert.deepEqual(asked, [undefined, undefined, [{ left: 1, right: 7 }], [{ left: 1, right: 7 }]]);
+});

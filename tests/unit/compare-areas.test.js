@@ -116,3 +116,11 @@ test('store: names are checked, and no more templates than allowed', () => {
   for (let i = 1; i < MAX_TEMPLATES; i++) store.create(`T${i}`);
   assert.throws(() => store.create('more'), (e) => e.reason === 'full');
 });
+
+test('more areas than a template holds are refused, none is dropped (reports on beta.7, GPT 03)', () => {
+  const store = new TemplateStore(null);
+  const many = Array.from({ length: MAX_AREAS }, (_, i) => ({ id: String(i), x: i, y: 0, w: 100, h: 100, pages: 'all' }));
+  store.create('A', many);
+  assert.throws(() => store.setAreas([{ ...many[0], id: 'new' }, ...many]), (e) => e.reason === 'full');
+  assert.deepEqual(store.areas.map((a) => a.id), many.map((a) => a.id));
+});

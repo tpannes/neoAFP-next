@@ -473,7 +473,7 @@ async function renderText(r, file, row, env, origin) {
     const [x2, y2] = textToPage(ja, jb, rule.iDeg, rule.bDeg, space);
     // Like glyph runs, rules (underscores, DIR/DBR lines) know the PTX field that drew them.
     items.push({ type: 'rule', x1, y1, x2, y2, thickness: Math.abs(rule.width), color: rule.color, ...colorSpecField(rule.colorSpec), sourceField: row,
-      ...fieldsOf(rule.part, []), fileId: file.id });
+      ...fieldsOf(rule.part, []), ...(rule.at >= 0 ? { controlAt: rule.at } : {}), fileId: file.id });
   }
   return placeItems(items, place);
 }

@@ -14,11 +14,10 @@ import { diffSequences } from './sequence-diff.js';
 /**
  * The words of a page with the boxes they cover.
  * @param {object} model Render model of the page.
- * @param {{hideTestPrint?: boolean}} [options] Whether test print marks are left out.
  * @returns {Word[]} Words in reading order.
  */
-export function pageWords(model, options = {}) {
-  const { cells, lines } = textLayout(model, options);
+export function pageWords(model) {
+  const { cells, lines } = textLayout(model);
   const words = [];
   for (const line of lines) {
     let word = null;

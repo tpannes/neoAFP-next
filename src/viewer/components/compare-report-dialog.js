@@ -4,10 +4,10 @@
  */
 
 import { t, currentLanguage } from '../i18n/i18n.js';
-import { formDialog } from './edit-dialog.js';
+import { formDialog, shownError } from './edit-dialog.js';
 import { saveBlob, tableFileName } from '../download.js';
 import { pairImages } from '../compare/report-images.js';
-import { reportModel, reportHtml, reportMarkdown, isReported, MAX_IMAGE_PAGES } from '../../lib/compare/report.js';
+import { reportModel, reportHtml, reportMarkdown, describedPairs, MAX_IMAGE_PAGES } from '../../lib/compare/report.js';
 import { VERSION } from '../../version.js';
 
 /** Length of all pictures of a report at most, in characters (about 45 MB of PNG). */
@@ -21,7 +21,8 @@ const MAX_IMAGE_LENGTH = 6e7;
  * @param {import('../compare/compare-run.js').CompareRun} o.run Page comparison.
  * @param {import('../compare/structure-run.js').StructureRun} o.structureRun Structure comparison.
  * @param {{left: object, right: object}} o.files Files (listDocuments).
- * @param {string|null} o.template Name of the active template.
+ * @param {() => string|null} o.template Hands the present areas to the page comparison and returns the
+ *   name of their template.
  * @returns {Promise<boolean>} True when saved.
  */
 export async function openReportDialog({ client, renderer, run, structureRun, files, template }) {
@@ -43,24 +44,32 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
   const submit = async (values) => {
     const closed = () => !body.isConnected;
     // Until the pages are paired with the present settings, the results are of no use. Another
-    // window can change the areas while the structure is compared: then once more.
-    for (let pairs = null; !run.matched || (values.structure && pairs !== run.pairs);) {
-      await run.whenMatched(() => {
-        status.textContent = t('compare.matching', { done: run.pagesRead, count: files.left.pageCount + files.right.pageCount });
-      }, closed);
-      if (closed()) return;
-      if (!values.structure) continue;
-      pairs = run.pairs;
+    // window can change the areas or the template meanwhile: then once more. From the last look at
+    // them to the numbers taken for the report nothing can come between.
+    const stopped = () => shownError(t('compare.report.stopped'));
+    let name = template();
+    for (let compared = null; !run.matched || (values.structure && compared !== run.pairs); name = template()) {
+      if (!run.matched) {
+        await run.whenMatched(() => {
+          status.textContent = t('compare.matching', { done: run.pagesRead, count: files.left.pageCount + files.right.pageCount });
+        }, closed);
+        if (closed()) return;
+        if (!run.matched && !run.running) throw stopped();
+        continue;
+      }
+      const { pairs } = run;
       await structureRun.finish(pairs, () => {
         status.textContent = t('compare.structure.running', { done: structureRun.done, count: structureRun.steps?.length ?? 0 });
       }, closed);
       if (closed()) return;
+      if (structureRun.finished) compared = pairs;
+      else if (run.matched && pairs === run.pairs) throw stopped();
     }
     // The page comparison may go on: the report shows it as it is now.
     const comparison = {
-      files, template, tolerance: run.tolerance, areas: run.areas, hideTestPrint: run.hideTestPrint,
-      pairs: run.pairs, results: [...run.results], counts: run.counts(),
-      structure: values.structure && structureRun.finished ? { sections: structureRun.sections, failed: structureRun.failed } : null,
+      files, template: name, tolerance: run.tolerance, areas: run.areas,
+      pairs: run.pairs, unaligned: run.unaligned, results: [...run.results], counts: run.counts(),
+      structure: values.structure ? { sections: structureRun.sections, failed: structureRun.failed } : null,
     };
     const isHtml = values.format === 'html';
     if (isHtml && values.images) comparison.images = await images(comparison, closed);
@@ -79,7 +88,7 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
    */
   const images = async (c, closed) => {
     const out = new Map();
-    const wanted = c.results.map((r, i) => i).filter((i) => isReported(c.results[i]) && c.results[i].state !== 'failed').slice(0, MAX_IMAGE_PAGES);
+    const wanted = describedPairs(c).listed.filter((i) => c.results[i].state !== 'failed').slice(0, MAX_IMAGE_PAGES);
     let length = 0;
     for (const [n, i] of wanted.entries()) {
       if (closed() || length > MAX_IMAGE_LENGTH) break;
@@ -87,7 +96,7 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
       try {
         const pictures = await pairImages({
           renderer, pair: c.pairs[i], result: c.results[i], areas: run.areasOf(c.pairs[i], c.areas),
-          model: async (side, page) => (await client.request({ method: 'getComparePage', args: [files[side].id, page, { hideTestPrint: c.hideTestPrint }], priority: 'high' })).model,
+          model: async (side, page) => (await client.request({ method: 'getComparePage', args: [files[side].id, page], priority: 'high' })).model,
         });
         out.set(i, pictures);
         length += pictures.reduce((sum, p) => sum + p.src.length, 0);

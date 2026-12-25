@@ -34,9 +34,11 @@ async function compare(a, b, pairs = [[1, 1], [2, 2]]) {
   const [l, r] = await ws.addFiles([createBufferSource(a, 'a.afp'), createBufferSource(b, 'b.afp')], 'file');
   const out = [...(await ws.compareStructure(l.id, r.id, { resources: true })).differences];
   let from = { left: 0, right: 0 };
+  let open = [];
   for (const [left, right] of [...pairs, [0, 0]]) {
     const to = { left, right };
-    const step = await ws.compareStructure(l.id, r.id, { from, to });
+    const step = await ws.compareStructure(l.id, r.id, { from, to, open });
+    open = step.open;
     out.push(...step.differences, ...(step.page?.differences ?? []));
     from = to;
   }
@@ -240,4 +242,81 @@ test('parts left out inside a resource are counted (GPT report on beta.5, 11)', 
     const [d] = await compare(file(n, 1), file(n, 2), [[1, 1]]);
     assert.deepEqual([d.parts.length, d.moreParts], [shown, more], String(n));
   }
+});
+
+test('a page group that ends elsewhere is found in both directions, also nested and of the same name (reports on beta.7, GPT 01)', async () => {
+  const [p1, p2, p3] = ['P1', 'P2', 'P3'].map((n) => page(n));
+  const doc = (...x) => documentOf('D', ...x);
+  const three = [[1, 1], [2, 2], [3, 3]];
+  const early = doc(pageGroup('G', tle('K', 'A'), p1), p2, p3);
+  const late = doc(pageGroup('G', tle('K', 'A'), p1, p2), p3);
+  assert.deepEqual(brief(await compare(early, late, three)), ['document removed ENG G', 'document added ENG G']);
+  assert.deepEqual(brief(await compare(late, early, three)), ['document added ENG G', 'document removed ENG G']);
+  // Nested groups of the same name: only the inner one ends elsewhere.
+  const nested = (...inner) => doc(pageGroup('G', pageGroup('G', ...inner), ...[p1, p2, p3].slice(inner.length)));
+  assert.deepEqual(brief(await compare(nested(p1), nested(p1, p2), three)), ['document removed ENG G', 'document added ENG G']);
+  // A group only one file has counts once, with other groups around it and beside it.
+  const plain = doc(pageGroup('A', p1, p2, p3));
+  assert.deepEqual(brief(await compare(plain, doc(pageGroup('A', pageGroup('B', p1, p2), p3)), three)), ['document added BNG B']);
+  assert.deepEqual(brief(await compare(doc(pageGroup('A', p1), pageGroup('B', p2, p3)), doc(pageGroup('A', p1), p2, p3), three)), ['document removed BNG B']);
+  // Another name is one difference; the End field repeats it.
+  assert.deepEqual(brief(await compare(plain, doc(pageGroup('Z', p1, p2, p3)), three)), ['name changed BNG A']);
+});
+
+test('a missing End Document is found under another document name; segments of a closed Begin are no open object (Gemini F-06)', async () => {
+  const cut = documentOf('DOC2', page('P1')).slice(0, -17);
+  assert.deepEqual(brief(await compare(documentOf('DOC1', page('P1')), cut, [[1, 1]])), ['name changed BDT DOC1', 'document removed EDT DOC1']);
+  const two = bytes(documentOf('DOC1', page('P1')), documentOf('DOC2', page('P2')));
+  const one = bytes(field(ID.BDT, ebcdic('DOC1', 8), { segmented: true }), field(ID.BDT, ebcdic('DOC2', 8)), page('P1'), field(ID.EDT, ebcdic('DOC1', 8)));
+  assert.deepEqual(brief(await compare(two, one, [[1, 1]])).slice(-2), ['document removed BDT DOC2', 'page removed BPG P2']);
+});
+
+/**
+ * A resource group with one resource in an envelope whose Begin Resource can have two segments.
+ * @param {boolean} split Whether it has.
+ * @param {Uint8Array} object Object inside.
+ * @param {Uint8Array[]} [before] Fields before the object.
+ * @returns {Uint8Array} File.
+ */
+const enveloped = (split, object, before = []) => {
+  const data = bytes(ebcdic('C1', 8), 0, 0, triplet(0x21, 0x92, new Uint8Array(7)));
+  const begin = split ? [field(ID.BRS, data.slice(0, 10), { segmented: true }), field(ID.BRS, data.slice(10))] : [field(ID.BRS, data)];
+  return bytes(resourceGroup(...begin, ...before, object, field(ID.ERS, ebcdic('C1', 8))), doc1);
+};
+
+test('a segmented Begin Resource is encoding only, and changes inside are found (GPT 04, Gemini F-01, F-02)', async () => {
+  const container = (v) => group(ID.BOC, 'C1', field(ID.OCD, [v]));
+  for (const before of [[], [nop('note')]]) {
+    assert.deepEqual(brief(await compare(enveloped(false, container(1), before), enveloped(true, container(1), before), [[1, 1]])), ['encoding changed BOC C1']);
+    assert.deepEqual(brief(await compare(enveloped(true, container(1), before), enveloped(true, container(2), before), [[1, 1]])), ['resource changed BOC C1']);
+  }
+  const both = await compare(enveloped(true, container(1)), enveloped(false, container(2)), [[1, 1]]);
+  assert.deepEqual(brief(both), ['resource changed BOC C1'], 'changed content and another cut: content');
+  const form = (x) => group(ID.BMO, 'C1', environmentGroup(), nop(x));
+  const [d] = await compare(enveloped(true, form('one')), enveloped(true, form('two')), [[1, 1]]);
+  assert.deepEqual([d.shortName, d.parts[0].left, d.parts[0].right], ['BMO', 'one', 'two']);
+});
+
+test('segmented Begin and End fields of a page differ in encoding only (GPT 05, Gemini F-03)', async () => {
+  const whole = (name, end = [field(ID.EPG, ebcdic(name, 8))], begin = [field(ID.BPG, ebcdic(name, 8))]) => documentOf('D', bytes(...begin, environmentGroup(), ...end));
+  for (let at = 1; at < 8; at++) {
+    const cut = (id, name) => [field(id, ebcdic(name, 8).slice(0, at), { segmented: true }), field(id, ebcdic(name, 8).slice(at))];
+    assert.deepEqual(brief(await compare(whole('P'), whole('P', undefined, cut(ID.BPG, 'P')), [[1, 1]])), ['encoding changed BPG P'], `begin after ${at}`);
+    assert.deepEqual(brief(await compare(whole('P'), whole('P', cut(ID.EPG, 'P')), [[1, 1]])), ['encoding changed EPG P'], `end after ${at}`);
+    assert.deepEqual(brief(await compare(whole('PAGE0001', undefined, cut(ID.BPG, 'PAGE0001')), whole('PAGE0002', undefined, cut(ID.BPG, 'PAGE0002')), [[1, 1]])), ['name changed BPG PAGE0001']);
+  }
+  const comment = triplet(0x65, [1, 2, 3, 4]);
+  const end = (...x) => documentOf('D', page('P', bytes(field(ID.BPT, ebcdic('TX', 8)), ptx(line(1, 'A')), ...x)));
+  const found = await compare(end(field(ID.EPT, ebcdic('TX', 8), { segmented: true }), field(ID.EPT, comment)), end(field(ID.EPT, bytes(ebcdic('TX', 8), comment))), [[1, 1]]);
+  assert.deepEqual(brief(found), ['encoding changed EPT TX']);
+  // A segmented End Resource Group is no field beside the resources.
+  const res = resource('C1', 0x92, group(ID.BOC, 'C1', field(ID.OCD, [1])));
+  const grouped = (...ends) => bytes(field(ID.BRG, ebcdic('RG', 8)), res, ...ends, doc1);
+  assert.deepEqual(await compare(grouped(field(ID.ERG, ebcdic('RG', 8))), grouped(field(ID.ERG, ebcdic('RG', 8).slice(0, 4), { segmented: true }), field(ID.ERG, ebcdic('RG', 8).slice(4))), [[1, 1]]), []);
+});
+
+test('long triplets show the bytes that differ (Gemini F-08)', () => {
+  const raw = (v) => Uint8Array.from({ length: 50 }, (_, i) => (i === 0 ? 50 : i === 1 ? 0xfe : i === 40 ? v : 0xaa));
+  const with40 = (v) => ({ decoded: true, parameters: [], triplets: [{ id: 0xfe, name: null, decoded: null, rawOnly: true, raw: raw(v) }], rawBytes: raw(v) });
+  assert.deepEqual(compareFields(with40(1), with40(2)), [{ key: 'bytes', at: 40, left: '01', right: '02', name: "X'FE'" }]);
 });

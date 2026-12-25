@@ -408,7 +408,9 @@ export function runPtoca(parts, ctx) {
         const length = s(d, 0, 2) * kl;
         const given = d.length >= 5 && !(d[2] === 0xff && d[3] === 0xff && d[4] === 0xff);
         const width = given ? (s(d, 2, 2) + d[4] / 256) * kw : font().underscore.width;
-        if (st.suppressing === null && length !== 0 && width !== 0) rules.push({ axis: type === 0xe4 ? 'I' : 'B', i: st.i, b: st.b, length, width, iDeg: st.iDeg, bDeg: st.bDeg, color: st.color, colorSpec: st.colorSpec, part });
+        if (st.suppressing === null && length !== 0 && width !== 0) rules.push({ axis: type === 0xe4 ? 'I' : 'B', i: st.i, b: st.b, length, width, iDeg: st.iDeg, bDeg: st.bDeg, color: st.color, colorSpec: st.colorSpec, part,
+          // Where the parameters lie in the part's data (AFP compare finds the control sequence by it).
+          at: partData && d.buffer === partData.buffer ? d.byteOffset - partData.byteOffset : null });
         break;
       }
       case 0xee: { // RPS: repeat a string until the given byte length is filled

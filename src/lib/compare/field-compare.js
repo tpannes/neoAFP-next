@@ -102,7 +102,8 @@ function compareTriplet(a, b, title) {
   const values = read(a) && read(b)
     ? compareValues(...[a, b].map((t) => Object.entries(t.decoded).map(([k, v]) => [k, valueText(v)]))) : [];
   if (values.length) return values.map((v) => ({ ...v, name: `${title} · ${v.name}` }));
-  // Not decoded, or the difference lies in bytes no value shows.
+  // Not decoded, or the difference lies in bytes no value shows; long ones from the first differing byte on.
+  if (Math.max(a.raw.length, b.raw.length) > MAX_BYTES) return compareBytes(a.raw, b.raw).map((p) => ({ ...p, name: title }));
   return [{ name: title, left: hexPairs(a.raw), right: hexPairs(b.raw) }];
 }
 

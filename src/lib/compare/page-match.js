@@ -6,14 +6,15 @@
  * Every page gets a signature: its words, or for a page without text (a scanned page) the ink in
  * a coarse grid. The page lists are aligned in order (pages never cross) so that the sum of the
  * similarities is largest. Pages without a counterpart between two matches are paired one by one
- * as far as they go (a page whose text changed completely); the rest is in one file only.
+ * as far as they go (a page whose text changed completely); the rest is in one file only. Lists too
+ * long for one table are first divided at pages that are unique and equal in both.
  */
 
 /** Similarity from which two pages can be the same page, in thousandths. */
 const MIN_SIMILAR = 400;
 /** Extra room beside the diagonal of the alignment: pages may shift by this much and back. */
 const BAND = 64;
-/** Table cells at most (six bytes each); beyond, pages are paired in order. */
+/** Table cells at most (six bytes each). */
 const MAX_CELLS = 4e6;
 /** Block size of the ink grid in pixels. */
 const INK_BLOCK = 4;
@@ -119,17 +120,19 @@ function compareLists(a, b) {
  * Matches the pages of two files by their signatures.
  * @param {PageSignature[]} a Pages of the left file.
  * @param {PageSignature[]} b Pages of the right file.
+ * @param {() => void} [onUnaligned] Called when a part is too long and too different to be aligned:
+ *   its pages are paired in order.
  * @returns {{left: number, right: number}[]} Page pairs in order; page number 0: the page is
  *   only in the other file. Swapped files give mirrored pairs.
  */
-export function matchPages(a, b) {
-  if (a.length > b.length || (a.length === b.length && compareLists(a, b) > 0)) return matchPages(b, a).map(({ left, right }) => ({ left: right, right: left }));
+export function matchPages(a, b, onUnaligned = () => {}) {
+  if (a.length > b.length || (a.length === b.length && compareLists(a, b) > 0)) return matchPages(b, a, onUnaligned).map(({ left, right }) => ({ left: right, right: left }));
   // Equal pages at both ends need no table.
   let start = 0;
   while (start < a.length && similarity(a[start], b[start]) === 1000) start++;
   let tail = 0;
   while (tail < a.length - start && similarity(a[a.length - 1 - tail], b[b.length - 1 - tail]) === 1000) tail++;
-  const matches = alignPages(a.slice(start, a.length - tail), b.slice(start, b.length - tail));
+  const matches = alignPages(a.slice(start, a.length - tail), b.slice(start, b.length - tail), onUnaligned);
   const pairs = [];
   let i = 0;
   let j = 0;
@@ -153,18 +156,86 @@ export function matchPages(a, b) {
 }
 
 /**
+ * What equal pages have in common, as text.
+ * @param {PageSignature} s Signature.
+ * @returns {string|null} Key; null for a page that could not be read.
+ */
+function keyOf(s) {
+  if (s.words) return `${s.order}.${s.words.length}`;
+  return s.ink ? `ink ${s.columns}.${hashText(s.ink.join())}` : null;
+}
+
+/**
+ * Aligns lists that are too long for one table: pages that occur once in each list and are equal
+ * divide them (the most that are in the same order), the parts between them are aligned each.
+ * @param {PageSignature[]} a Left pages.
+ * @param {PageSignature[]} b Right pages.
+ * @param {() => void} onUnaligned Called for a part without such pages that is still too long.
+ * @returns {[number, number][]} Matching positions in order.
+ */
+function alignParts(a, b, onUnaligned) {
+  const once = (list) => {
+    const at = new Map();
+    list.forEach((s, i) => {
+      const key = keyOf(s);
+      if (key !== null) at.set(key, at.has(key) ? -1 : i);
+    });
+    return at;
+  };
+  const inB = once(b);
+  const equal = [];
+  for (const [key, i] of once(a)) {
+    const j = inB.get(key) ?? -1;
+    if (i >= 0 && j >= 0 && similarity(a[i], b[j]) === 1000) equal.push([i, j]);
+  }
+  equal.sort((p, q) => p[0] - q[0]);
+  // Longest increasing run of the positions on the right: ends[k] ends the best one of length k + 1.
+  const ends = [];
+  const before = new Int32Array(equal.length).fill(-1);
+  equal.forEach(([, j], at) => {
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (equal[ends[mid]][1] < j) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo) before[at] = ends[lo - 1];
+    ends[lo] = at;
+  });
+  if (!ends.length) {
+    onUnaligned();
+    return [];
+  }
+  const anchors = [];
+  for (let at = ends.at(-1); at >= 0; at = before[at]) anchors.push(equal[at]);
+  const out = [];
+  let [i, j] = [0, 0];
+  for (const [p, q] of [...anchors.reverse(), [a.length, b.length]]) {
+    const [left, right] = [a.slice(i, p), b.slice(j, q)];
+    const part = left.length <= right.length ? alignPages(left, right, onUnaligned) : alignPages(right, left, onUnaligned).map(([x, y]) => [y, x]);
+    for (const [x, y] of part) out.push([i + x, j + y]);
+    if (p < a.length) out.push([p, q]);
+    [i, j] = [p + 1, q + 1];
+  }
+  return out;
+}
+
+/**
  * Aligns two page lists, the left one not longer than the right one.
  * @param {PageSignature[]} a Left pages.
  * @param {PageSignature[]} b Right pages.
- * @returns {[number, number][]} Matching positions in order; none if the table would be too large.
+ * @param {() => void} onUnaligned Called for a part that is too long and too different.
+ * @returns {[number, number][]} Matching positions in order; none for such a part.
  */
-function alignPages(a, b) {
+function alignPages(a, b, onUnaligned) {
   const n = a.length;
   const m = b.length;
   // Offsets q − p that can be reached: from the first pages to the last ones, with some room.
   const low = -BAND;
   const w = m - n + 2 * BAND + 1;
-  if (!n || (n + 1) * w > MAX_CELLS) return [];
+  if (!n) return [];
+  if ((n + 1) * w > MAX_CELLS) return alignParts(a, b, onUnaligned);
   // Best sums of similarities of the page tails; −1: outside the band.
   const best = new Int32Array((n + 1) * w).fill(-1);
   const similar = new Int16Array((n + 1) * w);

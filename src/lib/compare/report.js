@@ -18,7 +18,7 @@ export const MAX_IMAGE_PAGES = 50;
 
 /** @typedef {string|{value: string}} Cell Text of neoAFP, or text from a file. */
 /**
- * @typedef {{type: 'heading', level: 1|2|3, text: string}|{type: 'text', text: string, warning?: boolean}
+ * @typedef {{type: 'heading', level: 1|2|3, text: string}|{type: 'text', text: string|Cell[], warning?: boolean}
  *   |{type: 'table', head: string[], rows: Cell[][]}|{type: 'images', images: {src: string, caption: string}[]}} Block
  */
 
@@ -28,8 +28,8 @@ export const MAX_IMAGE_PAGES = 50;
  * @property {number} tolerance Tolerance in millimeters.
  * @property {string|null} template Name of the template.
  * @property {import('./areas.js').Area[]} areas Areas left out.
- * @property {boolean} hideTestPrint Whether test print marks were left out.
  * @property {{left: number, right: number}[]} pairs Page pairs.
+ * @property {boolean} [unaligned] Whether some pages could only be paired in order.
  * @property {object[]} results Result per pair (CompareRun).
  * @property {{total: number, done: number, different: number, failed: number}} counts Numbers.
  * @property {{sections: object[], failed: number}|null} structure Structure comparison, null if left out.
@@ -42,6 +42,17 @@ export const MAX_IMAGE_PAGES = 50;
  * @returns {boolean} True for pairs that differ or could not be compared.
  */
 export const isReported = (r) => r.state !== 'same' && r.state !== 'waiting';
+
+/**
+ * The pairs the report describes.
+ * @param {Comparison} c Comparison.
+ * @returns {{listed: number[], total: number}} Positions of the described ones, and how many
+ *   differ or could not be compared.
+ */
+export function describedPairs(c) {
+  const all = c.pairs.map((_, i) => i).filter((i) => isReported(c.results[i]));
+  return { listed: all.slice(0, MAX_ENTRIES), total: all.length };
+}
 
 /**
  * Builds the report.
@@ -62,7 +73,8 @@ export function reportModel(c, { t, language, version, created }) {
   heading(1, t('compare.title'));
   text(t('compare.report.created', { date: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'medium' }).format(created), version }));
   if (done < total) out.push({ type: 'text', warning: true, text: t('compare.report.incomplete', { missing: total - done, count: total }) });
-  for (const note of truncatedNotes(t, language, c.files)) out.push({ type: 'text', warning: true, text: note });
+  for (const { before, name, after } of truncatedNotes(t, language, c.files)) out.push({ type: 'text', warning: true, text: [before, { value: name }, after] });
+  if (c.unaligned) out.push({ type: 'text', warning: true, text: t('compare.unaligned') });
   table(['', ...sides], [
     [t('compare.report.file'), { value: left.name }, { value: right.name }],
     [t('compare.report.size'), ...[left, right].map((f) => t('compare.structure.size', { count: f.size }))],
@@ -73,7 +85,7 @@ export function reportModel(c, { t, language, version, created }) {
   table([t('compare.report.setting'), t('compare.report.value')], [
     [t('compare.tolerance'), c.tolerance ? t('compare.toleranceValue', { value: c.tolerance }) : t('compare.exact')],
     [t('compare.template'), c.template === null ? t('compare.template.none') : { value: c.template }],
-    [t('compare.report.testPrint'), t(c.hideTestPrint ? 'compare.report.testPrint.off' : 'compare.report.testPrint.on')],
+    [t('compare.report.testPrint'), t('compare.report.testPrint.ignored')],
   ]);
   table([t('compare.areas'), ...['x', 'y', 'w', 'h', 'pages'].map((k) => t(`compare.area.${k}`))],
     c.areas.map((a, i) => [t('compare.area.name', { number: i + 1 }), ...[a.x, a.y, a.w, a.h].map((v) => mmText(language, v)), t(`compare.area.pages.${a.pages}`)]));
@@ -93,12 +105,13 @@ export function reportModel(c, { t, language, version, created }) {
     table([t('compare.structure.kinds'), t('compare.report.count')], KINDS.filter((k) => counts[k]).map((k) => [t(`compare.structure.kind.${k}`), new Intl.NumberFormat(language).format(counts[k])]));
   }
 
-  const reported = c.pairs.map((pair, i) => ({ pair, i, r: c.results[i] })).filter(({ r }) => isReported(r));
-  if (reported.length) {
+  const { listed, total: reported } = describedPairs(c);
+  if (reported) {
     heading(2, t('compare.report.pages'));
-    if (c.images) text(t('compare.report.images', { count: c.images.size, total: reported.length }), t('compare.report.marks'));
-    for (const { pair, i, r } of reported.slice(0, MAX_ENTRIES)) {
-      heading(3, pairName(t, pair));
+    if (c.images) text(t('compare.report.images', { count: listed.filter((i) => c.images.get(i)?.length).length, total: reported }), t('compare.report.marks'));
+    for (const i of listed) {
+      const r = c.results[i];
+      heading(3, pairName(t, c.pairs[i]));
       text(t(`compare.verdict.${r.state}`), !r.words.length && r.reasons.includes('image') && t('compare.imageOnly'), r.words.length && !r.reasons.includes('image') && t('compare.wordsOnly'));
       if (r.reasons.includes('pageSize')) table([t('compare.pageSize'), ...sides], [['', sizeText(language, r.sizes.left), sizeText(language, r.sizes.right)]]);
       if (r.words.length) {
@@ -110,7 +123,7 @@ export function reportModel(c, { t, language, version, created }) {
       const images = c.images?.get(i);
       if (images) out.push({ type: 'images', images });
     }
-    if (reported.length > MAX_ENTRIES) text(t('compare.report.morePages', { count: reported.length - MAX_ENTRIES }));
+    if (reported > listed.length) text(t('compare.report.morePages', { count: reported - listed.length }));
   }
 
   if (c.structure?.sections.length) {
@@ -178,7 +191,7 @@ export function reportHtml(blocks, language) {
   const cell = (c) => (typeof c === 'string' ? html(c) : `<code>${html(c.value)}</code>`);
   const write = {
     heading: (b) => `<h${b.level}>${html(b.text)}</h${b.level}>\n`,
-    text: (b) => `<p${b.warning ? ' class="warning"' : ''}>${html(b.text)}</p>\n`,
+    text: (b) => `<p${b.warning ? ' class="warning"' : ''}>${[b.text].flat().map(cell).join('')}</p>\n`,
     table: (b) => `<table><thead><tr>${b.head.map((h) => `<th scope="col">${html(h)}</th>`).join('')}</tr></thead><tbody>\n${b.rows.map((r) => `<tr>${r.map((c) => `<td>${cell(c)}</td>`).join('')}</tr>\n`).join('')}</tbody></table>\n`,
     images: (b) => `<div class="images">${b.images.map((i) => `<figure><figcaption>${html(i.caption)}</figcaption><img src="${html(i.src)}" alt="${html(i.caption)}"></figure>`).join('')}</div>\n`,
   };
@@ -193,19 +206,21 @@ export function reportHtml(blocks, language) {
 /**
  * A text of a file as Markdown code: nothing in it is read as markup, link or mention.
  * @param {string} value Text.
- * @returns {string} Markdown for a table cell.
+ * @param {boolean} [inTable] Whether it stands in a table cell.
+ * @returns {string} Markdown.
  */
-function code(value) {
+function code(value, inTable = true) {
   const text = oneLine(value);
   if (!text.trim()) return text ? `"${text}"` : '';
   // Readers disagree on whether a bar after two backslashes ends the table cell. Such a text is
   // written with every punctuation mark as a character reference, which none of them reads as markup.
-  if (text.includes('\\|')) return `<code>${text.replace(/[!-/:-@[-`{-~]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>`;
+  if (inTable && text.includes('\\|')) return `<code>${text.replace(/[!-/:-@[-`{-~]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>`;
   // The fence is longer than every run of backticks in the text (CommonMark, "Code spans").
   const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1);
   const pad = /^[` ]|[` ]$/.test(text) ? ' ' : '';
   // In a table a bar ends the cell even inside code (GFM, "Tables").
-  return `${fence}${pad}${text}${pad}${fence}`.replaceAll('|', '\\|');
+  const out = `${fence}${pad}${text}${pad}${fence}`;
+  return inTable ? out.replaceAll('|', '\\|') : out;
 }
 
 /**
@@ -225,7 +240,10 @@ export function reportMarkdown(blocks) {
   const row = (cells) => `| ${cells.join(' | ')} |\n`;
   const write = {
     heading: (b) => `${'#'.repeat(b.level)} ${markdown(b.text)}\n`,
-    text: (b) => (b.warning ? `> **${markdown(b.text)}**\n` : `${markdown(b.text)}\n`),
+    text: (b) => {
+      const text = [b.text].flat().map((c) => (typeof c === 'string' ? markdown(c) : code(c.value, false))).join('');
+      return b.warning ? `> **${text}**\n` : `${text}\n`;
+    },
     table: (b) => row(b.head.map(markdown)) + row(b.head.map(() => '---')) + b.rows.map((r) => row(r.map(cell))).join(''),
     images: () => '',
   };

@@ -87,6 +87,8 @@ export class CompareView extends HTMLElement {
     this.focused = -1;
     this.onlyDifferent = false;
     this.renderer = new CanvasRenderer(client);
+    // The word "TEST" drawn as a test print never counts, whatever the viewer shows (FR-047).
+    this.renderer.hideTestPrint = true;
     this.run = new CompareRun({
       request: (method, args, high) => client.request({ method, args, priority: high ? 'high' : 'low' }),
       raster: (model, dpi) => rasterPage(this.renderer, model, dpi),
@@ -154,7 +156,10 @@ export class CompareView extends HTMLElement {
     report.addEventListener('click', () => openReportDialog({
       client: this.client, renderer: this.renderer, run: this.run, structureRun: this.structureRun,
       files: { left: this.files.find((f) => f.id === this.leftId), right: this.files.find((f) => f.id === this.rightId) },
-      template: this.store.active?.name ?? null,
+      template: () => {
+        this.#applyAreas();
+        return this.store.active?.name ?? null;
+      },
     }));
     this.levelButtons = new Map([['pages', 'pages', 'compare.level.pages'], ['structure', 'tree', 'compare.level.structure']].map(([level, symbol, key]) => {
       const b = iconButton(symbol, key);
@@ -258,19 +263,18 @@ export class CompareView extends HTMLElement {
     const token = (this.entered = (this.entered ?? 0) + 1);
     const documents = (await this.client.call('listDocuments')).filter((d) => d.pageCount);
     const states = await Promise.all(documents.map((d) => this.client.call('getEditState', d.id)));
-    const { tle, nop } = await this.client.call('getCodePageOverrides');
+    const { tle, nop, text } = await this.client.call('getCodePageOverrides');
     if (token !== this.entered || this.app.activeScreen !== 'compare') return;
     this.files = documents.map((d, i) => ({ ...d, pending: states[i].count > 0 }));
     const free = this.files.filter((f) => !f.pending);
     const usable = (id) => free.some((f) => f.id === id);
-    const hide = loadPrefs().hideTestPrint;
-    const anew = this.stale || hide !== this.run.hideTestPrint;
+    // The code page of the page text changes the words, and what substitute fonts draw.
+    const anew = this.stale || text !== (this.textCodePage ?? null);
     this.stale = false;
+    this.textCodePage = text;
     const codePages = `${tle} ${nop}`;
     const recoded = codePages !== this.codePages;
     this.codePages = codePages;
-    this.run.hideTestPrint = hide;
-    this.renderer.hideTestPrint = hide;
     if (usable(this.leftId) && usable(this.rightId)) {
       this.#fillFiles();
       if (anew) this.#setFiles(this.leftId, this.rightId);
@@ -324,11 +328,13 @@ export class CompareView extends HTMLElement {
     this.#setFiles(side === 'left' ? id : this.leftId, side === 'right' ? id : this.rightId);
   }
 
-  /** Says which of the two files could not be read to its end. */
+  /** Says which of the two files could not be read to its end, and whether pages were paired in order only. */
   #showDamaged() {
     const file = (id) => this.files.find((f) => f.id === id);
-    this.damaged.replaceChildren(...truncatedNotes(t, currentLanguage(), { left: file(this.leftId), right: file(this.rightId) })
-      .map((text) => el('p', { className: 'compare-note' }, icon('warning'), text)));
+    const notes = truncatedNotes(t, currentLanguage(), { left: file(this.leftId), right: file(this.rightId) }).map((n) => n.before + n.name + n.after);
+    this.unaligned = this.run.unaligned;
+    if (this.unaligned) notes.push(t('compare.unaligned'));
+    this.damaged.replaceChildren(...notes.map((text) => el('p', { className: 'compare-note' }, icon('warning'), text)));
   }
 
   /** Fills the two file lists; files with pending changes are listed but cannot be chosen. */
@@ -385,6 +391,7 @@ export class CompareView extends HTMLElement {
     }
     this.upButton.disabled = run.nextDifference(-1) < 0;
     this.downButton.disabled = run.nextDifference(1) < 0;
+    if (this.unaligned !== run.unaligned) this.#showDamaged();
     this.#showSummary();
     this.#compareStructure();
   }
@@ -623,13 +630,17 @@ export class CompareView extends HTMLElement {
   #onAreas() {
     this.#fillTemplates();
     clearTimeout(this.areasTimer);
-    this.areasTimer = setTimeout(() => {
-      if (JSON.stringify(this.run.areas) === JSON.stringify(this.store.areas)) return;
-      this.finished = false;
-      this.run.setAreas(this.store.areas);
-      this.pages.refreshOverlay();
-      if (this.app.activeScreen === 'compare') this.run.start();
-    }, AREAS_DELAY);
+    this.areasTimer = setTimeout(() => this.#applyAreas(), AREAS_DELAY);
+  }
+
+  /** Hands the areas of the active template to the page comparison if they changed. */
+  #applyAreas() {
+    clearTimeout(this.areasTimer);
+    if (JSON.stringify(this.run.areas) === JSON.stringify(this.store.areas)) return;
+    this.finished = false;
+    this.run.setAreas(this.store.areas);
+    this.pages.refreshOverlay();
+    if (this.app.activeScreen === 'compare') this.run.start();
   }
 
   /**

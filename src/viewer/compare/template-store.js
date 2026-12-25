@@ -156,11 +156,13 @@ export class TemplateStore extends EventTarget {
 
   /**
    * Replaces the areas of the active template.
-   * @param {import('../../lib/compare/areas.js').Area[]} areas Areas (the first 100 count).
+   * @param {import('../../lib/compare/areas.js').Area[]} areas Areas; more than 100 are refused with an
+   *   error, so that none gets lost without a word.
    * @returns {void}
    */
   setAreas(areas) {
-    const next = areas.slice(0, MAX_AREAS).map(fitArea);
+    if (areas.length > MAX_AREAS) throw Object.assign(new Error('too many areas'), { reason: 'full' });
+    const next = areas.map(fitArea);
     this.templates = this.templates.map((o) => (o.id === this.activeId ? { ...o, areas: next } : o));
     this.#save();
   }

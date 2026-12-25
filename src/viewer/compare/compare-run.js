@@ -57,7 +57,6 @@ export class CompareRun extends EventTarget {
     this.left = null;
     this.right = null;
     this.tolerance = 0;
-    this.hideTestPrint = false;
     /** @type {import('../../lib/compare/areas.js').Area[]} Areas that do not count. */
     this.areas = [];
     /** @type {{left: Set<number>, right: Set<number>}|null} First pages of the documents; null: not read yet. */
@@ -68,6 +67,8 @@ export class CompareRun extends EventTarget {
     this.results = [];
     /** Whether the pairs come from the content; until then pages are paired by number. */
     this.matched = false;
+    /** Whether some pages could only be paired in order (matchPages). */
+    this.unaligned = false;
     this.pagesRead = 0;
     /** Position of the pair on screen (from 0). */
     this.shown = 0;
@@ -88,7 +89,8 @@ export class CompareRun extends EventTarget {
    * @returns {void}
    */
   setFiles(left, right) {
-    this.pause();
+    this.#halt();
+    this.unaligned = false;
     this.left = left;
     this.right = right;
     this.pagesRead = 0;
@@ -123,10 +125,10 @@ export class CompareRun extends EventTarget {
     if (mm === this.tolerance) return;
     this.tolerance = mm;
     const again = this.running;
-    this.pause();
+    this.#halt();
     this.results = this.results.map((r, i) => (r.state !== 'same' && r.state !== 'different' ? r : r.identical || this.left.id === this.right.id ? r : this.#blank(this.pairs[i])));
-    this.#changed();
     if (again) this.start();
+    this.#changed();
   }
 
   /**
@@ -140,7 +142,7 @@ export class CompareRun extends EventTarget {
     const before = this.pairs.map((p) => JSON.stringify(this.areasOf(p)));
     this.areas = areas;
     const again = this.running;
-    this.pause();
+    this.#halt();
     if (this.left && this.left.id !== this.right.id) {
       this.results = this.results.map((r, i) => {
         const compared = r.state === 'same' || r.state === 'different';
@@ -149,8 +151,9 @@ export class CompareRun extends EventTarget {
       this.matched = false;
       this.pagesRead = 0;
     }
-    this.#changed();
+    // Before the listeners hear of it: who waits for the pairs sees that the work goes on.
     if (again) this.start();
+    this.#changed();
   }
 
   /**
@@ -169,14 +172,15 @@ export class CompareRun extends EventTarget {
    * Waits until the pages are paired with the present settings, for a report.
    * @param {() => void} onStep Called while pages are read.
    * @param {() => boolean} cancelled Whether nobody waits any more.
-   * @returns {Promise<void>} Resolves when paired or cancelled.
+   * @returns {Promise<void>} Resolves when paired, stopped or cancelled (see `matched`).
    */
   async whenMatched(onStep, cancelled) {
     if (this.matched) return;
     this.start();
+    if (!this.running) return;
     await new Promise((resolve) => {
       const step = () => {
-        if (!this.matched && !cancelled()) {
+        if (!this.matched && this.running && !cancelled()) {
           onStep();
           return;
         }
@@ -189,6 +193,13 @@ export class CompareRun extends EventTarget {
 
   /** Stops the work; start() goes on where it stopped. */
   pause() {
+    const stopped = this.running;
+    this.#halt();
+    if (stopped) this.#changed();
+  }
+
+  /** Stops the work without a word: the caller changes the settings and tells of that. */
+  #halt() {
     this.generation++;
     this.running = false;
   }
@@ -287,7 +298,7 @@ export class CompareRun extends EventTarget {
    * @returns {Promise<{model: object, words: object[]}|null>} Page, or null.
    */
   async #page(side, page, high = false) {
-    return page ? this.request('getComparePage', [this[side].id, page, { hideTestPrint: this.hideTestPrint }], high) : null;
+    return page ? this.request('getComparePage', [this[side].id, page], high) : null;
   }
 
   /**
@@ -346,7 +357,8 @@ export class CompareRun extends EventTarget {
     const before = this.pairs[this.shown];
     // Compared before the pages were paired again: what is not waiting still holds.
     const known = new Map(this.pairs.map((p, i) => [`${p.left}-${p.right}`, this.results[i]]).filter(([, r]) => r.state !== 'waiting'));
-    this.pairs = matchPages(...signatures);
+    this.unaligned = false;
+    this.pairs = matchPages(...signatures, () => { this.unaligned = true; });
     this.matched = true;
     this.pairedOnce = true;
     this.shown = Math.max(0, this.pairs.findIndex((p) => (before?.left ? p.left === before.left : p.right === before?.right)));
@@ -363,7 +375,7 @@ export class CompareRun extends EventTarget {
    */
   async #signature(id, page, areas) {
     try {
-      const words = await this.request('getCompareSignature', [id, page, { hideTestPrint: this.hideTestPrint, areas }], false);
+      const words = await this.request('getCompareSignature', [id, page, { areas }], false);
       if (words) return words;
       return inkSignature(whiten(await this.raster(await this.request('getRenderModel', [id, page], false), INK_DPI), areaPixels(areas, INK_DPI)));
     } catch {

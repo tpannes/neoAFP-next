@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { wordMarks } from '../../src/lib/compare/labels.js';
-import { reportModel, reportHtml, reportMarkdown } from '../../src/lib/compare/report.js';
+import { describedPairs, reportModel, reportHtml, reportMarkdown } from '../../src/lib/compare/report.js';
 
 const en = JSON.parse(readFileSync(new URL('../../src/viewer/locales/en.json', import.meta.url), 'utf8'));
 const texts = en.messages ?? en;
@@ -18,7 +18,7 @@ const blank = { reasons: [], boxes: [], words: [], sizes: null, substituted: fal
 const difference = (o) => ({ kind: 'content', change: 'changed', idHex: 'D3EE9B', shortName: 'PTX', label: '', fields: 1, parts: [], moreParts: 0, ...o });
 const comparison = (o = {}) => ({
   files: { left: { name: 'a.afp', size: 100, pageCount: 3 }, right: { name: 'b.afp', size: 120, pageCount: 3 } },
-  tolerance: 0.5, template: 'Dates', areas: [{ id: '1', x: 1440, y: 0, w: 720, h: 720, pages: 'first' }], hideTestPrint: false,
+  tolerance: 0.5, template: 'Dates', areas: [{ id: '1', x: 1440, y: 0, w: 720, h: 720, pages: 'first' }],
   pairs: [{ left: 1, right: 1 }, { left: 2, right: 3 }, { left: 3, right: 0 }],
   results: [{ ...blank, state: 'same' }, { ...blank, state: 'different', reasons: ['words', 'pageSize'], sizes: { left: [1440, 1440], right: [1440, 2880] }, words: [{ removed: '100.00', added: '180.00', left: [], right: [] }] }, { ...blank, state: 'onlyLeft' }],
   counts: { total: 3, done: 3, different: 2, failed: 0 },
@@ -102,7 +102,7 @@ test('substitutes on equal pages and files that end early are named (GPT report 
     assert.match(out, /up to byte 1,183/);
     assert.ok(!/a\\?\.afp is cut off/.test(out));
   }
-  assert.match(page, /class="warning">b\.afp is cut off/);
+  assert.match(page, /class="warning"><code>b\.afp<\/code> is cut off/);
 });
 
 test('words are framed where no changed area of the image is (GPT report on beta.5, 12)', () => {
@@ -110,4 +110,23 @@ test('words are framed where no changed area of the image is (GPT report on beta
   const words = [{ left: [at(0.12)], right: [] }, { left: [at(0.8)], right: [at(0.7)] }];
   assert.deepEqual(wordMarks({ boxes: [at(0.1)], words }, ['left']), [[], [at(0.8)]]);
   assert.deepEqual(wordMarks({ boxes: [at(0.1)], words }, ['left', 'right']), [[], [at(0.8), at(0.7)]]);
+});
+
+test('names of cut-off files are code in the notes too (reports on beta.7, Gemini F-07)', () => {
+  const name = 'https://example.org/a|b@user.afp';
+  const file = { name, size: 100, pageCount: 1, truncatedAt: 50 };
+  const { page, md } = write(comparison({ files: { left: file, right: { ...file, truncatedAt: null } }, unaligned: true }));
+  assert.ok(md.includes(`> **\`${name}\` is cut off`), md);
+  assert.ok(page.includes(`<code>${name}</code> is cut off`));
+  for (const out of [page, md]) assert.match(out, /only paired in order/);
+});
+
+test('only pictures that are in the report are counted (reports on beta.7, GPT 07)', () => {
+  const picture = [{ src: 'data:image/png;base64,AA==', caption: 'x' }];
+  const results = Array.from({ length: 1001 }, (_, i) => ({ ...blank, state: i === 1000 ? 'different' : 'failed' }));
+  const c = comparison({ results, pairs: results.map((_, i) => ({ left: i + 1, right: i + 1 })), counts: { total: 1001, done: 1001, different: 1, failed: 1000 }, images: new Map([[1000, picture]]) });
+  assert.deepEqual([describedPairs(c).listed.length, describedPairs(c).total], [1000, 1001]);
+  const { page } = write(c);
+  assert.ok(!page.includes('<img '));
+  assert.match(page, /0 of 1,?001/);
 });

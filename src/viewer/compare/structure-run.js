@@ -72,6 +72,8 @@ export class StructureRun extends EventTarget {
     this.done = 0;
     this.failed = 0;
     this.kept = 0;
+    /** Begin fields whose End fields are still to come, from step to step (compareStructureStep). */
+    this.open = [];
     /** @type {Section[]} Places with differences, in the order of the files. */
     this.sections = [];
     this.dispatchEvent(new Event('change'));
@@ -129,7 +131,7 @@ export class StructureRun extends EventTarget {
       const step = this.steps[this.done];
       let result = null;
       try {
-        result = await this.request('compareStructure', [this.leftId, this.rightId, step]);
+        result = await this.request('compareStructure', [this.leftId, this.rightId, this.open.length ? { ...step, open: this.open } : step]);
       } catch {
         // Counted below; the other steps go on.
       }
@@ -138,6 +140,7 @@ export class StructureRun extends EventTarget {
       if (!result) this.failed++;
       else {
         const { to, from } = step;
+        this.open = result.open ?? [];
         const place = step.resources ? 'resources' : to.left ? 'before' : from.left ? 'after' : 'file';
         this.#keep({ place, pair: step.resources ? null : to.left ? to : from }, result);
         if (result.page) this.#keep({ place: 'page', pair: to }, result.page);

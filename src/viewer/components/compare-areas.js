@@ -200,12 +200,15 @@ export class CompareAreas extends HTMLElement {
 
   /** Shows the message about a deleted area, with a button that brings it back. */
   #syncNotice() {
-    const shown = this.deleted?.area.id ?? null;
+    // A full template has no room for the area until another one is deleted.
+    const full = this.store.areas.length >= MAX_AREAS;
+    const shown = this.deleted ? `${this.deleted.area.id} ${full}` : null;
     if (this.noticeFor === shown && Boolean(shown) === this.notice.hasChildNodes()) return;
     this.noticeFor = shown;
     this.notice.replaceChildren();
     if (!shown) return;
     const undo = iconButton('undo', 'edit.undo');
+    undo.disabled = full;
     undo.addEventListener('click', () => {
       const { area, index } = this.deleted;
       this.deleted = null;
@@ -213,7 +216,7 @@ export class CompareAreas extends HTMLElement {
       this.store.setAreas(this.store.areas.toSpliced(index, 0, area));
       this.rows.get(area.id)?.x.focus();
     });
-    this.notice.append(t('compare.area.deleted'), ' ', undo);
+    this.notice.append(t('compare.area.deleted'), ' ', ...(full ? [t('compare.area.full', { max: MAX_AREAS }), ' '] : []), undo);
     applyTranslations(this.notice);
   }
 
