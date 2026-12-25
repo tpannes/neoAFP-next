@@ -73,17 +73,31 @@ export function tokenizeXml(xml) {
 
 /**
  * Indents XML text: one element per line, two spaces per level; an element holding only text
- * stays on one line with its text unchanged. Space between tags (also the padding of XMP packets)
- * is dropped, other text is trimmed. Broken XML is indented as far as its tags go.
+ * (also only spaces, or CDATA) stays on one line with its text unchanged. Space between tags (also
+ * the padding of XMP packets) is dropped, other text is trimmed. Broken XML is indented as far as its tags go.
  * @param {string} xml XML text.
  * @returns {string} Indented text.
  */
 export function formatXml(xml) {
-  const items = [...xml.matchAll(ITEM)].map(([s]) => s).filter((s) => s[0] === '<' || s.trim());
+  const all = [...xml.matchAll(ITEM)].map(([s]) => s);
+  const isText = (s) => s !== undefined && (s[0] !== '<' || s.startsWith('<![CDATA['));
+  const isOpen = (s) => s[0] === '<' && !/^<[/!?]/.test(s) && s.endsWith('>') && !s.endsWith('/>');
+  const items = [];
+  for (let i = 0; i < all.length; i++) {
+    let end = i + 1;
+    while (isText(all[end])) end++;
+    if (isOpen(all[i]) && end > i + 1 && all[end]?.startsWith('</')) {
+      // An element with text only: its text as one item.
+      items.push(all[i], { text: all.slice(i + 1, end).join('') }, all[end]);
+      i = end;
+    } else if (all[i][0] === '<' || all[i].trim()) items.push(all[i]);
+  }
   const lines = [];
   let depth = 0;
+  // Very deep elements are not indented further: the text would grow with the square of the depth.
+  const indent = (levels) => '  '.repeat(Math.min(levels, 100));
   const kind = (s) => {
-    if (s[0] !== '<') return 'text';
+    if (s.text !== undefined || s[0] !== '<') return 'text';
     if (s.startsWith('</')) return 'close';
     if (s.startsWith('<!') || s.startsWith('<?') || /\/>$/.test(s) || !s.endsWith('>')) return 'single';
     return 'open';
@@ -91,9 +105,9 @@ export function formatXml(xml) {
   for (let i = 0; i < items.length; i++) {
     const s = items[i];
     const k = kind(s);
-    const pad = '  '.repeat(depth);
+    const pad = indent(depth);
     if (k === 'open' && kind(items[i + 1] ?? '<') === 'text' && kind(items[i + 2] ?? '') === 'close') {
-      lines.push(pad + s + items[i + 1] + items[i + 2]);
+      lines.push(pad + s + (items[i + 1].text ?? items[i + 1]) + items[i + 2]);
       i += 2;
     } else if (k === 'open' && kind(items[i + 1] ?? '') === 'close') {
       lines.push(pad + s + items[i + 1]);
@@ -103,7 +117,7 @@ export function formatXml(xml) {
       depth++;
     } else if (k === 'close') {
       depth = Math.max(0, depth - 1);
-      lines.push('  '.repeat(depth) + s);
+      lines.push(indent(depth) + s);
     } else {
       lines.push(pad + (k === 'text' ? s.trim() : s));
     }

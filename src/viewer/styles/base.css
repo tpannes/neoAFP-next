@@ -2085,6 +2085,10 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   color: var(--text-muted);
 }
 
+.tagging-exact {
+  white-space: pre-wrap;
+}
+
 .xmp-raw pre {
   max-height: 320px;
   overflow: auto;

@@ -27,6 +27,9 @@ const BPG = 0xd3a8af;
 const EPG = 0xd3a9af;
 const PTX = 0xd3ee9b;
 
+/** Deepest nesting of DOMNodes read; real document structures have a few dozen levels at most. */
+const MAX_DEPTH = 500;
+
 /** PTOCA controls allowed as AFPId (AFPC-0018 Table 11): function types (unchained and chained). */
 export const PTOCA_CONTROLS = { AMB: [0xd2, 0xd3], SCFL: [0xf0, 0xf1] };
 
@@ -79,12 +82,18 @@ export function parseTagging(text) {
   if (local(root) !== 'DocumentObjectModel') throw new Error(`root element ${root.name} is not DocumentObjectModel`);
   const attr = (el, name) => el.attrs.find(([n]) => n.replace(/^.*:/, '') === name)?.[1] ?? null;
   const kids = (el, name) => el.children.filter((c) => typeof c !== 'string' && (!name || local(c) === name));
-  const textOf = (el) => el.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('').trim();
+  // ActualText and Alt as they are: their spaces are content (e.g. a word space); only values of
+  // the structure (NodeType, Hyperlink) are trimmed.
+  const textOf = (el, level = 0) => {
+    if (level > MAX_DEPTH) throw new Error(`nested more than ${MAX_DEPTH} levels deep`);
+    return el.children.map((c) => (typeof c === 'string' ? c : textOf(c, level + 1))).join('');
+  };
   const int = (v) => (v !== null && /^\s*\d+\s*$/.test(v) ? Number(v) : null);
   const index = (el) => (el ? { id: (attr(el, 'AFPId') ?? '').trim(), count: int(attr(el, 'count')) ?? 1 } : null);
   let order = 0;
   let tagCount = 0;
-  const node = (el) => {
+  const node = (el, level) => {
+    if (level > MAX_DEPTH) throw new Error(`nested more than ${MAX_DEPTH} levels deep`);
     const sp = kids(el, 'SemanticProperties')[0];
     const tags = kids(el, 'AFPTag').map((t) => {
       tagCount++;
@@ -101,10 +110,10 @@ export function parseTagging(text) {
     const texts = (name) => (sp ? kids(sp, name).map((e) => ({ text: textOf(e), lang: attr(e, 'XMLLang') })) : []);
     const out = {
       did: attr(el, 'did'),
-      type: sp && kids(sp, 'NodeType')[0] ? textOf(kids(sp, 'NodeType')[0]) : '',
+      type: sp && kids(sp, 'NodeType')[0] ? textOf(kids(sp, 'NodeType')[0]).trim() : '',
       actualText: texts('ActualText'),
       alt: texts('Alt'),
-      hyperlink: sp && kids(sp, 'Hyperlink')[0] ? textOf(kids(sp, 'Hyperlink')[0]) : null,
+      hyperlink: sp && kids(sp, 'Hyperlink')[0] ? textOf(kids(sp, 'Hyperlink')[0]).trim() : null,
       afpLang: attr(el, 'AFPLang'),
       xmlLang: attr(el, 'XMLLang'),
       fromPage: int(attr(el, 'fromPage')),
@@ -115,10 +124,10 @@ export function parseTagging(text) {
       children: [],
     };
     // Depth first: a node's own tags come before those of its children (reading order).
-    out.children = kids(el, 'DOMNode').map(node);
+    out.children = kids(el, 'DOMNode').map((c) => node(c, level + 1));
     return out;
   };
-  const nodes = kids(root, 'DOMNode').map(node);
+  const nodes = kids(root, 'DOMNode').map((c) => node(c, 1));
   return { version: attr(root, 'version'), method: attr(root, 'method'), afpLang: attr(root, 'AFPLang'), xmlLang: attr(root, 'XMLLang'), nodes, tagCount };
 }
 

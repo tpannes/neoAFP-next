@@ -181,16 +181,18 @@ async function containerXmp(file, c, report) {
           await resolveTagging(file, c.row, tagging, (r) => enclosingPage(file, r)?.pageNumber ?? null);
           entry.tagging = { ...tagging, fileId: file.id };
         } catch (e) {
-          fail(`AFP tagging: ${e.message}`);
+          entry.error = `AFP tagging: ${e.message}`;
+          fail(entry.error);
         }
       }
     } catch (e) {
-      fail(`metadata object: ${e.message}`);
+      const error = `metadata object: ${e.message}`;
+      fail(error);
       // A readable header (e.g. schema-informed EXI or damaged data) still names the object;
       // its name may be empty (MONameLength 0), which stays empty (M3). Only without a readable
       // header does the container name stand in.
       const h = e.header;
-      entry = { ...owner, name: h ? h.name : c.name, source: 'metadataObject', format: h?.format ?? null, compression: h?.compression ?? null, rawText: '', properties: [] };
+      entry = { ...owner, name: h ? h.name : c.name, source: 'metadataObject', format: h?.format ?? null, compression: h?.compression ?? null, rawText: '', properties: [], error };
     }
   } else if (!c.encryption && (IMAGE_FORMATS.has(c.format) || c.format === 'pdf')) {
     const text = await embeddedXmp((await readContainer(file, c.row)).bytes, c.format);

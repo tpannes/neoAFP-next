@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "Conteneur d'objet",
     "xmp.owner.object": "Objet",
     "xmp.noProperties": "Aucune propriété",
+    "xmp.failed": "Métadonnées illisibles : {reason}",
     "tagging.title": "Structure du document (AFP Tagging)",
     "tagging.tags": "{count} références",
     "tagging.order": "Ordre de lecture {n}",

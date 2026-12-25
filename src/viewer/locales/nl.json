@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "Objectcontainer",
     "xmp.owner.object": "Object",
     "xmp.noProperties": "Geen eigenschappen",
+    "xmp.failed": "Metagegevens niet leesbaar: {reason}",
     "tagging.title": "Documentstructuur (AFP Tagging)",
     "tagging.tags": "{count} verwijzingen",
     "tagging.order": "Leesvolgorde {n}",

@@ -56,7 +56,10 @@ export function xmpOwnerText(packet) {
  * @param {string} xml XML text.
  */
 function fillXml(pre, xml) {
-  const text = xml.length > RAW_LIMIT ? `${xml.slice(0, RAW_LIMIT)}\n…` : xml;
+  // Not between the two halves of a character beyond U+FFFF.
+  const high = xml.charCodeAt(RAW_LIMIT - 1);
+  const cut = high >= 0xd800 && high <= 0xdbff ? RAW_LIMIT - 1 : RAW_LIMIT;
+  const text = xml.length > RAW_LIMIT ? `${xml.slice(0, cut)}\n…` : xml;
   const frag = document.createDocumentFragment();
   for (const part of tokenizeXml(text)) {
     frag.append(part.type === 'text' ? part.text : el('span', part.text, `xml-${part.type}`));
@@ -136,6 +139,8 @@ export function xmpBlock(packet, { owner = false } = {}) {
     if (packet.alternateText) box.append(el('p', packet.alternateText));
     return box;
   }
+  // Not read is not the same as empty: the reason stands here too, not only in the Log Viewer.
+  if (packet.error) box.append(el('p', t('xmp.failed', { reason: packet.error }), 'detail-note'));
   if (packet.properties.length) {
     const table = el('table', undefined, 'param-table xmp-properties');
     for (const p of packet.properties) {
@@ -146,12 +151,22 @@ export function xmpBlock(packet, { owner = false } = {}) {
       table.append(tr);
     }
     box.append(table);
-  } else if (!packet.tagging) {
+  } else if (!packet.tagging && !packet.error) {
     box.append(el('p', t(packet.format === 'XMP' ? 'xmp.noProperties' : 'xmp.otherFormat', { format: packet.format ?? '?' }), 'detail-note'));
   }
   if (packet.tagging) box.append(taggingBlock(packet.tagging));
   if (packet.rawText) box.append(rawBlock(packet.rawText));
   return box;
+}
+
+/**
+ * Shows a text of a structure node; an empty one, or one with space at its ends, in quotes with
+ * all its spaces, so that it does not look like a missing one.
+ * @param {string} text Text.
+ * @returns {string|HTMLElement} Content.
+ */
+function factText(text) {
+  return text && text === text.trim() ? text : el('span', `"${text}"`, 'tagging-exact');
 }
 
 /**
@@ -205,12 +220,12 @@ function taggingBlock(tagging) {
     for (const a of node.alt) facts.push([t('tagging.alt'), a.text, a.lang]);
     if (node.hyperlink) facts.push([t('tagging.link'), node.hyperlink, null]);
     for (const tag of node.tags) if (tag.target?.error) facts.push([t('tagging.unresolved'), tag.target.error, null]);
-    if (node.hasPrivate) facts.push([t('tagging.private'), '', null]);
+    if (node.hasPrivate) facts.push([t('tagging.private'), null, null]);
     for (const [label, text, factLang] of facts) {
       const fact = el('div', undefined, 'tagging-fact');
       fact.append(el('span', label, 'tagging-label'), ' ');
       if (factLang) fact.append(el('span', factLang, 'xmp-lang'), ' ');
-      if (text) fact.append(text);
+      if (text !== null) fact.append(factText(text));
       li.append(fact);
     }
     if (node.children.length) li.append(list(node.children));

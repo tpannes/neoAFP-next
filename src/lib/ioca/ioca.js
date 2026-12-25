@@ -10,12 +10,14 @@
  * of bands, bits per band), X'9B' IDE structure (flags, format: 1 RGB, 2 YCrCb, 4 CMYK,
  * X'12' YCbCr), X'8C'/X'8D' begin/end tile, X'B5' tile position, X'B6' tile size,
  * X'8E'/X'8F' begin/end transparency mask, X'FE92' image data, X'FE9C' band image data (band
- * number, 2 reserved bytes, data), X'FEBB' tile table of contents.
+ * number, 2 reserved bytes, data), X'FEBB' tile table of contents, X'FECE' image subsampling,
+ * X'FEB8' include tile.
  *
  * Compressions: X'03' none, X'01' IBM MMR, X'06' RL4, X'82' G4 MMR, X'80' G3 MH, X'81' G3 MR,
  * X'09' TIFF algorithm 2, X'84' JBIG2 (single-part images, drawn by pdf.js), X'0D' TIFF LZW, X'0E' TIFF LZW with Differencing Predictor (8-bit samples),
  * X'0C' TIFF PackBits, X'83' JPEG (decoded by the browser). Others (ABIC X'08' and
- * X'0A', OS/2 Image Support X'0B', …) are reported as not supported (research R6).
+ * X'0A', OS/2 Image Support X'0B', …) are reported as not supported (research R6), and so are
+ * nColor images (format X'82'–X'8F'), subsampled IDEs outside JPEG and included tiles.
  */
 
 import { specTable, shortNames } from '../spec-table.js';
@@ -57,10 +59,44 @@ export const SELF_DEFINING_FIELD_TABLE = specTable('IOCA Reference (AFPC-0003-09
   [0x93, '', 'End Image Content'], [0x94, '', 'Image Size'], [0x95, '', 'Image Encoding'], [0x96, '', 'IDE Size'],
   [0x98, '', 'Band Image'], [0x9b, '', 'IDE Structure'], [0xb5, '', 'Tile Position'], [0xb6, '', 'Tile Size'],
   [0xfe92, '', 'Image Data'], [0xfe9c, '', 'Band Image Data'],
+  [0xfeb8, '', 'Include Tile'], [0xfece, '', 'Image Subsampling'],
 ]);
 
 /** IDE structure formats → color space. */
 const FORMATS = { 0x01: 'rgb', 0x02: 'ycrcb', 0x04: 'cmyk', 0x08: 'lab', 0x12: 'ycbcr' };
+
+/**
+ * Number of colors of an nColor image (IOCA "IDE Structure", FORMAT X'8n' with n = 2–15).
+ * @param {number} format FORMAT byte.
+ * @returns {number} Number of colors, 0 for every other format.
+ */
+const nColors = (format) => (format >= 0x82 && format <= 0x8f ? format & 0x0f : 0);
+
+/**
+ * Whether an Image Subsampling parameter says that IDEs are subsampled: its Sampling Ratios
+ * (X'01', pairs of HSAMPLE and VSAMPLE) name another ratio than 1.
+ * @param {Uint8Array} body Parameter data.
+ * @returns {boolean} True for subsampled IDEs.
+ */
+function isSubsampled(body) {
+  for (let pos = 0; pos + 2 <= body.length; pos += 2 + body[pos + 1]) {
+    if (body[pos] === 0x01 && body.subarray(pos + 2, pos + 2 + body[pos + 1]).some((v) => v > 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Why the IDEs of an image part cannot be read, apart from its compression. JPEG data describes
+ * its own subsampling, a Solid Fill Rectangle has no image data.
+ * @param {IocaPart} p Part.
+ * @returns {string|null} Reason, or null when they can be read.
+ */
+function unsupportedIdes(p) {
+  if (p.compression === 0x20) return null;
+  if (p.nColor) return `IOCA nColor image (${p.nColor} colors) not supported`;
+  if (p.subsampled && p.compression !== 0x83 && (p.bands || p.ideSize !== 1)) return 'IOCA Image Subsampling not supported';
+  return null;
+}
 
 /**
  * Splits image segment data into self-defining fields.
@@ -96,6 +132,8 @@ export function selfDefiningFields(d) {
  * @property {number} ideSize Bits per pel.
  * @property {number[]|null} bands Bits per band (band images), or null.
  * @property {string|null} space Color space for color images.
+ * @property {number} [nColor] Number of colors of an nColor image, else 0.
+ * @property {boolean} [subsampled] Whether an Image Subsampling parameter applies.
  * @property {Uint8Array} data Image data (non-band).
  * @property {Map<number, Uint8Array[]>} bandData Band number → data parts.
  * @property {IocaPart|null} mask Transparency mask (bilevel).
@@ -104,12 +142,13 @@ export function selfDefiningFields(d) {
 /**
  * Reads an IOCA image segment into its parts (one for simple images, one per tile otherwise).
  * @param {Uint8Array} segment Concatenated Image Picture Data.
- * @returns {{width: number, height: number, xRes: number, yRes: number, parts: IocaPart[]}}
- *   Image size, resolution in dpi, and parts.
+ * @returns {{width: number, height: number, xRes: number, yRes: number, parts: IocaPart[], includedTiles: number}}
+ *   Image size, resolution in dpi, parts, and the number of tiles left out because they only
+ *   refer to a tile resource (Include Tile, not supported).
  */
 export function parseIoca(segment) {
-  const image = { width: 0, height: 0, xRes: 0, yRes: 0, parts: [] };
-  const defaults = { compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null, structure: null };
+  const image = { width: 0, height: 0, xRes: 0, yRes: 0, parts: [], includedTiles: 0 };
+  const defaults = { compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null, structure: null, nColor: 0, subsampled: false };
   const newPart = (base) => ({ x: 0, y: 0, width: image.width, height: image.height, ...base, data: [], bandData: new Map(), mask: null });
   let current = null;
   let mask = null;
@@ -138,12 +177,18 @@ export function parseIoca(segment) {
       case 0x96: if (target) target.ideSize = body[0]; else state.ideSize = body[0]; break;
       case 0x98: { const bands = [...body.subarray(1, 1 + body[0])]; if (target) target.bands = bands; else state.bands = bands; break; }
       case 0x9b: { // IDE Structure: FLAGS (ASFLAG, GRAYCODE), FORMAT, 3 reserved, SIZE1–n
-        const st = { space: FORMATS[body[1]] ?? null, structure: { subtractive: (body[0] & 0x80) !== 0, grayCode: (body[0] & 0x40) !== 0, sizes: [...body.subarray(5)] } };
+        const st = { space: FORMATS[body[1]] ?? null, nColor: nColors(body[1]), structure: { subtractive: (body[0] & 0x80) !== 0, grayCode: (body[0] & 0x40) !== 0, sizes: [...body.subarray(5)] } };
         Object.assign(target ?? state, st);
         break;
       }
+      case 0xfece: (target ?? state).subsampled = isSubsampled(body); break;
       case 0x8c: current = newPart({ ...state, tile: true }); break;
-      case 0x8d: if (current) image.parts.push(current); current = null; break;
+      case 0xfeb8: if (current) current.included = true; break;
+      case 0x8d:
+        if (current?.included) image.includedTiles++;
+        else if (current) image.parts.push(current);
+        current = null;
+        break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
       case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); current.relres = body.length > 8 && body[8] === 2 ? 2 : 1; } break;
       case 0xb7: if (current) current.setColor = tileSetColor(body); break;
@@ -423,6 +468,11 @@ export function decodePart(p, { samples = false } = {}) {
     out.solid = true;
     return out;
   }
+  const unread = unsupportedIdes(p);
+  if (unread) {
+    out.error = unread;
+    return out;
+  }
   if (p.compression === 0x83) {
     // Band images may hold one complete JPEG per band (e.g. CMYK as four grayscale JPEGs); the viewer decodes them one by one and combines the color planes.
     const bands = [...p.bandData.keys()].sort((a, b) => a - b).map((k) => concat(p.bandData.get(k)));
@@ -689,6 +739,15 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
   const area = (await readObjectArea(file, row, env, areaOverride)) ?? { x: 0, y: 0, width: null, height: null, contentX: 0, contentY: 0, rotation: 0, mappingOption: null };
   const unsupported = [...new Set(image.parts.map((p) => p.compression))]
     .filter((c) => ![0x03, 0x01, 0x06, 0x82, 0x80, 0x81, 0x09, 0x0d, 0x0e, 0x0c, 0x83, 0x84, 0x20].includes(c));
+  // Drawn as something else they would show wrong colors: a placeholder instead.
+  unsupported.push(...new Set(image.parts.map(unsupportedIdes).filter(Boolean)));
+  const report = (reason) => r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row], params: { file: file.path, reason } });
+  if (image.includedTiles) {
+    // The other tiles are drawn; an image of included tiles only has nothing to draw.
+    const reason = `IOCA Include Tile not supported (${image.includedTiles} of ${image.includedTiles + image.parts.length} tiles)`;
+    if (image.parts.length) report(reason);
+    else unsupported.push(reason);
+  }
   let place;
   if (area.mappingOption === 0x41 || area.mappingOption === 0x42) {
     // IM migration mappings (MO:DCA "Coexistence Parameters"): each image point on one device pel
@@ -718,7 +777,7 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
   if (unsupported.length) {
     const reason = typeof unsupported[0] === 'string' ? unsupported[0]
       : `IOCA compression ${unsupported.map((c) => COMPRESSIONS[c] ?? `X'${c.toString(16)}'`).join(', ')} not supported`;
-    r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row], params: { file: file.path, reason } });
+    report(reason);
     return [{ type: 'placeholder', rect: place.rect, reason, sourceField: row, fileId: file.id }];
   }
   // Color of the significant points of a bilevel image: the Include Object's Color

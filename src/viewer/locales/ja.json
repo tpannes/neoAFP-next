@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "オブジェクトコンテナー",
     "xmp.owner.object": "オブジェクト",
     "xmp.noProperties": "プロパティなし",
+    "xmp.failed": "メタデータを読み取れません: {reason}",
     "tagging.title": "文書構造 (AFP Tagging)",
     "tagging.tags": "参照 {count} 件",
     "tagging.order": "読み上げ順 {n}",
