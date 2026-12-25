@@ -35,3 +35,9 @@ test('images that fail or come after clearing are not counted', async () => {
   assert.equal(cache.pixels, 0);
   assert.equal(cache.entries.size, 0);
 });
+
+test('a failed image is made again at the next use (test report on 4.0.0-beta.5, F-08)', async () => {
+  const cache = new DrawableCache(250);
+  await assert.rejects(cache.get('x', () => Promise.reject(new Error('broken'))));
+  assert.deepEqual(await cache.get('x', async () => ({ width: 1, height: 1 })), { width: 1, height: 1 });
+});

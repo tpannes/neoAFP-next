@@ -41,7 +41,7 @@ function loadPdfJs() {
  */
 function openDocument(client, objectRef) {
   if (!documents.has(objectRef)) {
-    documents.set(objectRef, (async () => {
+    const opened = (async () => {
       const lib = await loadPdfJs();
       const { bytes } = await client.request({ method: 'getEmbeddedObjectBytes', args: [objectRef], priority: 'high' });
       return lib.getDocument({
@@ -54,7 +54,10 @@ function openDocument(client, objectRef) {
         wasmUrl: new URL('wasm/', VENDOR).href,
         iccUrl: new URL('iccs/', VENDOR).href,
       }).promise;
-    })());
+    })();
+    documents.set(objectRef, opened);
+    // Not kept when it fails: the next use tries again.
+    opened.catch(() => documents.delete(objectRef));
   }
   return documents.get(objectRef);
 }
