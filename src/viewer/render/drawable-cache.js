@@ -39,7 +39,10 @@ export class DrawableCache {
         made.pixels = (image?.width ?? 0) * (image?.height ?? 0);
         this.pixels += made.pixels;
         this.#shrink(key);
-      }, () => {});
+      }, () => {
+        // Not kept: the next use tries again.
+        if (this.entries.get(key) === made) this.entries.delete(key);
+      });
     }
     this.entries.set(key, entry);
     return entry.promise;
