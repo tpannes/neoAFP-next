@@ -7,9 +7,8 @@
 
 import { t, applyTranslations, currentLanguage } from '../i18n/i18n.js';
 import { icon, kindIcon } from '../icons.js';
+import { KINDS, kindOf, countKinds, placeName, fieldName, partName, valueText, changeName } from '../../lib/compare/labels.js';
 
-/** Kinds that can be hidden; pages belong to the documents. */
-const KINDS = ['content', 'tle', 'nop', 'resource', 'document', 'name', 'encoding'];
 /** Signs of the changes. */
 const SIGNS = { removed: '−', added: '+', changed: '≠' };
 /** Differences of a place drawn at once. */
@@ -39,25 +38,6 @@ function el(tag, className, ...children) {
  * @returns {string} E.g. "1.449".
  */
 const number = (n) => new Intl.NumberFormat(currentLanguage()).format(n);
-
-/**
- * The kind in the list of kinds.
- * @param {object} d Difference.
- * @returns {string} Kind.
- */
-const kindOf = (d) => (d.kind === 'page' ? 'document' : d.kind);
-
-/**
- * A value of a part as text.
- * @param {object} part Part.
- * @param {string|true|null} value Value.
- * @returns {string} Text.
- */
-function valueText(part, value) {
-  if (value === null) return t('compare.structure.missing');
-  if (value === true) return t('compare.structure.present');
-  return part.key === 'content' ? t('compare.structure.size', { count: Number(value) }) : value;
-}
 
 export class CompareStructure extends HTMLElement {
   /**
@@ -165,7 +145,7 @@ export class CompareStructure extends HTMLElement {
    */
   #sectionNode(section, differences, open) {
     const items = el('div', 'compare-section-items');
-    const head = el('button', 'compare-section-head', icon('next'), el('span', null, this.#sectionName(section)), el('span', 'compare-count', number(differences.length + section.more)));
+    const head = el('button', 'compare-section-head', icon('next'), el('span', null, placeName(t, section)), el('span', 'compare-count', number(differences.length + section.more)));
     head.type = 'button';
     const toggle = (on) => {
       head.setAttribute('aria-expanded', String(on));
@@ -216,8 +196,8 @@ export class CompareStructure extends HTMLElement {
     const [part] = d.parts;
     // The short name of a text control sequence ("AMB – Absolute Move Baseline").
     const name = part?.name?.includes(' – ') ? `${part.name.split(' – ')[0]} ` : '';
-    const value = part?.key === 'content' ? t('compare.structure.part.content') : part && d.kind !== 'encoding' ? `${name}${valueText(part, part.left)} → ${valueText(part, part.right)}` : t(`compare.structure.change.${d.kind === 'encoding' ? 'encoding' : d.change}`);
-    const b = el('button', 'compare-difference', sign, kindIcon(d.fieldKind), el('b', null, d.shortName ?? `X'${d.idHex}'`), ...(d.label && part?.key !== 'text' ? [el('span', null, d.label.slice(0, 40))] : []), el('span', 'compare-value', value));
+    const value = part?.key === 'content' ? t('compare.structure.part.content') : part && d.kind !== 'encoding' ? `${name}${valueText(t, part, part.left)} → ${valueText(t, part, part.right)}` : changeName(t, d);
+    const b = el('button', 'compare-difference', sign, kindIcon(d.fieldKind), el('b', null, fieldName(d)), ...(d.label && part?.key !== 'text' ? [el('span', null, d.label.slice(0, 40))] : []), el('span', 'compare-value', value));
     b.type = 'button';
     b.dataset.change = d.change;
     b.setAttribute('aria-pressed', String(d === this.selected?.difference));
@@ -230,26 +210,10 @@ export class CompareStructure extends HTMLElement {
     return b;
   }
 
-  /**
-   * Name of a place.
-   * @param {import('../compare/structure-run.js').Section} section Place.
-   * @returns {string} Text.
-   */
-  #sectionName({ place, pair }) {
-    if (!pair || place === 'file') return t(`compare.structure.place.${place}`);
-    const page = pair.left === pair.right ? t('compare.page', { page: pair.left }) : t('compare.pagePair', pair);
-    return place === 'page' ? page : t(`compare.structure.place.${place}`, { page });
-  }
-
   /** Shows how far the comparison is, what it found and what is hidden. */
   #showSummary() {
     const { run } = this;
-    const counts = Object.fromEntries(KINDS.map((k) => [k, 0]));
-    let more = 0;
-    for (const s of run.sections) {
-      more += s.more;
-      for (const d of s.differences) counts[kindOf(d)]++;
-    }
+    const { counts, more } = countKinds(run.sections);
     let found = 0;
     let hidden = 0;
     for (const [kind, { count, label }] of this.kindRows) {
@@ -287,18 +251,18 @@ export class CompareStructure extends HTMLElement {
     }
     const { section, difference: d } = this.selected;
     const out = [
-      el('h2', null, `${d.shortName ?? `X'${d.idHex}'`} – ${d.fullName ?? t('fields.unknown')}`),
+      el('h2', null, `${fieldName(d)} – ${d.fullName ?? t('fields.unknown')}`),
       ...(d.label ? [el('p', 'mono', d.label)] : []),
-      el('p', 'muted', this.#sectionName(section)),
-      el('p', null, t(`compare.structure.change.${d.kind === 'encoding' ? 'encoding' : d.change}`), ...(d.fields > 1 && d.change !== 'changed' ? [' ', t('compare.structure.objectFields', { count: d.fields })] : [])),
+      el('p', 'muted', placeName(t, section)),
+      el('p', null, changeName(t, d), ...(d.fields > 1 && d.change !== 'changed' ? [' ', t('compare.structure.objectFields', { count: d.fields })] : [])),
     ];
     if (d.parts.length) {
       const head = el('tr', null, el('th', null, t('compare.structure.part')), el('th', 'left', t('compare.left')), el('th', 'right', t('compare.right')));
       for (const cell of head.children) cell.scope = 'col';
       const rows = d.parts.map((p) => {
-        const name = el('th', null, [p.name, p.key && t(`compare.structure.part.${p.key}`, { at: p.at })].filter(Boolean).join(' · '));
+        const name = el('th', null, partName(t, p));
         name.scope = 'row';
-        return el('tr', null, name, ...[p.left, p.right].map((v) => el('td', typeof v === 'string' ? 'mono' : 'muted', valueText(p, v))));
+        return el('tr', null, name, ...[p.left, p.right].map((v) => el('td', typeof v === 'string' ? 'mono' : 'muted', valueText(t, p, v))));
       });
       out.push(el('table', 'compare-parts', el('thead', null, head), el('tbody', null, ...rows)));
       if (d.moreParts) out.push(el('p', 'muted', t('compare.moreChanges', { count: d.moreParts })));

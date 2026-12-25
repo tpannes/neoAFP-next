@@ -19,6 +19,8 @@ import { rasterPage } from '../compare/page-raster.js';
 import { CanvasRenderer } from '../render/canvas-renderer.js';
 import { WorkerClient } from '../worker-client.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
+import { pairName, sizeText } from '../../lib/compare/labels.js';
+import { openReportDialog } from '../components/compare-report-dialog.js';
 import { t, applyTranslations, onLanguageChange, currentLanguage } from '../i18n/i18n.js';
 import { icon, iconButton } from '../icons.js';
 
@@ -148,6 +150,12 @@ export class CompareView extends HTMLElement {
       el('span', { className: 'compare-side right', i18n: 'compare.right' }), this.rightSelect);
     applyTranslations(this.barItems);
 
+    const report = iconButton('download', 'compare.report.save');
+    report.addEventListener('click', () => openReportDialog({
+      client: this.client, renderer: this.renderer, run: this.run, structureRun: this.structureRun,
+      files: { left: this.files.find((f) => f.id === this.leftId), right: this.files.find((f) => f.id === this.rightId) },
+      template: this.store.active?.name ?? null,
+    }));
     this.levelButtons = new Map([['pages', 'pages', 'compare.level.pages'], ['structure', 'tree', 'compare.level.structure']].map(([level, symbol, key]) => {
       const b = iconButton(symbol, key);
       b.addEventListener('click', () => this.#setLevel(level));
@@ -186,7 +194,7 @@ export class CompareView extends HTMLElement {
     this.toolbar = el('div', { className: 'browser-toolbar compare-toolbar', attrs: { role: 'toolbar', 'data-i18n-attr': 'aria-label:compare.title' } },
       levels, this.pageTools = el('div', { className: 'compare-page-tools' }, modes, el('div', { className: 'tool-group' }, this.upButton, this.downButton),
         el('div', { className: 'tool-group' }, zoomOut, this.zoomSelect, zoomIn), tolerance,
-        el('div', { className: 'tool-group' }, this.templateSelect, this.areasButton)));
+        el('div', { className: 'tool-group' }, this.templateSelect, this.areasButton)), report);
 
     this.summary = el('p', { className: 'compare-summary' });
     this.progress = el('progress', { attrs: { 'data-i18n-attr': 'aria-label:compare.progress' } });
@@ -369,7 +377,7 @@ export class CompareView extends HTMLElement {
     this.listed = this.run.pairs;
     this.stateOf = [];
     this.list.replaceChildren(...this.run.pairs.map((pair, i) => el('div', { className: 'compare-item', attrs: { role: 'option', id: `compare-pair-${i}`, 'data-index': String(i), 'aria-selected': String(i === this.run.shown) } },
-      el('span', { text: this.#pairName(pair) }), el('span', { className: 'compare-state' }))));
+      el('span', { text: pairName(t, pair) }), el('span', { className: 'compare-state' }))));
     this.run.results.forEach((r, i) => this.#showState(i, r.state));
   }
 
@@ -385,15 +393,6 @@ export class CompareView extends HTMLElement {
     if (!item) return;
     item.dataset.state = state;
     item.lastChild.replaceChildren(icon(STATE_ICONS[state]), t(`compare.state.${state}`));
-  }
-
-  /**
-   * Name of a pair: the page number, or both when they differ.
-   * @param {{left: number, right: number}} pair Pair.
-   * @returns {string} Text.
-   */
-  #pairName({ left, right }) {
-    return left && right && left !== right ? t('compare.pagePair', { left, right }) : t('compare.page', { page: left || right });
   }
 
   /** Shows how far the comparison is and what it found. */
@@ -430,15 +429,14 @@ export class CompareView extends HTMLElement {
       this.details.replaceChildren();
       return;
     }
-    const out = [el('h2', { text: this.#pairName(pair) }), el('p', { className: 'compare-verdict', attrs: { 'data-state': r.state } }, icon(STATE_ICONS[r.state]), t(`compare.verdict.${r.state}`))];
+    const out = [el('h2', { text: pairName(t, pair) }), el('p', { className: 'compare-verdict', attrs: { 'data-state': r.state } }, icon(STATE_ICONS[r.state]), t(`compare.verdict.${r.state}`))];
     if (r.state === 'failed') {
       const again = el('button', { i18n: 'compare.retry', attrs: { type: 'button' } });
       again.addEventListener('click', () => run.retry(run.shown));
       out.push(again);
     }
     if (r.reasons.includes('pageSize')) {
-      const mm = new Intl.NumberFormat(currentLanguage(), { maximumFractionDigits: 2 });
-      const size = ([w, h]) => `${mm.format((w / 1440) * 25.4)} × ${mm.format((h / 1440) * 25.4)} mm`;
+      const size = (s) => sizeText(currentLanguage(), s);
       out.push(el('h3', { i18n: 'compare.pageSize' }), el('p', {}, el('del', { text: size(r.sizes.left) }), ' ', el('ins', { text: size(r.sizes.right) })));
     }
     if (r.words.length) {

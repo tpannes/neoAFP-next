@@ -393,7 +393,7 @@ export class Workspace {
    */
   listDocuments() {
     return [...this.files.values()].filter((f) => f.kind === 'document')
-      .map((f) => ({ id: f.id, name: f.name, path: f.path, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID) }));
+      .map((f) => ({ id: f.id, name: f.name, path: f.path, size: f.byteSource.size, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID) }));
   }
 
   /**

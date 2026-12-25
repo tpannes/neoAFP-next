@@ -37,7 +37,7 @@ export class ComparePages extends HTMLElement {
     this.width = 0;
     this.tabIndex = 0;
     new ResizeObserver(() => {
-      if (this.zoom === null && this.pair && this.clientWidth && Math.abs(this.clientWidth - this.width) > 1) this.#layout();
+      if (this.zoom === null && this.models && this.clientWidth && Math.abs(this.clientWidth - this.width) > 1) this.#layout();
     }).observe(this);
   }
 
@@ -51,6 +51,8 @@ export class ComparePages extends HTMLElement {
     this.pair = pair;
     this.result = null;
     this.sheets = [];
+    // Until the pages are loaded there is nothing to lay out: another size, zoom or mode waits for them.
+    this.models = null;
     if (!pair) {
       this.replaceChildren();
       return;

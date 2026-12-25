@@ -4658,6 +4658,11 @@ compare-pages:focus-visible {
 .compare-details del::before { content: "−"; display: inline-block; width: 1em; }
 .compare-details ins::before { content: "+"; display: inline-block; width: 1em; }
 
+/* Report dialog: what is missing and how far saving is */
+.compare-report-note:empty {
+  display: none;
+}
+
 .compare-page-tools {
   display: contents;
 }
