@@ -111,6 +111,8 @@ export class StructureRun extends EventTarget {
       };
       this.addEventListener('change', step);
       this.start();
+      // Without files nothing starts and no event would come.
+      if (!this.running) step();
     });
   }
 
@@ -124,7 +126,7 @@ export class StructureRun extends EventTarget {
    * @returns {Promise<void>} Resolves when done or stopped.
    */
   async start() {
-    if (this.running || !this.steps || this.finished) return;
+    if (this.running || !this.steps || this.finished || !this.leftId || !this.rightId) return;
     this.running = true;
     const mine = this.generation;
     while (this.done < this.steps.length) {

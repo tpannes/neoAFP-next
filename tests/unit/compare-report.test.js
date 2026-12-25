@@ -130,3 +130,17 @@ test('only pictures that are in the report are counted (reports on beta.7, GPT 0
   assert.ok(!page.includes('<img '));
   assert.match(page, /0 of 1,?001/);
 });
+
+test('pages that could not be read for the pairing are named (second reports on beta.7, GPT 02)', () => {
+  const { page, md } = write(comparison({ unread: 2 }));
+  for (const out of [page, md]) assert.match(out, /could not be read for matching: 2/);
+});
+
+test('the report tells on how many compared pages a test print was found (GPT report on beta.8)', () => {
+  const c = comparison();
+  c.results[0].testPrint = { left: true, right: false };
+  c.results[1].testPrint = { left: true, right: false };
+  const { page, md } = write(c);
+  assert.match(md, /Compared pages with a recognized test print *\| 2 *\| 0/);
+  for (const out of [page, md]) assert.ok(out.includes('left out where recognized'));
+});

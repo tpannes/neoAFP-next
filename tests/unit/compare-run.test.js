@@ -223,3 +223,37 @@ test('waiting for the pairs ends when the comparison is stopped, not when an are
   await empty.whenMatched(() => {}, () => false);
   assert.equal(empty.running, false, 'without files there is nothing to wait for');
 });
+
+test('pages that cannot be read for the pairing are read again, else counted (second reports on beta.7, GPT 02)', async () => {
+  const [left, right] = [compareFile([['A'], ['B']]), compareFile([['X'], ['A'], ['B']])];
+  let failures = 0;
+  const once = await compare(left, right, { fail: (method, [, page]) => method === 'getCompareSignature' && page === 1 && failures++ === 0 });
+  assert.deepEqual([states(once), once.unread], ['onlyRight same same', 0]);
+  let broken = true;
+  const run = await compare(left, right, { fail: (method, [, page]) => broken && page === 1 && method === 'getCompareSignature' });
+  assert.equal(run.unread, 2);
+  // Trying a pair again pairs all pages again.
+  broken = false;
+  await run.retry(0);
+  assert.deepEqual([states(run), run.unread], ['onlyRight same same', 0]);
+});
+
+test('without files nothing counts as paired (second reports on beta.7, Gemini N-01)', () => {
+  const run = new CompareRun({});
+  run.setFiles({ id: 'a', pageCount: 1 }, { id: 'b', pageCount: 1 });
+  run.setFiles(null, null);
+  assert.equal(run.matched, false);
+});
+
+test('a result tells on which sides a test print was found (GPT report on beta.8)', async () => {
+  const run = await compare(compareFile(base), compareFile(base));
+  assert.deepEqual(run.results[0].testPrint, { left: false, right: false });
+  const request = run.request;
+  run.request = async (method, args, high) => {
+    const r = await request(method, args, high);
+    return method === 'getComparePage' && args[0] === run.left.id ? { ...r, model: { ...r.model, items: [...r.model.items, { type: 'rule', testPrint: true }] } } : r;
+  };
+  run.setFiles(run.left, run.right);
+  await run.start();
+  assert.deepEqual(run.results.map((r) => r.testPrint), run.results.map(() => ({ left: true, right: false })));
+});

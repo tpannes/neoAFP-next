@@ -98,3 +98,10 @@ test('open objects are handed from step to step, also past a failed one (reports
   await run.start();
   assert.deepEqual(asked, [undefined, undefined, [{ left: 1, right: 7 }], [{ left: 1, right: 7 }]]);
 });
+
+test('without files nothing is asked and nobody waits (second reports on beta.7, Gemini N-01)', async () => {
+  let asked = 0;
+  const run = new StructureRun(async () => { asked++; });
+  await run.finish([], () => {}, () => false);
+  assert.deepEqual([asked, run.finished], [0, false]);
+});

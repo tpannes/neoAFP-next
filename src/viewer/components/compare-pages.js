@@ -234,10 +234,10 @@ export class ComparePages extends HTMLElement {
     const image = await this.overlay().catch(() => null);
     if (token !== this.token) return;
     sheet.element.removeAttribute('aria-busy');
-    if (!image) {
-      sheet.element.querySelector('figcaption').textContent = t('compare.state.failed');
-      return;
-    }
+    // Without an image the one of other settings must not stay.
+    sheet.canvas.hidden = !image;
+    sheet.element.querySelector('figcaption').textContent = t(image ? 'compare.overlay' : 'compare.state.failed');
+    if (!image) return;
     sheet.canvas.width = image.width;
     sheet.canvas.height = image.height;
     sheet.canvas.style.width = '100%';

@@ -5,7 +5,7 @@
  * without a browser.
  */
 
-import { matchPages, inkSignature, INK_DPI } from '../../lib/compare/page-match.js';
+import { matchPages, inkSignature, INK_DPI, SAME_SIZE } from '../../lib/compare/page-match.js';
 import { compareWords } from '../../lib/compare/text-compare.js';
 import { areasOfPage, areaPixels, firstPages, whiten, wordsOutside } from '../../lib/compare/areas.js';
 import { COMPARE_DPI, toleranceRadius } from '../../lib/compare/image-compare.js';
@@ -14,8 +14,6 @@ import { COMPARE_DPI, toleranceRadius } from '../../lib/compare/image-compare.js
 const UNITS_PER_MM = 1440 / 25.4;
 /** Pairs worked on at the same time: one is drawn while another one is compared. */
 const LANES = 2;
-/** Page sizes closer than this (page units) are equal: rounding errors of the conversion only. */
-const SAME_SIZE = 0.01;
 
 /**
  * @typedef {object} PairResult
@@ -27,6 +25,7 @@ const SAME_SIZE = 0.01;
  * @property {boolean} identical Not a single pixel or word differs, areas left out included: the
  *   result holds at every tolerance and with any areas.
  * @property {boolean} substituted Drawn with a substitute font or without a missing resource.
+ * @property {{left: boolean, right: boolean}} [testPrint] Whether a test print was found on the pages.
  */
 
 /**
@@ -69,6 +68,8 @@ export class CompareRun extends EventTarget {
     this.matched = false;
     /** Whether some pages could only be paired in order (matchPages). */
     this.unaligned = false;
+    /** Pages that could not be read for the pairing: they, and pages near them, may be paired wrongly. */
+    this.unread = 0;
     this.pagesRead = 0;
     /** Position of the pair on screen (from 0). */
     this.shown = 0;
@@ -91,6 +92,7 @@ export class CompareRun extends EventTarget {
   setFiles(left, right) {
     this.#halt();
     this.unaligned = false;
+    this.unread = 0;
     this.left = left;
     this.right = right;
     this.pagesRead = 0;
@@ -100,7 +102,7 @@ export class CompareRun extends EventTarget {
     const n = left && right ? left.pageCount : 0;
     const m = left && right ? right.pageCount : 0;
     this.pairs = Array.from({ length: Math.max(n, m) }, (_, i) => ({ left: i < n ? i + 1 : 0, right: i < m ? i + 1 : 0 }));
-    this.matched = left?.id === right?.id;
+    this.matched = Boolean(left && right) && left.id === right.id;
     this.shown = 0;
     this.results = this.pairs.map((p) => this.#blank(p));
     this.#changed();
@@ -232,12 +234,16 @@ export class CompareRun extends EventTarget {
   }
 
   /**
-   * Compares a failed pair again.
+   * Compares a failed pair again. If pages could not be read for the pairing, all are paired again.
    * @param {number} i Position of the pair.
    * @returns {Promise<void>} Resolves when done.
    */
   retry(i) {
     this.results[i] = this.#blank(this.pairs[i]);
+    if (this.unread) {
+      this.#halt();
+      this.matched = false;
+    }
     this.#changed();
     return this.running ? Promise.resolve() : this.start();
   }
@@ -321,7 +327,8 @@ export class CompareRun extends EventTarget {
     if (image.changed) reasons.push('image');
     if (words.length) reasons.push('words');
     const substituted = [a, b].some((p) => p.model.items.some((item) => item.type === 'placeholder' || item.font?.kind === 'substitute'));
-    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && sameWords(a.words, b.words), substituted };
+    const [left, right] = [a, b].map((p) => p.model.items.some((item) => item.testPrint));
+    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && sameWords(a.words, b.words), substituted, testPrint: { left, right } };
   }
 
   /**
@@ -344,16 +351,30 @@ export class CompareRun extends EventTarget {
   async #match(mine) {
     this.pagesRead = 0;
     const signatures = [];
-    for (const [side, { id, pageCount }] of [['left', this.left], ['right', this.right]]) {
+    const missing = [];
+    const read = (side, page) => this.#signature(this[side].id, page, areasOfPage(this.areas, this.firstPages[side].has(page)));
+    for (const side of ['left', 'right']) {
       const list = [];
-      for (let page = 1; page <= pageCount; page++) {
-        list.push(await this.#signature(id, page, areasOfPage(this.areas, this.firstPages[side].has(page))));
+      for (let page = 1; page <= this[side].pageCount; page++) {
+        const signature = await read(side, page);
         if (mine !== this.generation) return;
+        if (!signature) missing.push({ side, page, list });
+        // An empty signature matches no page.
+        list.push(signature ?? {});
         this.pagesRead++;
         this.#changed();
       }
       signatures.push(list);
     }
+    // What failed for a moment only is read by now.
+    let unread = 0;
+    for (const { side, page, list } of missing) {
+      const signature = await read(side, page);
+      if (mine !== this.generation) return;
+      if (signature) list[page - 1] = signature;
+      else unread++;
+    }
+    this.unread = unread;
     const before = this.pairs[this.shown];
     // Compared before the pages were paired again: what is not waiting still holds.
     const known = new Map(this.pairs.map((p, i) => [`${p.left}-${p.right}`, this.results[i]]).filter(([, r]) => r.state !== 'waiting'));
@@ -371,15 +392,16 @@ export class CompareRun extends EventTarget {
    * @param {string} id File id.
    * @param {number} page Page number.
    * @param {import('../../lib/compare/areas.js').Area[]} areas Areas of this page.
-   * @returns {Promise<object>} Signature; an empty one, which matches no page, if the page cannot be read.
+   * @returns {Promise<object|null>} Signature, or null if the page cannot be read.
    */
   async #signature(id, page, areas) {
     try {
       const words = await this.request('getCompareSignature', [id, page, { areas }], false);
       if (words) return words;
-      return inkSignature(whiten(await this.raster(await this.request('getRenderModel', [id, page], false), INK_DPI), areaPixels(areas, INK_DPI)));
+      const model = await this.request('getRenderModel', [id, page], false);
+      return { ...inkSignature(whiten(await this.raster(model, INK_DPI), areaPixels(areas, INK_DPI))), size: [model.widthUnits, model.heightUnits] };
     } catch {
-      return {};
+      return null;
     }
   }
 

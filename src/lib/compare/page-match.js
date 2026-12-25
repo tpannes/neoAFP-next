@@ -5,9 +5,11 @@
  *
  * Every page gets a signature: its words, or for a page without text (a scanned page) the ink in
  * a coarse grid. The page lists are aligned in order (pages never cross) so that the sum of the
- * similarities is largest. Pages without a counterpart between two matches are paired one by one
+ * similarities is largest. Pages of a form letter are all much alike; so pages that are unique and
+ * equal in both files, or that have words in common which no other page has, count more. Pages
+ * without a counterpart between two matches are paired one by one
  * as far as they go (a page whose text changed completely); the rest is in one file only. Lists too
- * long for one table are first divided at pages that are unique and equal in both.
+ * long for one table, or whose pages shifted far, are first divided at such pages.
  */
 
 /** Similarity from which two pages can be the same page, in thousandths. */
@@ -16,14 +18,26 @@ const MIN_SIMILAR = 400;
 const BAND = 64;
 /** Table cells at most (six bytes each). */
 const MAX_CELLS = 4e6;
+/** Up to this many cells every shift is looked at, not only those in the band. */
+const FULL_CELLS = 4e4;
+/** Pages with the same content looked at as anchors: at most this many combinations. */
+const MAX_ALIKE = 1000;
+/** Words looked at for pages that have words of their own in common. */
+const MAX_WORDS = 1e5;
+/** What pages count more for each word of their own that they have in common, and at most. */
+const OWN_WORD = 1000;
+const MAX_OWN = 10000;
+/** Page sizes closer than this (page units) are equal: rounding errors of the conversion only. */
+export const SAME_SIZE = 0.01;
 /** Block size of the ink grid in pixels. */
 const INK_BLOCK = 4;
 /** Resolution for drawing pages without text for their signature. */
 export const INK_DPI = 10;
 
 /**
- * @typedef {{words: Uint32Array, order: number}|{ink: Uint8Array, columns: number}} PageSignature
- *   The sorted hashes of the words of a page and a hash of the words in their order, or the mean ink per block (0–255), row by row.
+ * @typedef {({words: Uint32Array, order: number}|{ink: Uint8Array, columns: number})&{size?: number[]}} PageSignature
+ *   The sorted hashes of the words of a page and a hash of the words in their order, or the mean ink per block (0–255), row by row;
+ *   `size`: width and height of the page in page units.
  */
 
 /**
@@ -68,12 +82,12 @@ export function inkSignature(img) {
 }
 
 /**
- * How similar two pages are.
+ * How similar the content of two pages is.
  * @param {PageSignature} a Left page.
  * @param {PageSignature} b Right page.
  * @returns {number} 0 (nothing in common) to 1000 (same words in the same order, or same ink).
  */
-export function similarity(a, b) {
+function contentSimilarity(a, b) {
   if (a.words && b.words) {
     const all = a.words.length + b.words.length;
     if (!all) return 1000;
@@ -99,6 +113,17 @@ export function similarity(a, b) {
 }
 
 /**
+ * How similar two pages are. The same content on another paper size is not quite the same page.
+ * @param {PageSignature} a Left page.
+ * @param {PageSignature} b Right page.
+ * @returns {number} 0 (nothing in common) to 1000 (same content and size).
+ */
+export function similarity(a, b) {
+  const s = contentSimilarity(a, b);
+  return s === 1000 && a.size && b.size && a.size.some((v, i) => Math.abs(v - b.size[i]) > SAME_SIZE) ? 999 : s;
+}
+
+/**
  * Order of two page lists of the same length by their content, so that swapped files are matched
  * the same way when several solutions are equally good.
  * @param {PageSignature[]} a Pages.
@@ -106,7 +131,7 @@ export function similarity(a, b) {
  * @returns {number} Below 0: a first; above 0: b first; 0: no difference.
  */
 function compareLists(a, b) {
-  const parts = (s) => (s.words ? [1, s.order, ...s.words] : s.ink ? [2, s.columns, ...s.ink] : [3]);
+  const parts = (s) => [...(s.words ? [1, s.order, ...s.words] : s.ink ? [2, s.columns, ...s.ink] : [3]), ...(s.size ?? [])];
   for (let i = 0; i < a.length; i++) {
     const [p, q] = [parts(a[i]), parts(b[i])];
     if (p.length !== q.length) return p.length - q.length;
@@ -120,19 +145,13 @@ function compareLists(a, b) {
  * Matches the pages of two files by their signatures.
  * @param {PageSignature[]} a Pages of the left file.
  * @param {PageSignature[]} b Pages of the right file.
- * @param {() => void} [onUnaligned] Called when a part is too long and too different to be aligned:
- *   its pages are paired in order.
+ * @param {() => void} [onUnaligned] Called when a part is too long and too different to be aligned
+ *   for sure: its pages may be paired in order only.
  * @returns {{left: number, right: number}[]} Page pairs in order; page number 0: the page is
  *   only in the other file. Swapped files give mirrored pairs.
  */
 export function matchPages(a, b, onUnaligned = () => {}) {
   if (a.length > b.length || (a.length === b.length && compareLists(a, b) > 0)) return matchPages(b, a, onUnaligned).map(({ left, right }) => ({ left: right, right: left }));
-  // Equal pages at both ends need no table.
-  let start = 0;
-  while (start < a.length && similarity(a[start], b[start]) === 1000) start++;
-  let tail = 0;
-  while (tail < a.length - start && similarity(a[a.length - 1 - tail], b[b.length - 1 - tail]) === 1000) tail++;
-  const matches = alignPages(a.slice(start, a.length - tail), b.slice(start, b.length - tail), onUnaligned);
   const pairs = [];
   let i = 0;
   let j = 0;
@@ -145,18 +164,16 @@ export function matchPages(a, b, onUnaligned = () => {}) {
   const fill = (endA, endB) => {
     while (i < endA || j < endB) pairs.push({ left: i < endA ? ++i : 0, right: j < endB ? ++j : 0 });
   };
-  fill(start, start);
-  for (const [p, q] of matches) {
-    fill(start + p, start + q);
+  for (const [p, q] of alignPages(a, b, onUnaligned)) {
+    fill(p, q);
     pairs.push({ left: ++i, right: ++j });
   }
-  fill(a.length - tail, b.length - tail);
   fill(a.length, b.length);
   return pairs;
 }
 
 /**
- * What equal pages have in common, as text.
+ * What pages with the same content have in common, as text.
  * @param {PageSignature} s Signature.
  * @returns {string|null} Key; null for a page that could not be read.
  */
@@ -166,30 +183,112 @@ function keyOf(s) {
 }
 
 /**
- * Aligns lists that are too long for one table: pages that occur once in each list and are equal
- * divide them (the most that are in the same order), the parts between them are aligned each.
+ * Pages that occur once in each list and are equal: the most that are in the same order.
  * @param {PageSignature[]} a Left pages.
  * @param {PageSignature[]} b Right pages.
- * @param {() => void} onUnaligned Called for a part without such pages that is still too long.
- * @returns {[number, number][]} Matching positions in order.
+ * @returns {[number, number][]} Positions in order. Only if no such pages have the same size too,
+ *   those of another size (a file printed on other paper).
  */
-function alignParts(a, b, onUnaligned) {
-  const once = (list) => {
+function findAnchors(a, b) {
+  const byContent = (list) => {
     const at = new Map();
     list.forEach((s, i) => {
       const key = keyOf(s);
-      if (key !== null) at.set(key, at.has(key) ? -1 : i);
+      if (key === null) return;
+      if (!at.has(key)) at.set(key, []);
+      at.get(key).push(i);
     });
     return at;
   };
-  const inB = once(b);
-  const equal = [];
-  for (const [key, i] of once(a)) {
-    const j = inB.get(key) ?? -1;
-    if (i >= 0 && j >= 0 && similarity(a[i], b[j]) === 1000) equal.push([i, j]);
+  const inB = byContent(b);
+  const alike = [...byContent(a)].map(([key, left]) => [left, inB.get(key) ?? []]).filter(([p, q]) => q.length && p.length * q.length <= MAX_ALIKE);
+  for (const compare of [similarity, contentSimilarity]) {
+    const equal = [];
+    for (const [left, right] of alike) {
+      for (const i of left) {
+        const found = right.filter((j) => compare(a[i], b[j]) === 1000);
+        if (found.length === 1 && left.filter((k) => compare(a[k], b[found[0]]) === 1000).length === 1) equal.push([i, found[0]]);
+      }
+    }
+    if (equal.length) return increasing(equal.sort((p, q) => p[0] - q[0]));
   }
-  equal.sort((p, q) => p[0] - q[0]);
-  // Longest increasing run of the positions on the right: ends[k] ends the best one of length k + 1.
+  return [];
+}
+
+/**
+ * Pages that belong together by words that no other page of their file has (a customer number, an
+ * amount), though each page changed a little: the most that are in the same order.
+ * @param {PageSignature[]} a Left pages.
+ * @param {PageSignature[]} b Right pages.
+ * @returns {[number, number, number][]} Positions in order, and what the pair counts more.
+ */
+function findRareAnchors(a, b) {
+  const all = [a, b].reduce((n, list) => n + list.reduce((k, s) => k + (s.words?.length ?? 0), 0), 0);
+  // Of long lists some words are enough, the same ones on both sides.
+  const nth = Math.ceil(all / MAX_WORDS);
+  const pageOf = (list) => {
+    const at = new Map();
+    list.forEach((s, i) => {
+      let last = -1;
+      for (const w of s.words ?? []) {
+        if (w === last || w % nth) continue;
+        last = w;
+        at.set(w, at.has(w) ? -1 : i);
+      }
+    });
+    return at;
+  };
+  const inB = pageOf(b);
+  const common = new Map();
+  for (const [w, i] of pageOf(a)) {
+    const j = inB.get(w) ?? -1;
+    if (i < 0 || j < 0) continue;
+    const key = i * b.length + j;
+    common.set(key, (common.get(key) ?? 0) + 1);
+  }
+  // Every page with the one it has the most of these words in common with, if that is mutual.
+  const [bestA, bestB] = [new Map(), new Map()];
+  for (const [key, n] of common) {
+    const [i, j] = [Math.floor(key / b.length), key % b.length];
+    for (const [best, from, to] of [[bestA, i, j], [bestB, j, i]]) {
+      const known = best.get(from);
+      if (!known || n > known.n) best.set(from, { n, to, tie: false });
+      else if (n === known.n) known.tie = true;
+    }
+  }
+  const pairs = [];
+  for (const [i, { to: j, tie, n }] of bestA) {
+    const back = bestB.get(j);
+    if (!tie && !back.tie && back.to === i && similarity(a[i], b[j]) >= MIN_SIMILAR) pairs.push([i, j, Math.min(MAX_OWN, n * OWN_WORD)]);
+  }
+  return increasing(pairs.sort((p, q) => p[0] - q[0]));
+}
+
+/**
+ * Adds the pairs that fit between the equal pages.
+ * @param {[number, number][]} anchors Positions of equal pages, in order.
+ * @param {[number, number, number][]} rare Positions of pages with words of their own in common, in
+ *   order, and what they count more.
+ * @returns {[number, number, number][]} All in order, and what they count more.
+ */
+function joinAnchors(anchors, rare) {
+  const out = [];
+  let k = 0;
+  for (const pair of rare) {
+    for (; k < anchors.length && anchors[k][0] < pair[0]; k++) out.push([...anchors[k], MAX_OWN]);
+    const next = anchors[k];
+    if ((!k || anchors[k - 1][1] < pair[1]) && (!next || (next[0] > pair[0] && next[1] > pair[1]))) out.push(pair);
+  }
+  return [...out, ...anchors.slice(k).map((pair) => [...pair, MAX_OWN])];
+}
+
+/**
+ * The longest run of pairs whose right positions increase.
+ * @param {[number, number][]} equal Pairs, by the left position.
+ * @returns {[number, number][]} Pairs in order.
+ */
+function increasing(equal) {
+  // ends[k] ends the best run of length k + 1.
   const ends = [];
   const before = new Int32Array(equal.length).fill(-1);
   equal.forEach(([, j], at) => {
@@ -203,15 +302,23 @@ function alignParts(a, b, onUnaligned) {
     if (lo) before[at] = ends[lo - 1];
     ends[lo] = at;
   });
-  if (!ends.length) {
-    onUnaligned();
-    return [];
-  }
-  const anchors = [];
-  for (let at = ends.at(-1); at >= 0; at = before[at]) anchors.push(equal[at]);
+  const out = [];
+  for (let at = ends.at(-1); at >= 0; at = before[at]) out.push(equal[at]);
+  return out.reverse();
+}
+
+/**
+ * Aligns the parts between anchors, each on its own.
+ * @param {PageSignature[]} a Left pages.
+ * @param {PageSignature[]} b Right pages.
+ * @param {[number, number][]} anchors Matching positions that divide the lists.
+ * @param {() => void} onUnaligned Called for a part that cannot be aligned for sure.
+ * @returns {[number, number][]} Matching positions in order.
+ */
+function alignParts(a, b, anchors, onUnaligned) {
   const out = [];
   let [i, j] = [0, 0];
-  for (const [p, q] of [...anchors.reverse(), [a.length, b.length]]) {
+  for (const [p, q] of [...anchors, [a.length, b.length]]) {
     const [left, right] = [a.slice(i, p), b.slice(j, q)];
     const part = left.length <= right.length ? alignPages(left, right, onUnaligned) : alignPages(right, left, onUnaligned).map(([x, y]) => [y, x]);
     for (const [x, y] of part) out.push([i + x, j + y]);
@@ -225,27 +332,66 @@ function alignParts(a, b, onUnaligned) {
  * Aligns two page lists, the left one not longer than the right one.
  * @param {PageSignature[]} a Left pages.
  * @param {PageSignature[]} b Right pages.
- * @param {() => void} onUnaligned Called for a part that is too long and too different.
- * @returns {[number, number][]} Matching positions in order; none for such a part.
+ * @param {() => void} onUnaligned Called for a part that cannot be aligned for sure: too long, or
+ *   too different while pages may have shifted further than was looked at.
+ * @returns {[number, number][]} Matching positions in order.
  */
 function alignPages(a, b, onUnaligned) {
+  // Equal pages at both ends need no table.
+  let start = 0;
+  while (start < a.length && similarity(a[start], b[start]) === 1000) start++;
+  let tail = 0;
+  while (tail < a.length - start && similarity(a[a.length - 1 - tail], b[b.length - 1 - tail]) === 1000) tail++;
+  const [endA, endB] = [a.length - tail, b.length - tail];
+  return [
+    ...Array.from({ length: start }, (_, i) => [i, i]),
+    ...alignMiddle(a.slice(start, endA), b.slice(start, endB), onUnaligned).map(([p, q]) => [start + p, start + q]),
+    ...Array.from({ length: tail }, (_, i) => [endA + i, endB + i]),
+  ];
+}
+
+/**
+ * Aligns what is left between the equal pages at both ends, see alignPages.
+ * @param {PageSignature[]} a Left pages.
+ * @param {PageSignature[]} b Right pages.
+ * @param {() => void} onUnaligned Called for a part that cannot be aligned for sure.
+ * @returns {[number, number][]} Matching positions in order; none for a part that is too long.
+ */
+function alignMiddle(a, b, onUnaligned) {
   const n = a.length;
   const m = b.length;
-  // Offsets q − p that can be reached: from the first pages to the last ones, with some room.
-  const low = -BAND;
-  const w = m - n + 2 * BAND + 1;
   if (!n) return [];
-  if ((n + 1) * w > MAX_CELLS) return alignParts(a, b, onUnaligned);
+  // Offsets q − p that can be reached: all, or from the first pages to the last ones with some room.
+  const full = (n + 1) * (n + m + 1) <= FULL_CELLS;
+  const low = full ? -n : -BAND;
+  const w = full ? n + m + 1 : m - n + 2 * BAND + 1;
+  const tooLong = (n + 1) * w > MAX_CELLS;
+  const anchors = findAnchors(a, b);
+  const sure = joinAnchors(anchors, findRareAnchors(a, b));
+  const outside = ([p, q]) => q - p < low || q - p >= low + w;
+  if (tooLong || anchors.some(outside) || sure.filter(outside).length > n / 2) {
+    if (sure.length) return alignParts(a, b, sure, onUnaligned);
+    onUnaligned();
+    return [];
+  }
   // Best sums of similarities of the page tails; −1: outside the band.
   const best = new Int32Array((n + 1) * w).fill(-1);
   const similar = new Int16Array((n + 1) * w);
+  /** What a pair counts: its similarity, and more for one that is sure. */
+  const partner = new Int32Array(n).fill(-1);
+  const more = new Int16Array(n);
+  for (const [p, q, extra] of sure) [partner[p], more[p]] = [q, extra];
+  const value = (p, q) => {
+    const s = similarity(a[p], b[q]);
+    return s >= MIN_SIMILAR && partner[p] === q ? s + more[p] : s;
+  };
   const get = (p, q) => (q - p < low || q - p >= low + w ? -1 : best[p * w + q - p - low]);
   for (let p = n; p >= 0; p--) {
     for (let q = Math.min(m, p + low + w - 1); q >= Math.max(0, p + low); q--) {
       const k = p * w + q - p - low;
       let v = p === n || q === m ? 0 : Math.max(get(p + 1, q), get(p, q + 1));
       if (p < n && q < m) {
-        const s = similarity(a[p], b[q]);
+        const s = value(p, q);
         similar[k] = s;
         if (s >= MIN_SIMILAR) v = Math.max(v, s + get(p + 1, q + 1));
       }
@@ -259,6 +405,22 @@ function alignPages(a, b, onUnaligned) {
     if (similar[k] >= MIN_SIMILAR && best[k] === similar[k] + get(p + 1, q + 1)) out.push([p++, q++]);
     else if (get(p + 1, q) >= get(p, q + 1)) p++;
     else q++;
+  }
+  // Similar pages (form letters) match in the band too, though their own ones shifted beyond it:
+  // the better of both.
+  if (sure.some(outside)) {
+    let unsure = false;
+    const parts = alignParts(a, b, sure, () => { unsure = true; });
+    const sum = (pairs) => pairs.reduce((v, [p, q]) => v + value(p, q), 0);
+    if (sum(parts) > sum(out)) {
+      if (unsure) onUnaligned();
+      return parts;
+    }
+  }
+  // A shift beyond the band leaves more than its width without a match on both sides.
+  if (!full && n - out.length > BAND) {
+    if (anchors.length) return alignParts(a, b, sure, onUnaligned);
+    onUnaligned();
   }
   return out;
 }

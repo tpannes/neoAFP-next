@@ -131,6 +131,8 @@ async function iocaEncoding(file, row) {
   const sdf = selfDefiningFields(await fieldData(file, ipd)).find((f) => f.code === 0x95);
   if (!sdf) return 'IOCA, uncompressed';
   const c = sdf.body[0];
+  // Cut off by damage: the compression is not known.
+  if (c === undefined) return 'IOCA';
   const name = c === 0x03 ? 'uncompressed' : COMPRESSIONS[c] ?? `X'${c.toString(16).toUpperCase().padStart(2, '0')}'`;
   return `IOCA, ${name}`;
 }
@@ -227,9 +229,11 @@ export async function contentBox(file, row) {
  * Builds the record of one catalog entry (without duplicates).
  * @param {object} entry ResourceCatalog entry.
  * @param {(fileId: string) => object} getFile Returns a file record.
+ * @param {(file: object, offset: number, error: Error) => void} [onDamaged] Called when the content
+ *   cannot be read: the resource is listed with what is known so far.
  * @returns {Promise<object>} Resource record; `_container` and `_wholeFile` drive extraction.
  */
-export async function describeResource(entry, getFile) {
+export async function describeResource(entry, getFile, onDamaged = () => {}) {
   const file = getFile(entry.fileId);
   const { index } = file;
   const r = {
@@ -251,7 +255,12 @@ export async function describeResource(entry, getFile) {
       r.source.byteRange = [index.offset[row], index.offset[end] + index.length[end]];
       r.fileSize = r.source.byteRange[1] - r.source.byteRange[0];
     }
-    await describeContent(r, file, row);
+    try {
+      await describeContent(r, file, row);
+    } catch (error) {
+      // One damaged resource must not keep the others from being listed.
+      onDamaged(file, index.offset[row], error);
+    }
   } else if (r.type === 'iccProfile') {
     // A stand-alone ICC profile file (T308): listed with its color space and description.
     const icc = parseIccProfile(await file.byteSource.read(0, file.size));
@@ -384,9 +393,11 @@ async function describeContent(r, file, row) {
     const fnc = childRows(index, row).find((c) => index.id[c] === FNC);
     if (fnc !== undefined) {
       const d = await fieldData(file, fnc);
+      // A damaged field too short for the pattern technology: nothing to say about the font.
+      if (d.length < 2) return;
       r.encoding = PATTERN_TECHNOLOGY[d[1]] ?? `X'${d[1].toString(16).toUpperCase().padStart(2, '0')}'`;
       if (PATTERN_FONT_TYPE[d[1]]) r.fontTypes = [PATTERN_FONT_TYPE[d[1]]];
-      if (d[1] === 0x05 && d[4] === 0) r.resolution = u(d, 6, 2) / 10;
+      if (d[1] === 0x05 && d[4] === 0 && d.length >= 8) r.resolution = u(d, 6, 2) / 10;
     }
     return;
   }

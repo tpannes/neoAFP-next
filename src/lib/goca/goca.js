@@ -497,6 +497,7 @@ export function runGoca(orders, ctx) {
   // First Graphics Data field of an area or image that is still open: its item is made by the
   // closing order (GEAR, GEIMG), but its orders and data lie in all fields from the opening one.
   let openedIn = null;
+  let openedAt = null;
   // Set Current Defaults (GDD): run first; the state they leave is the drawing default.
   const prelude = (ctx.defaults ?? []).filter((o) => o.code !== 'normalLineWidth');
   const normal = (ctx.defaults ?? []).findLast?.((o) => o.code === 'normalLineWidth');
@@ -515,7 +516,10 @@ export function runGoca(orders, ctx) {
       if (code === 0x5e) continue;
     }
     const made = items.length;
-    if (code === 0x68 || code === 0xd1 || code === 0x91) openedIn ??= field;
+    if (code === 0x68 || code === 0xd1 || code === 0x91) {
+      openedIn ??= field;
+      openedAt ??= order.pos;
+    }
     const given = (code & 0x40) !== 0 && code >= 0x80;
     // Move Type orders (a given start point, or Set Current Position) restart the dash sequence.
     if (given || code === 0x21) st.phase = 0;
@@ -764,14 +768,16 @@ export function runGoca(orders, ctx) {
         unknown.add(code);
     }
     // The Graphics Data fields an item comes from (marking a GAD on the page): from the field that
-    // opened its area or image (else its own) to the field of the order that completed it.
+    // opened its area or image (else its own) to the field of the order that completed it. The same
+    // for the positions of these orders in the joined data (AFP compare finds them by it).
     if (field !== undefined) {
       for (let i = made; i < items.length; i++) {
         items[i].dataField = field;
         items[i].dataFieldFrom = openedIn ?? field;
+        items[i].orders = [openedAt ?? order.pos, order.pos];
       }
     }
-    if (code === 0x60 || code === 0x93) openedIn = null;
+    if (code === 0x60 || code === 0x93) openedIn = openedAt = null;
   }
   if (capture) endCapture(); // EC-DE01: the segment ended inside a custom pattern definition
   for (const code of unknown) ctx.report(`GOCA order X'${code.toString(16).toUpperCase().padStart(2, '0')}'`);

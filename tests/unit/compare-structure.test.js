@@ -320,3 +320,35 @@ test('long triplets show the bytes that differ (Gemini F-08)', () => {
   const with40 = (v) => ({ decoded: true, parameters: [], triplets: [{ id: 0xfe, name: null, decoded: null, rawOnly: true, raw: raw(v) }], rawBytes: raw(v) });
   assert.deepEqual(compareFields(with40(1), with40(2)), [{ key: 'bytes', at: 40, left: '01', right: '02', name: "X'FE'" }]);
 });
+
+test('the name of a resource group (second reports on beta.7, GPT 04)', async () => {
+  const grouped = (name, logo) => bytes(group(ID.BRG, name, overlay('O1LOGO', line(500, logo))), doc1);
+  assert.deepEqual(brief(await compare(grouped('ABC', 'Logo'), grouped('XYZ', 'Logo'), [[1, 1]])), ['name changed BRG ABC']);
+  assert.deepEqual(brief(await compare(grouped('ABC', 'Logo'), grouped('XYZ', 'Lego'), [[1, 1]])), ['name changed BRG ABC', 'resource changed BMO O1LOGO']);
+  // A group only one file has shows by its resources.
+  assert.deepEqual(brief(await compare(doc1, grouped('ABC', 'Logo'), [[1, 1]])), ['resource added BMO O1LOGO']);
+});
+
+test('a NOP at another place in the text (second reports on beta.7, GPT 05)', async () => {
+  const [a, b] = [line(1000, 'One'), line(1400, 'Two')];
+  const file = (...fields) => documentOf('D', page('P', text(...fields)));
+  const [d, ...more] = await compare(file(ptx(a), nop('X'), ptx(b)), file(ptx(a), ptx(b), nop('X')), [[1, 1]]);
+  assert.equal(more.length, 0);
+  assert.deepEqual([d.kind, d.parts], ['nop', [{ key: 'position', left: String(a.length), right: String(a.length + b.length) }]]);
+  // Other cuts at the same place are encoding only; other text says nothing about the place.
+  assert.deepEqual(brief(await compare(file(ptx(a), nop('X'), ptx(b)), file(ptx(a.slice(0, 5)), ptx(a.slice(5)), nop('X'), ptx(b)), [[1, 1]])), ['encoding changed PTX']);
+  assert.deepEqual(brief(await compare(file(ptx(a), nop('X'), ptx(b)), file(ptx(line(1000, 'Three')), nop('X'), ptx(b)), [[1, 1]])), ['content changed PTX']);
+});
+
+test('fields of unknown types show their bytes (second reports on beta.7, GPT 06)', async () => {
+  const file = (...data) => documentOf('D', page('P', ...data.map((x) => field('D3EEFF', x))));
+  assert.deepEqual((await compare(file([1, 2]), file([1, 3]), [[1, 1]])).map((d) => d.parts), [[{ key: 'bytes', at: 1, left: '02', right: '03' }]]);
+  assert.equal((await compare(file([1, 2]), file([1], [2]), [[1, 1]])).some((d) => d.kind === 'encoding'), false);
+});
+
+test('chaining at other places names the control sequences (second reports on beta.7, GPT 08)', async () => {
+  const move = (type, n) => [4, type, 0, n];
+  const file = (first) => documentOf('D', page('P', text(ptx([0x2b, 0xd3], move(first ? 0xc7 : 0xc6, 1), first ? [] : [0x2b, 0xd3], move(first ? 0xd2 : 0xd3, 2), first ? [0x2b, 0xd3] : [], move(0xc6, 3)))));
+  const [d] = await compare(file(true), file(false), [[1, 1]]);
+  assert.deepEqual([d.kind, d.parts], ['encoding', [{ key: 'chainedAt', left: '1 AMI', right: '2 AMB' }]]);
+});

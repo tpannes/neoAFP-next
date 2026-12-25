@@ -17,6 +17,7 @@ import { listCodePages as catalog } from './codepages/index.js';
 import { ResourceCatalog } from './resources/resolver.js';
 import { FontManager, rasterGlyphs, fontBytesOf } from './render/fonts.js';
 import { renderPage, readEnvironment, renderContent, readObjectArea } from './render/page-renderer.js';
+import { markTestPrint } from './render/test-print.js';
 import { readDocument, readPage } from './modca/document-model.js';
 import { readFormDefinition } from './formdef/formdef.js';
 import { isSystemFile } from './io/system-files.js';
@@ -500,12 +501,14 @@ export class Workspace {
    * group's PMCid (X'FF' or none: all) and its PgFlgs bit 0 (X'80': no variable page data, a
    * blank page) and bit 1 (X'40': no PMC overlays). Only the first preprinted form overlay is
    * used. PMC overlays are page overlays: drawn at their offset in page units, turned about their
-   * origin by their rotation, marked `pmcOverlay` (they come from the form definition).
+   * origin by their rotation, marked `pmcOverlay` (they come from the form definition). The word
+   * "TEST" drawn from strokes is looked for in all of it and marked `testPrint`, so that the viewer
+   * can hide it.
    * @param {object} r Render context.
    * @param {object} file Document file record.
    * @param {number} pageNumber Page number.
    * @param {{textOnly?: boolean, withEdits?: boolean}} [options] `textOnly`: only the page text is
-   *   needed (see renderPage); the glyph runs are the same. `withEdits` (default): leave out
+   *   needed (see renderPage), a test print is not looked for; the glyph runs are the same. `withEdits` (default): leave out
    *   content pending changes delete or deactivate.
    * @returns {Promise<object>} Render model (text code page override applied).
    */
@@ -539,9 +542,23 @@ export class Workspace {
     const nUp = (sheet?.nUp ?? 1) > 1;
     const flags = nUp ? (placed?.flags ?? 0) : 0;
     if (flags & 0x80) page.items = [];
-    if (!map?.pmcs?.length || (flags & 0x40)) return page;
+    if (map?.pmcs?.length && !(flags & 0x40)) await this.#addPmcOverlays(r, page, map.pmcs, { sheet, side, placed, nUp, flags });
+    if (!textOnly) markTestPrint(page.items);
+    return page;
+  }
+
+  /**
+   * Adds the overlays that Page Modification Controls put on a page, see #renderPageAsPrinted.
+   * @param {object} r Render context.
+   * @param {object} page Render model of the page; the items of the overlays are added.
+   * @param {object[]} pmcs Page Modification Controls of the medium map.
+   * @param {{sheet: object, side: 'front'|'back', placed: object|null, nUp: boolean, flags: number}} o
+   *   Sheet, its side and the placement of the page on it, whether N-up is used, PgFlgs.
+   * @returns {Promise<void>} Resolves when added.
+   */
+  async #addPmcOverlays(r, page, pmcs, { sheet, side, placed, nUp, flags }) {
     const pmcId = nUp ? placed?.pmcId : null;
-    const chosen = pmcId !== null && pmcId !== undefined && pmcId !== 0xff ? map.pmcs.filter((p) => p.id === pmcId) : map.pmcs;
+    const chosen = pmcId !== null && pmcId !== undefined && pmcId !== 0xff ? pmcs.filter((p) => p.id === pmcId) : pmcs;
     let formUsed = false;
     const sideMediumPfo = (side === 'back' ? sheet?.back?.mediumPfo : sheet?.mediumPfo) ?? null;
     for (const ov of chosen.flatMap((p) => p.overlays)) {
@@ -563,7 +580,6 @@ export class Workspace {
       const dy = fromPartition ? ov.y - placed.groupOffset.y : ov.y;
       for (const item of drawn) page.items.push({ ...placeItem(item, { dx, dy, rotation: ov.rotation }), pmcOverlay: ov.name, ...(ov.form ? { blend: 'multiply' } : {}) });
     }
-    return page;
   }
 
   /**
@@ -1082,8 +1098,9 @@ export class Workspace {
    *   a page without text that counts (its signature is made from the drawn page).
    */
   async getCompareSignature(documentId, pageNumber, options = {}) {
-    const words = wordsOutside(pageWords(await this.getRenderModel(documentId, pageNumber)), options.areas ?? []);
-    return words.length ? wordSignature(words.map((w) => w.text)) : null;
+    const model = await this.getRenderModel(documentId, pageNumber);
+    const words = wordsOutside(pageWords(model), options.areas ?? []);
+    return words.length ? { ...wordSignature(words.map((w) => w.text)), size: [model.widthUnits, model.heightUnits] } : null;
   }
 
   /**
@@ -1105,9 +1122,22 @@ export class Workspace {
       const file = this.#document(id);
       // A page that cannot be drawn is compared with all its fields.
       const testPrint = (page) => this.getRenderModel(id, page).then((m) => testPrintMarks(file, m.items), () => null);
-      return { file, tle, nop, testPrint };
+      const resourceTestPrint = (row) => this.#drawResource(file, row).then((items) => testPrintMarks(file, items), () => null);
+      return { file, tle, nop, testPrint, resourceTestPrint };
     });
     return compareStructureStep(...sides, what);
+  }
+
+  /**
+   * Draws an overlay or page segment of a file on its own, with its test print marked.
+   * @param {object} file File record.
+   * @param {number} row Row of its Begin field (BMO, BPS).
+   * @returns {Promise<object[]>} Render items.
+   */
+  async #drawResource(file, row) {
+    const items = await renderContent(await this.#renderContext(file), file, row, await readEnvironment(file, row), { x: 0, y: 0 });
+    markTestPrint(items);
+    return items;
   }
 
   /**
@@ -2562,8 +2592,11 @@ export class Workspace {
    */
   async #resourceRecords() {
     const getFile = (id) => this.getFileRecord(id);
+    const onDamaged = (file, offset, error) => this.diagnostics.add({
+      severity: 'warning', code: 'decodeFailed', fileId: file.id, offset, params: { file: file.path, reason: String(error?.message ?? error) },
+    });
     const records = await Promise.all(this.catalog.list().map((entry) => {
-      if (!this.resourceRecords.has(entry.id)) this.resourceRecords.set(entry.id, describeResource(entry, getFile));
+      if (!this.resourceRecords.has(entry.id)) this.resourceRecords.set(entry.id, describeResource(entry, getFile, onDamaged));
       return this.resourceRecords.get(entry.id);
     }));
     linkDuplicates(records);

@@ -21,7 +21,7 @@ const MAX_IMAGE_LENGTH = 6e7;
  * @param {import('../compare/compare-run.js').CompareRun} o.run Page comparison.
  * @param {import('../compare/structure-run.js').StructureRun} o.structureRun Structure comparison.
  * @param {{left: object, right: object}} o.files Files (listDocuments).
- * @param {() => string|null} o.template Hands the present areas to the page comparison and returns the
+ * @param {() => string|null} o.template Hands the present areas and tolerance to the page comparison and returns the
  *   name of their template.
  * @returns {Promise<boolean>} True when saved.
  */
@@ -47,8 +47,11 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
     // window can change the areas or the template meanwhile: then once more. From the last look at
     // them to the numbers taken for the report nothing can come between.
     const stopped = () => shownError(t('compare.report.stopped'));
+    const sameFiles = () => run.left?.id === files.left.id && run.right?.id === files.right.id;
     let name = template();
+    if (!sameFiles()) throw stopped();
     for (let compared = null; !run.matched || (values.structure && compared !== run.pairs); name = template()) {
+      if (!sameFiles()) throw stopped();
       if (!run.matched) {
         await run.whenMatched(() => {
           status.textContent = t('compare.matching', { done: run.pagesRead, count: files.left.pageCount + files.right.pageCount });
@@ -65,10 +68,12 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
       if (structureRun.finished) compared = pairs;
       else if (run.matched && pairs === run.pairs) throw stopped();
     }
+    // The files can have been closed or exchanged meanwhile.
+    if (!sameFiles()) throw stopped();
     // The page comparison may go on: the report shows it as it is now.
     const comparison = {
       files, template: name, tolerance: run.tolerance, areas: run.areas,
-      pairs: run.pairs, unaligned: run.unaligned, results: [...run.results], counts: run.counts(),
+      pairs: run.pairs, unaligned: run.unaligned, unread: run.unread, results: [...run.results], counts: run.counts(),
       structure: values.structure ? { sections: structureRun.sections, failed: structureRun.failed } : null,
     };
     const isHtml = values.format === 'html';

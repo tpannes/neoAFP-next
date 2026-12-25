@@ -3,7 +3,9 @@
  * lines and filled polygons; letters outlined or solid) so the viewer can hide it.
  *
  * How it works, independent of position, size and stroke width:
- * 1. Every rule and every straight path segment becomes a stroke.
+ * 1. Every rule and every straight path segment becomes a stroke. Strokes are looked at apart by
+ *    where they come from, kind, width and color, so that a line of the page that crosses the word
+ *    is no part of it; only without a word by where they come from and color alone.
  * 2. Touching strokes are joined into connected shapes (candidate letters).
  * 3. Each shape is drawn into a small grid scaled to its own size; areas enclosed by an outline
  *    are filled, so outlined and solid letters look the same.
@@ -14,7 +16,9 @@
  *    the word. The letters always run in the reading direction of the page (left to right,
  *    upright), so only this direction is checked.
  *
- * Only the complete word counts; single letters or other words are left alone.
+ * Only the complete word counts; single letters, other words and longer ones ("TESTE") are left
+ * alone. A line of the page of the same kind, width and color that touches a letter cannot be told
+ * from it: then the word is not found.
  */
 
 const MAX_STROKES = 20000;
@@ -262,54 +266,103 @@ function letter(shape, b) {
 }
 
 /**
- * Finds the strokes that draw the word "TEST" on a page.
+ * Where an item comes from (the page itself, or an included overlay or segment) and its color.
+ * @param {object} it Render model item.
+ * @returns {string} Key.
+ */
+const colorKey = (it) => [it.pmcOverlay, it.via?.[0]?.row, it.color ?? it.stroke, it.fill].join('|');
+
+/**
+ * Like colorKey, with the kind and width of the strokes.
+ * @param {object} it Render model item.
+ * @returns {string} Key.
+ */
+const styleKey = (it) => [colorKey(it), it.type, Math.round(Math.abs(it.thickness ?? it.lineWidth ?? 0))].join('|');
+
+/**
+ * Finds the items that draw the word "TEST" on a page.
  * @param {object[]} items Render model items (rules, paths and others; others are ignored).
  * @returns {Set<number>} Indexes of the items that belong to the word (empty if there is none).
  */
 export function findTestPrint(items) {
-  const found = new Set();
   const list = strokes(items ?? []);
-  if (list.length < 8 || list.length > MAX_STROKES) return found;
+  let before = 0;
+  for (const key of [styleKey, colorKey]) {
+    const groups = new Map();
+    for (const s of list) {
+      const k = key(items[s.item]);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(s);
+    }
+    // The same groups again give nothing new.
+    if (groups.size === before) break;
+    before = groups.size;
+    const found = new Set([...groups.values()].flatMap(wordItems));
+    if (found.size) return found;
+  }
+  return new Set();
+}
+
+/**
+ * Finds the word among strokes.
+ * @param {object[]} list Strokes.
+ * @returns {number[]} Indexes of the items that belong to the word.
+ */
+function wordItems(list) {
+  if (list.length < 8 || list.length > MAX_STROKES) return [];
   // A letter has at least two strokes; a single line can be neither T, E nor S.
   const groups = shapes(list).filter((g) => g.length >= 2 && g.length <= MAX_LETTER_STROKES)
     .map((g) => {
       const b = bounds(g);
-      return { g, w: b.maxX - b.minX, h: b.maxY - b.minY };
+      return { g, b, w: b.maxX - b.minX, h: b.maxY - b.minY, cy: (b.minY + b.maxY) / 2 };
     });
-  if (groups.length < 4) return found;
+  if (groups.length < 4) return [];
   // Cheap checks before drawing a shape: letter proportions, and at least three other shapes of
   // about the same height (the rest of the word).
   const fit = groups.filter((x) => x.h > 0 && x.w <= 2 * x.h && x.h <= 5 * x.w);
   const heights = fit.map((x) => x.h).sort((a, b) => a - b);
   const similar = (h) => heights.filter((x) => x >= h * 0.75 && x <= h * 1.25).length;
   const letters = [];
-  for (const { g } of fit.filter((x) => similar(x.h) >= 4)) {
-    const b = bounds(g);
-    const name = letter(g, b);
-    if (name) letters.push({ name, b, g, h: b.maxY - b.minY, cy: (b.minY + b.maxY) / 2 });
+  for (const x of fit.filter((f) => similar(f.h) >= 4)) {
+    const name = letter(x.g, x.b);
+    if (name) letters.push({ name, ...x });
   }
   // Every T starts a possible word; the next letter is the nearest letter of similar height on
   // the same line to its right, which must be the expected one.
   const words = [];
   for (const first of letters.filter((l) => l.name === 'T')) {
     const word = [first];
+    const inLine = (l) => !word.includes(l) && Math.abs(l.cy - first.cy) <= 0.3 * first.h && Math.abs(l.h - first.h) <= 0.25 * first.h;
+    const gaps = [];
     for (let k = 1; k < WORD.length; k++) {
       const prev = word.at(-1);
       const gap = (l) => l.b.minX - prev.b.maxX;
       const next = letters
-        .filter((l) => !word.includes(l) && l.b.minX > prev.b.minX && Math.abs(l.cy - first.cy) <= 0.3 * first.h
-          && Math.abs(l.h - first.h) <= 0.25 * first.h && gap(l) <= first.h && gap(l) >= -0.1 * first.h)
+        .filter((l) => inLine(l) && l.b.minX > prev.b.minX && gap(l) <= first.h && gap(l) >= -0.1 * first.h)
         .sort((a, b) => a.b.minX - b.b.minX)[0];
       if (!next || next.name !== WORD[k]) break;
+      gaps.push(gap(next));
       word.push(next);
     }
-    if (word.length === WORD.length) words.push(word);
+    if (word.length < WORD.length) continue;
+    // A letter right before or after it, whatever it is: another, longer word.
+    const near = Math.max(0.25 * first.h, 2 * Math.max(...gaps));
+    const longer = fit.some((l) => inLine(l) && [first.b.minX - l.b.maxX, l.b.minX - word.at(-1).b.maxX].some((d) => d >= -0.1 * first.h && d <= near));
+    if (!longer) words.push(word);
   }
-  if (!words.length) return found;
+  if (!words.length) return [];
   // Items whose strokes all belong to a word.
   const inWord = new Set(words.flat().flatMap((l) => l.g));
   const partly = new Set();
   for (const s of list) if (!inWord.has(s)) partly.add(s.item);
-  for (const s of inWord) if (!partly.has(s.item)) found.add(s.item);
-  return found;
+  return [...new Set([...inWord].map((s) => s.item).filter((i) => !partly.has(i)))];
+}
+
+/**
+ * Marks the items that draw the word "TEST" with `testPrint`.
+ * @param {object[]} items Render model items of a page or resource (changed).
+ * @returns {void}
+ */
+export function markTestPrint(items) {
+  for (const i of findTestPrint(items)) items[i].testPrint = true;
 }

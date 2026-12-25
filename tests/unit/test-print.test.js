@@ -104,3 +104,24 @@ test('only the complete word: partial words, other words and plain content are k
   assert.deepEqual(found(pageContent()), []);
   assert.deepEqual(found([]), []);
 });
+
+test('a line of the page that crosses the word does not hide it, and stays (check of beta.8)', () => {
+  const word = rules(REFERENCE, { dx: 5000, dy: 700 });
+  const crossing = { ...rules([[1000, 1200, 10000, 1200]], { thickness: 8 })[0] };
+  assert.deepEqual(found([crossing, ...word]), range(1, 40));
+  assert.deepEqual(found([...word, { ...crossing, thickness: 22, color: '#FF0000' }]), range(0, 40), 'same width, another color');
+  assert.deepEqual(found([...word, { ...crossing, thickness: 22, via: [{ fileId: 'f', row: 3 }] }]), range(0, 40), 'from an overlay');
+});
+
+test('a word drawn with lines of different widths is found', () => {
+  const mixed = rules(REFERENCE, { dx: 5000, dy: 700 }).map((r, i) => (i % 2 ? { ...r, thickness: 26 } : r));
+  assert.deepEqual(found(mixed), range(0, 40));
+});
+
+test('longer words that hold TEST are left alone (check of beta.8)', () => {
+  const E = REFERENCE.slice(8, 20);
+  const at = (lines, dx) => lines.map(([a, b, c, d]) => [a + dx, b, c + dx, d]);
+  assert.deepEqual(found(rules([...REFERENCE, ...at(E, 2592)])), [], 'TESTE');
+  assert.deepEqual(found(rules([...REFERENCE, ...at(E, -1782)])), [], 'ETEST');
+  assert.deepEqual(found(rules([...REFERENCE, ...at(REFERENCE, 6000)])), range(0, 80), 'twice, apart');
+});

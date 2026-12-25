@@ -158,6 +158,7 @@ export class CompareView extends HTMLElement {
       files: { left: this.files.find((f) => f.id === this.leftId), right: this.files.find((f) => f.id === this.rightId) },
       template: () => {
         this.#applyAreas();
+        this.#applyTolerance();
         return this.store.active?.name ?? null;
       },
     }));
@@ -333,7 +334,9 @@ export class CompareView extends HTMLElement {
     const file = (id) => this.files.find((f) => f.id === id);
     const notes = truncatedNotes(t, currentLanguage(), { left: file(this.leftId), right: file(this.rightId) }).map((n) => n.before + n.name + n.after);
     this.unaligned = this.run.unaligned;
+    this.unread = this.run.unread;
     if (this.unaligned) notes.push(t('compare.unaligned'));
+    if (this.unread) notes.push(t('compare.unread', { count: this.unread }));
     this.damaged.replaceChildren(...notes.map((text) => el('p', { className: 'compare-note' }, icon('warning'), text)));
   }
 
@@ -391,7 +394,7 @@ export class CompareView extends HTMLElement {
     }
     this.upButton.disabled = run.nextDifference(-1) < 0;
     this.downButton.disabled = run.nextDifference(1) < 0;
-    if (this.unaligned !== run.unaligned) this.#showDamaged();
+    if (this.unaligned !== run.unaligned || this.unread !== run.unread) this.#showDamaged();
     this.#showSummary();
     this.#compareStructure();
   }
@@ -608,16 +611,21 @@ export class CompareView extends HTMLElement {
 
   /** The slider moved: shows the value at once and compares again when it rests. */
   #onSlider() {
-    const mm = Number(this.slider.value);
     this.#showTolerance();
     clearTimeout(this.sliderTimer);
-    this.sliderTimer = setTimeout(() => {
-      savePrefs({ compareTolerance: mm });
-      this.finished = false;
-      this.run.setTolerance(mm);
-      this.pages.refreshOverlay();
-      if (this.app.activeScreen === 'compare') this.run.start();
-    }, SLIDER_DELAY);
+    this.sliderTimer = setTimeout(() => this.#applyTolerance(), SLIDER_DELAY);
+  }
+
+  /** Hands the value of the slider to the page comparison if it changed. */
+  #applyTolerance() {
+    clearTimeout(this.sliderTimer);
+    const mm = Number(this.slider.value);
+    if (mm === this.run.tolerance) return;
+    savePrefs({ compareTolerance: mm });
+    this.finished = false;
+    this.run.setTolerance(mm);
+    this.pages.refreshOverlay();
+    if (this.app.activeScreen === 'compare') this.run.start();
   }
 
   /** Fills the list of templates. */

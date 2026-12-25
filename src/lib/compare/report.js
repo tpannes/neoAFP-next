@@ -30,6 +30,7 @@ export const MAX_IMAGE_PAGES = 50;
  * @property {import('./areas.js').Area[]} areas Areas left out.
  * @property {{left: number, right: number}[]} pairs Page pairs.
  * @property {boolean} [unaligned] Whether some pages could only be paired in order.
+ * @property {number} [unread] Pages that could not be read for the pairing.
  * @property {object[]} results Result per pair (CompareRun).
  * @property {{total: number, done: number, different: number, failed: number}} counts Numbers.
  * @property {{sections: object[], failed: number}|null} structure Structure comparison, null if left out.
@@ -75,10 +76,13 @@ export function reportModel(c, { t, language, version, created }) {
   if (done < total) out.push({ type: 'text', warning: true, text: t('compare.report.incomplete', { missing: total - done, count: total }) });
   for (const { before, name, after } of truncatedNotes(t, language, c.files)) out.push({ type: 'text', warning: true, text: [before, { value: name }, after] });
   if (c.unaligned) out.push({ type: 'text', warning: true, text: t('compare.unaligned') });
+  if (c.unread) out.push({ type: 'text', warning: true, text: t('compare.unread', { count: c.unread }) });
   table(['', ...sides], [
     [t('compare.report.file'), { value: left.name }, { value: right.name }],
     [t('compare.report.size'), ...[left, right].map((f) => t('compare.structure.size', { count: f.size }))],
     [t('compare.report.pageCount'), ...[left, right].map((f) => new Intl.NumberFormat(language).format(f.pageCount))],
+    // The word is looked for in what both files draw: how often it was found tells whether it was recognized.
+    [t('compare.report.testPrintPages'), ...['left', 'right'].map((side) => new Intl.NumberFormat(language).format(c.results.filter((r) => r.testPrint?.[side]).length))],
   ]);
 
   heading(2, t('compare.report.settings'));
