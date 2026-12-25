@@ -4,7 +4,7 @@
  */
 
 import { t } from '../i18n/i18n.js';
-import { pairName } from '../../lib/compare/labels.js';
+import { pairName, wordMarks } from '../../lib/compare/labels.js';
 
 /** Resolution, and longest side in pixels for large pages. */
 const DPI = 96;
@@ -38,8 +38,8 @@ function drawMarks(ctx, { side, result, areas, scale }) {
     ctx.stroke();
     ctx.restore();
   }
-  // The same marks as on the screen: words are framed when the image does not show the change.
-  const boxes = [...result.boxes, ...(result.reasons.includes('image') ? [] : result.words.flatMap((w) => w[side]))];
+  // The same marks as on the screen.
+  const boxes = [...result.boxes, ...wordMarks(result, [side]).flat()];
   ctx.strokeStyle = MARK;
   ctx.lineWidth = 2;
   for (const b of boxes) ctx.strokeRect(b.x * width - 2, b.y * height - 2, b.w * width + 4, b.h * height + 4);

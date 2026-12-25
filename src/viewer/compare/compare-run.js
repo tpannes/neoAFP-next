@@ -14,8 +14,8 @@ import { COMPARE_DPI, toleranceRadius } from '../../lib/compare/image-compare.js
 const UNITS_PER_MM = 1440 / 25.4;
 /** Pairs worked on at the same time: one is drawn while another one is compared. */
 const LANES = 2;
-/** Page sizes closer than this (page units, about 0.02 mm) are equal: rounding of the units of measure. */
-const SAME_SIZE = 1;
+/** Page sizes closer than this (page units) are equal: rounding errors of the conversion only. */
+const SAME_SIZE = 0.01;
 
 /**
  * @typedef {object} PairResult
@@ -28,6 +28,14 @@ const SAME_SIZE = 1;
  *   result holds at every tolerance and with any areas.
  * @property {boolean} substituted Drawn with a substitute font or without a missing resource.
  */
+
+/**
+ * Whether two pages have the same words in the same order at the same places.
+ * @param {object[]} a Words on the left.
+ * @param {object[]} b Words on the right.
+ * @returns {boolean} True when no tolerance and no area can make a difference.
+ */
+const sameWords = (a, b) => a.length === b.length && a.every((w, i) => w.text === b[i].text && w.box.every((v, k) => v === b[i].box[k]));
 
 /**
  * The comparison.
@@ -157,6 +165,28 @@ export class CompareRun extends EventTarget {
     return areasOfPage(areas, pair.left ? this.firstPages.left.has(pair.left) : this.firstPages.right.has(pair.right));
   }
 
+  /**
+   * Waits until the pages are paired with the present settings, for a report.
+   * @param {() => void} onStep Called while pages are read.
+   * @param {() => boolean} cancelled Whether nobody waits any more.
+   * @returns {Promise<void>} Resolves when paired or cancelled.
+   */
+  async whenMatched(onStep, cancelled) {
+    if (this.matched) return;
+    this.start();
+    await new Promise((resolve) => {
+      const step = () => {
+        if (!this.matched && !cancelled()) {
+          onStep();
+          return;
+        }
+        this.removeEventListener('change', step);
+        resolve();
+      };
+      this.addEventListener('change', step);
+    });
+  }
+
   /** Stops the work; start() goes on where it stopped. */
   pause() {
     this.generation++;
@@ -280,7 +310,7 @@ export class CompareRun extends EventTarget {
     if (image.changed) reasons.push('image');
     if (words.length) reasons.push('words');
     const substituted = [a, b].some((p) => p.model.items.some((item) => item.type === 'placeholder' || item.font?.kind === 'substitute'));
-    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && !words.length && (!areas.length || !compareWords(a.words, b.words, wordOptions).length), substituted };
+    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && sameWords(a.words, b.words), substituted };
   }
 
   /**
@@ -356,10 +386,12 @@ export class CompareRun extends EventTarget {
   /**
    * Counts the pairs by state.
    * @returns {{total: number, done: number, different: number, failed: number}} Numbers; `different`
-   *   includes pages of one file only, but not failed pairs.
+   *   includes pages of one file only, but not failed pairs. Nothing is done before the pages are
+   *   paired: results kept from other settings may belong to pairs that will not stay.
    */
   counts() {
     const n = { total: this.results.length, done: 0, different: 0, failed: 0 };
+    if (!this.matched) return n;
     for (const { state } of this.results) {
       if (state !== 'waiting') n.done++;
       if (state === 'failed') n.failed++;

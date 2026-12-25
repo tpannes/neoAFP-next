@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "文本",
     "compare.structure.part.content": "数据不同",
     "compare.structure.part.fields": "字段数",
+    "compare.structure.part.fieldLengths": "字段长度（字节）",
     "compare.structure.part.chaining": "链接的控制序列",
     "compare.structure.show.left": "在结构视图中显示左侧",
     "compare.structure.show.right": "在结构视图中显示右侧",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "其他更改：{count}",
     "compare.wordsOnly": "字词不同，但在此精度下页面图像上看不出来。",
     "compare.imageOnly": "差异仅在图像中，字词相同。",
+    "compare.truncated": "{name} 被截断或已损坏。仅比较了到字节 {offset} 为止的可读部分。",
+    "compare.report.substituted": "使用替代字体或缺少资源、因而可能造成或掩盖差异的页面：{count}。",
     "compare.substituted": "此页使用了替代字体或缺少资源。这可能造成或掩盖差异。"
   }
 }

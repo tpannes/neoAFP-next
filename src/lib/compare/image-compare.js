@@ -14,7 +14,7 @@
  * Boxes and overlay are taken over from neoPCL (same author and license).
  */
 
-/** Difference of a color channel from which a pixel counts as changed. */
+/** With a radius: difference of a color channel up to which a pixel is no change. At radius 0 there is none. */
 const TOLERANCE = 8;
 /** With a radius: marked pixels in the 3 × 3 surroundings from which a pixel counts. The blur spreads
  * a missing mark of one pixel over nine; fewer come from text that moved against a line below it. */
@@ -63,10 +63,14 @@ export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } =
   let x1 = -1;
   let y1 = -1;
   let changed = 0;
+  let identical = true;
+  const limit = radius > 0 ? TOLERANCE : 0;
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i++) {
       const p = i * 4;
-      if (Math.abs(pa[p] - pb[p]) <= TOLERANCE && Math.abs(pa[p + 1] - pb[p + 1]) <= TOLERANCE && Math.abs(pa[p + 2] - pb[p + 2]) <= TOLERANCE) continue;
+      if (pa[p] === pb[p] && pa[p + 1] === pb[p + 1] && pa[p + 2] === pb[p + 2]) continue;
+      identical = false;
+      if (Math.abs(pa[p] - pb[p]) <= limit && Math.abs(pa[p + 1] - pb[p + 1]) <= limit && Math.abs(pa[p + 2] - pb[p + 2]) <= limit) continue;
       mask[i] = 1;
       changed++;
       if (x < x0) x0 = x;
@@ -75,12 +79,9 @@ export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } =
       if (y > y1) y1 = y;
     }
   }
-  const identical = !changed;
-  if (changed && skip.length) changed = clearRects(mask, width, height, skip, 0);
+  if (changed && skip.length) changed = clearRects(mask, width, height, skip);
   if (changed && radius > 0) {
-    changed = dropShifted(pa, pb, mask, { width, height, radius, x0, y0, x1, y1 });
-    // The blur carries what differs in an area one pixel beyond its edge.
-    if (changed && skip.length) changed = clearRects(mask, width, height, skip, 1);
+    changed = dropShifted(pa, pb, mask, { width, height, radius, x0, y0, x1, y1, skip });
   }
   const out = { width, height, identical, changed, boxes: changed ? maskBoxes(mask, width, height) : [] };
   if (overlay) out.overlay = drawOverlay(pa, pb, mask);
@@ -93,18 +94,31 @@ export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } =
  * @param {number} width Frame width.
  * @param {number} height Frame height.
  * @param {{x0: number, y0: number, x1: number, y1: number}[]} rects Rectangles (x1 and y1 excluded).
- * @param {number} margin Pixels added on every side.
  * @returns {number} Pixels that still count as changed.
  */
-function clearRects(mask, width, height, rects, margin) {
-  for (const r of rects) {
-    const x0 = Math.min(width, Math.max(0, r.x0 - margin));
-    const x1 = Math.min(width, r.x1 + margin);
-    for (let y = Math.max(0, r.y0 - margin); y < Math.min(height, r.y1 + margin); y++) mask.fill(0, y * width + x0, y * width + x1);
-  }
+function clearRects(mask, width, height, rects) {
+  fillRects(mask, width, height, rects, 0);
   let changed = 0;
   for (let i = 0; i < mask.length; i++) changed += mask[i];
   return changed;
+}
+
+/**
+ * Fills rectangles with a value.
+ * @param {Uint8Array|Uint8ClampedArray} values Values, row by row; changed.
+ * @param {number} width Values per row.
+ * @param {number} height Rows.
+ * @param {{x0: number, y0: number, x1: number, y1: number}[]} rects Rectangles (x1 and y1 excluded).
+ * @param {number} value Value.
+ * @param {number} [size] Array elements per value (4 for RGBA pixels).
+ * @returns {void}
+ */
+function fillRects(values, width, height, rects, value, size = 1) {
+  for (const r of rects) {
+    const x0 = Math.min(width, Math.max(0, r.x0));
+    const x1 = Math.max(x0, Math.min(width, r.x1));
+    for (let y = Math.max(0, r.y0); y < Math.min(height, r.y1); y++) values.fill(value, (y * width + x0) * size, (y * width + x1) * size);
+  }
 }
 
 /**
@@ -125,11 +139,14 @@ function framed(image, width, height) {
 
 /**
  * Keeps only those changed pixels that have no counterpart within the radius on the other page.
+ * What lies in a rectangle that does not count is no counterpart either, and its contrast does
+ * not make the test around it more tolerant.
  * @param {Uint8ClampedArray} pa Left page on the frame.
  * @param {Uint8ClampedArray} pb Right page on the frame.
  * @param {Uint8Array} mask Changed pixels; rewritten.
- * @param {{width: number, height: number, radius: number, x0: number, y0: number, x1: number, y1: number}} o
- *   Frame, radius and the rectangle around the changed pixels.
+ * @param {{width: number, height: number, radius: number, x0: number, y0: number, x1: number, y1: number,
+ *   skip: {x0: number, y0: number, x1: number, y1: number}[]}} o
+ *   Frame, radius, the rectangle around the changed pixels and the rectangles that do not count.
  * @returns {number} Pixels that still count as changed.
  */
 function dropShifted(pa, pb, mask, o) {
@@ -145,14 +162,26 @@ function dropShifted(pa, pb, mask, o) {
   const w = Math.min(width - 1, right + radius) - px + 1;
   const h = Math.min(height - 1, bottom + radius) - py + 1;
   const part = { width, x: px, y: py, w, h, frameHeight: height };
+  const skip = o.skip.map((r) => ({ x0: r.x0 - px, y0: r.y0 - py, x1: r.x1 - px, y1: r.y1 - py }));
+  if (skip.length) {
+    // White on both sides, so that the blur carries nothing out of the rectangles.
+    [pa, pb] = [pa, pb].map((p) => {
+      const copy = p.slice();
+      fillRects(copy, width, height, o.skip, 255, 4);
+      return copy;
+    });
+  }
   const keep = new Uint8Array(w * h);
   const channels = isGray(pa, part) && isGray(pb, part) ? [0] : [0, 1, 2];
   for (const c of channels) {
     const va = blurred(pa, c, part);
     const vb = blurred(pb, c, part);
+    // The rectangles have no say in the smallest and largest values.
+    for (const v of [va, vb]) fillRects(v, w, h, skip, 255);
     const lowA = extremes(va, w, h, radius, false);
-    const highA = extremes(va, w, h, radius, true);
     const lowB = extremes(vb, w, h, radius, false);
+    for (const v of [va, vb]) fillRects(v, w, h, skip, 0);
+    const highA = extremes(va, w, h, radius, true);
     const highB = extremes(vb, w, h, radius, true);
     for (let y = top - py; y <= bottom - py; y++) {
       for (let i = y * w + left - px, end = y * w + right - px; i <= end; i++) {
@@ -163,6 +192,7 @@ function dropShifted(pa, pb, mask, o) {
       }
     }
   }
+  fillRects(keep, w, h, skip, 0);
   mask.fill(0);
   let changed = 0;
   for (let y = 0; y < h; y++) {

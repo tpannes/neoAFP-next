@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "Texte",
     "compare.structure.part.content": "Données différentes",
     "compare.structure.part.fields": "Nombre de champs",
+    "compare.structure.part.fieldLengths": "Longueur des champs en octets",
     "compare.structure.part.chaining": "Séquences de contrôle chaînées",
     "compare.structure.show.left": "Afficher la gauche dans la vue de la structure",
     "compare.structure.show.right": "Afficher la droite dans la vue de la structure",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "Autres modifications : {count}",
     "compare.wordsOnly": "Les mots diffèrent, mais l’image de la page ne le montre pas avec cette précision.",
     "compare.imageOnly": "Les différences ne concernent que l’image ; les mots sont identiques.",
+    "compare.truncated": "{name} est tronqué ou endommagé. Seule la partie lisible jusqu’à l’octet {offset} a été comparée.",
+    "compare.report.substituted": "Pages avec des polices de substitution ou des ressources manquantes, ce qui peut provoquer ou masquer des différences : {count}.",
     "compare.substituted": "Cette page utilise des polices de substitution ou il lui manque des ressources. Cela peut provoquer ou masquer des différences."
   }
 }

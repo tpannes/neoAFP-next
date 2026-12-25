@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "Text",
     "compare.structure.part.content": "Daten verschieden",
     "compare.structure.part.fields": "Anzahl der Felder",
+    "compare.structure.part.fieldLengths": "Länge der Felder in Byte",
     "compare.structure.part.chaining": "Verkettete Steuersequenzen",
     "compare.structure.show.left": "Links in der Strukturansicht zeigen",
     "compare.structure.show.right": "Rechts in der Strukturansicht zeigen",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "Weitere Änderungen: {count}",
     "compare.wordsOnly": "Die Wörter weichen ab, im Bild der Seite ist das bei dieser Genauigkeit aber nicht zu sehen.",
     "compare.imageOnly": "Die Abweichungen liegen nur im Bild, die Wörter sind gleich.",
+    "compare.truncated": "{name} ist abgeschnitten oder beschädigt. Verglichen wurde nur der lesbare Teil bis Byte {offset}.",
+    "compare.report.substituted": "Seiten mit Ersatzschriften oder fehlenden Ressourcen, die Abweichungen verursachen oder verdecken können: {count}.",
     "compare.substituted": "Auf dieser Seite werden Ersatzschriften verwendet oder es fehlen Ressourcen. Das kann Abweichungen verursachen oder verdecken."
   }
 }

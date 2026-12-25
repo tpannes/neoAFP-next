@@ -4257,6 +4257,13 @@ compare-view.compare-view {
   flex-wrap: wrap;
 }
 
+.compare-damaged p {
+  display: flex;
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--text);
+}
+
 .compare-tolerance {
   display: inline-flex;
   align-items: center;

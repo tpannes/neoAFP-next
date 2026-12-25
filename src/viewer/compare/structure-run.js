@@ -80,7 +80,36 @@ export class StructureRun extends EventTarget {
   /** Stops after the step at work; start() goes on where it stopped. */
   pause() {
     this.generation = (this.generation ?? 0) + 1;
+    const stopped = this.running;
     this.running = false;
+    if (stopped) this.dispatchEvent(new Event('change'));
+  }
+
+  /**
+   * Compares the structure to the end, for a report.
+   * @param {{left: number, right: number}[]} pairs Page pairs.
+   * @param {() => void} onStep Called after every step.
+   * @param {() => boolean} cancelled Whether the result is no longer wanted: work that began here is
+   *   then stopped after the step at work, work that ran before goes on.
+   * @returns {Promise<void>} Resolves when finished, stopped or cancelled (see `finished`).
+   */
+  finish(pairs, onStep, cancelled) {
+    this.setPairs(pairs);
+    if (this.finished) return Promise.resolve();
+    const mine = !this.running;
+    return new Promise((resolve) => {
+      const step = () => {
+        if (!this.finished && this.running && !cancelled()) {
+          onStep();
+          return;
+        }
+        this.removeEventListener('change', step);
+        if (mine && this.running && !this.finished) this.pause();
+        resolve();
+      };
+      this.addEventListener('change', step);
+      this.start();
+    });
   }
 
   /** Whether everything is compared. */

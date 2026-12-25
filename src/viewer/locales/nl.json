@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "Tekst",
     "compare.structure.part.content": "Gegevens verschillen",
     "compare.structure.part.fields": "Aantal velden",
+    "compare.structure.part.fieldLengths": "Lengte van de velden in bytes",
     "compare.structure.part.chaining": "Geketende besturingssequenties",
     "compare.structure.show.left": "Links tonen in de structuurweergave",
     "compare.structure.show.right": "Rechts tonen in de structuurweergave",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "Meer wijzigingen: {count}",
     "compare.wordsOnly": "De woorden verschillen, maar bij deze nauwkeurigheid is dat in het beeld van de pagina niet te zien.",
     "compare.imageOnly": "De verschillen zitten alleen in het beeld; de woorden zijn gelijk.",
+    "compare.truncated": "{name} is afgebroken of beschadigd. Alleen het leesbare deel tot byte {offset} is vergeleken.",
+    "compare.report.substituted": "Pagina’s met vervangende lettertypen of ontbrekende resources, die verschillen kunnen veroorzaken of verbergen: {count}.",
     "compare.substituted": "Op deze pagina worden vervangende lettertypen gebruikt of ontbreken resources. Dat kan verschillen veroorzaken of verbergen."
   }
 }

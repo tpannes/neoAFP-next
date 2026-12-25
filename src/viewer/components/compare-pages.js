@@ -7,6 +7,7 @@
  */
 
 import { t } from '../i18n/i18n.js';
+import { wordMarks } from '../../lib/compare/labels.js';
 
 /** Page units per CSS pixel at 100 %. */
 const UNITS_PER_CSS = 1440 / 96;
@@ -122,11 +123,11 @@ export class ComparePages extends HTMLElement {
         return f;
       };
       for (const box of result.boxes) frame(box, 'image');
-      result.words.forEach((change, i) => {
-        // Words are framed when the image does not show the change, or when chosen in the list.
-        if (i !== focus && result.reasons.includes('image')) return;
-        const boxes = [...(side === 'right' ? [] : change.left), ...(side === 'left' ? [] : change.right)];
-        for (const box of boxes) frame(box, i === focus ? 'focus' : 'words');
+      // Words are framed where the image does not show the change, or when chosen in the list.
+      const sides = side === 'overlay' ? ['left', 'right'] : [side];
+      wordMarks(result, sides).forEach((boxes, i) => {
+        if (i === focus) for (const box of sides.flatMap((s) => result.words[i][s])) frame(box, 'focus');
+        else for (const box of boxes) frame(box, 'words');
       });
     }
   }

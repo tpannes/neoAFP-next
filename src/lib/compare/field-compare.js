@@ -134,5 +134,6 @@ export function compareFields(left, right, { isBegin = false, skipTriplets = new
     }
     for (const t of q) add([{ name: title(t), left: null, right: hexPairs(t.raw) }], t);
   }
-  return parts.length ? parts : compareBytes(left.rawBytes, right.rawBytes);
+  // The bytes would show the triplets that do not count.
+  return parts.length || skipTriplets.size ? parts : compareBytes(left.rawBytes, right.rawBytes);
 }

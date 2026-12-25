@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "テキスト",
     "compare.structure.part.content": "データが異なる",
     "compare.structure.part.fields": "フィールド数",
+    "compare.structure.part.fieldLengths": "フィールドの長さ（バイト）",
     "compare.structure.part.chaining": "連結された制御シーケンス",
     "compare.structure.show.left": "左を構造ビューに表示",
     "compare.structure.show.right": "右を構造ビューに表示",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "その他の変更: {count}",
     "compare.wordsOnly": "単語は異なりますが、この精度ではページの画像に現れません。",
     "compare.imageOnly": "相違は画像のみで、単語は同じです。",
+    "compare.truncated": "{name} は途中で切れているか破損しています。バイト {offset} までの読み取れる部分だけを比較しました。",
+    "compare.report.substituted": "代替フォントの使用またはリソースの不足により、相違が生じたり隠れたりする可能性があるページ：{count}。",
     "compare.substituted": "このページでは代替フォントが使われているか、リソースが不足しています。そのため相違が生じたり隠れたりすることがあります。"
   }
 }

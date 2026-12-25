@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { wordMarks } from '../../src/lib/compare/labels.js';
 import { reportModel, reportHtml, reportMarkdown } from '../../src/lib/compare/report.js';
 
 const en = JSON.parse(readFileSync(new URL('../../src/viewer/locales/en.json', import.meta.url), 'utf8'));
@@ -84,4 +85,29 @@ test('equal files give a short report', () => {
   const { md } = write(comparison({ results: [blank, blank, blank].map((r) => ({ ...r, state: 'same' })), counts: { total: 3, done: 3, different: 0, failed: 0 }, structure: { sections: [], failed: 0 } }));
   assert.ok(md.includes(t('compare.allSame', { count: 3 })) && md.includes(t('compare.structure.none')));
   assert.ok(!md.includes(t('compare.report.pages')));
+});
+
+test('a bar after a backslash does not end the table cell (test report on beta.5, F-10)', () => {
+  const md = reportMarkdown([{ type: 'table', head: ['A', 'B'], rows: [[{ value: 'a\\|<b>@x.y' }, { value: 'c|d' }]] }]);
+  const row = md.trim().split('\n').at(-1);
+  assert.equal(row, '| <code>a&#92;&#124;&#60;b&#62;&#64;x&#46;y</code> | `c\\|d` |');
+});
+
+test('substitutes on equal pages and files that end early are named (GPT report on beta.5, 03 and 13)', () => {
+  const results = [{ ...blank, state: 'same', substituted: true }, { ...blank, state: 'same' }, { ...blank, state: 'same', substituted: true }];
+  const files = { left: { name: 'a.afp', size: 100, pageCount: 3, truncatedAt: null }, right: { name: 'b.afp', size: 1200, pageCount: 3, truncatedAt: 1183 } };
+  const { page, md } = write(comparison({ files, results, counts: { total: 3, done: 3, different: 0, failed: 0 } }));
+  for (const out of [page, md]) {
+    assert.match(out, /hide differences: 2\\?\. Page 1, Page 3/);
+    assert.match(out, /up to byte 1,183/);
+    assert.ok(!/a\\?\.afp is cut off/.test(out));
+  }
+  assert.match(page, /class="warning">b\.afp is cut off/);
+});
+
+test('words are framed where no changed area of the image is (GPT report on beta.5, 12)', () => {
+  const at = (x) => ({ x, y: 0.1, w: 0.1, h: 0.1 });
+  const words = [{ left: [at(0.12)], right: [] }, { left: [at(0.8)], right: [at(0.7)] }];
+  assert.deepEqual(wordMarks({ boxes: [at(0.1)], words }, ['left']), [[], [at(0.8)]]);
+  assert.deepEqual(wordMarks({ boxes: [at(0.1)], words }, ['left', 'right']), [[], [at(0.8), at(0.7)]]);
 });

@@ -30,6 +30,7 @@ const NAMES = new Map([...CONTROL_SEQUENCE_TABLE.map((e) => [e.code, [e.shortNam
  * @property {string|null} name Short name, null if unknown.
  * @property {string|null} fullName Full name.
  * @property {Uint8Array} data Parameters (UCT: with the text after them), or the characters.
+ * @property {number} textAt Where the text after the parameters begins in the data (UCT), else its length.
  * @property {boolean} chained Whether the next control sequence follows without the escape.
  * @property {number} at Position in the data.
  */
@@ -42,7 +43,7 @@ const NAMES = new Map([...CONTROL_SEQUENCE_TABLE.map((e) => [e.code, [e.shortNam
 export function splitControls(d) {
   const out = [];
   const plain = (from, to) => {
-    if (to > from) out.push({ type: null, name: null, fullName: null, data: d.subarray(from, to), chained: false, at: from });
+    if (to > from) out.push({ type: null, name: null, fullName: null, data: d.subarray(from, to), textAt: to - from, chained: false, at: from });
   };
   let chained = false;
   let textFrom = 0;
@@ -70,7 +71,7 @@ export function splitControls(d) {
       chained = false;
     }
     const [name, fullName] = NAMES.get(type) ?? [null, null];
-    out.push({ type, name, fullName, data: d.subarray(start + 2, end), chained, at: pos });
+    out.push({ type, name, fullName, data: d.subarray(start + 2, end), textAt: length - 2, chained, at: pos });
     pos = end;
     textFrom = end;
   }

@@ -14,28 +14,6 @@ import { VERSION } from '../../version.js';
 const MAX_IMAGE_LENGTH = 6e7;
 
 /**
- * Compares the structure to the end.
- * @param {import('../compare/structure-run.js').StructureRun} run Structure comparison.
- * @param {{left: number, right: number}[]} pairs Page pairs.
- * @param {() => void} onStep Called after every step.
- * @returns {Promise<void>} Resolves when finished.
- */
-function finishStructure(run, pairs, onStep) {
-  run.setPairs(pairs);
-  if (run.finished) return Promise.resolve();
-  return new Promise((resolve) => {
-    const step = () => {
-      onStep();
-      if (!run.finished) return;
-      run.removeEventListener('change', step);
-      resolve();
-    };
-    run.addEventListener('change', step);
-    run.start();
-  });
-}
-
-/**
  * Opens the dialog and saves the report.
  * @param {object} o The comparison on the screen.
  * @param {import('../worker-client.js').WorkerClient} o.client Parser worker client.
@@ -64,10 +42,19 @@ export async function openReportDialog({ client, renderer, run, structureRun, fi
 
   const submit = async (values) => {
     const closed = () => !body.isConnected;
-    if (values.structure && run.matched) {
-      await finishStructure(structureRun, run.pairs, () => {
+    // Until the pages are paired with the present settings, the results are of no use. Another
+    // window can change the areas while the structure is compared: then once more.
+    for (let pairs = null; !run.matched || (values.structure && pairs !== run.pairs);) {
+      await run.whenMatched(() => {
+        status.textContent = t('compare.matching', { done: run.pagesRead, count: files.left.pageCount + files.right.pageCount });
+      }, closed);
+      if (closed()) return;
+      if (!values.structure) continue;
+      pairs = run.pairs;
+      await structureRun.finish(pairs, () => {
         status.textContent = t('compare.structure.running', { done: structureRun.done, count: structureRun.steps?.length ?? 0 });
-      });
+      }, closed);
+      if (closed()) return;
     }
     // The page comparison may go on: the report shows it as it is now.
     const comparison = {

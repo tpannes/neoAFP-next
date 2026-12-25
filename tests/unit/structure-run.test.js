@@ -51,3 +51,37 @@ test('at most 20,000 differences are kept, the others counted', async () => {
   await run.start();
   assert.deepEqual(run.sections.map((s) => [s.differences.length, s.more]), [[15000, 0], [5000, 10000]]);
 });
+
+test('comparing to the end for a report ends when stopped or cancelled (test report on beta.5, F-07)', async () => {
+  const start = (onCall = () => {}) => {
+    let calls = 0;
+    const run = new StructureRun(async () => {
+      onCall(++calls);
+      return { ...found(0), page: null };
+    });
+    run.setFiles('a', 'b');
+    return run;
+  };
+  const pairs = [{ left: 1, right: 1 }, { left: 2, right: 2 }];
+  const whole = start();
+  let steps = 0;
+  await whole.finish(pairs, () => { steps++; }, () => false);
+  assert.deepEqual([whole.finished, steps], [true, 3]);
+
+  const stopped = start((n) => { if (n === 2) stopped.pause(); });
+  await stopped.finish(pairs, () => {}, () => false);
+  assert.deepEqual([stopped.finished, stopped.running], [false, false]);
+
+  let closed = false;
+  const cancelled = start((n) => { closed = n === 2; });
+  await cancelled.finish(pairs, () => {}, () => closed);
+  assert.deepEqual([cancelled.finished, cancelled.running, cancelled.done], [false, false, 2]);
+
+  const before = start();
+  before.setPairs(pairs);
+  const work = before.start();
+  await before.finish(pairs, () => {}, () => true);
+  assert.equal(before.running, true, 'work that ran before goes on');
+  await work;
+  assert.equal(before.finished, true);
+});

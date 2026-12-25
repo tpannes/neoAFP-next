@@ -19,7 +19,7 @@ import { rasterPage } from '../compare/page-raster.js';
 import { CanvasRenderer } from '../render/canvas-renderer.js';
 import { WorkerClient } from '../worker-client.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
-import { pairName, sizeText } from '../../lib/compare/labels.js';
+import { pairName, sizeText, truncatedNotes } from '../../lib/compare/labels.js';
 import { openReportDialog } from '../components/compare-report-dialog.js';
 import { t, applyTranslations, onLanguageChange, currentLanguage } from '../i18n/i18n.js';
 import { icon, iconButton } from '../icons.js';
@@ -239,7 +239,8 @@ export class CompareView extends HTMLElement {
     this.structure.attach({ run: this.structureRun, showField: (side, row) => this.showField(side === 'left' ? this.leftId : this.rightId, row), hasAreas: () => this.store.areas.length > 0 });
 
     this.empty = el('div', { className: 'empty-state' }, el('div', {}, el('h2', { i18n: 'compare.title' }), this.emptyText = el('p', { i18n: 'compare.needTwo' })));
-    this.replaceChildren(this.toolbar, this.body, this.structure, this.empty,
+    this.damaged = el('div', { className: 'compare-damaged', attrs: { role: 'status' } });
+    this.replaceChildren(this.toolbar, this.damaged, this.body, this.structure, this.empty,
       el('p', { className: 'visually-hidden', i18n: 'compare.toleranceHint', attrs: { id: 'compare-tolerance-hint' } }));
     this.#fillZoom();
     this.#fillTemplates();
@@ -257,6 +258,7 @@ export class CompareView extends HTMLElement {
     const token = (this.entered = (this.entered ?? 0) + 1);
     const documents = (await this.client.call('listDocuments')).filter((d) => d.pageCount);
     const states = await Promise.all(documents.map((d) => this.client.call('getEditState', d.id)));
+    const { tle, nop } = await this.client.call('getCodePageOverrides');
     if (token !== this.entered || this.app.activeScreen !== 'compare') return;
     this.files = documents.map((d, i) => ({ ...d, pending: states[i].count > 0 }));
     const free = this.files.filter((f) => !f.pending);
@@ -264,12 +266,17 @@ export class CompareView extends HTMLElement {
     const hide = loadPrefs().hideTestPrint;
     const anew = this.stale || hide !== this.run.hideTestPrint;
     this.stale = false;
+    const codePages = `${tle} ${nop}`;
+    const recoded = codePages !== this.codePages;
+    this.codePages = codePages;
     this.run.hideTestPrint = hide;
     this.renderer.hideTestPrint = hide;
     if (usable(this.leftId) && usable(this.rightId)) {
       this.#fillFiles();
       if (anew) this.#setFiles(this.leftId, this.rightId);
       else {
+        // The pages do not depend on the code pages of TLEs and NOPs, the texts of the structure do.
+        if (recoded) this.structureRun.setFiles(this.leftId, this.rightId);
         this.run.start();
         this.#compareStructure();
       }
@@ -317,6 +324,13 @@ export class CompareView extends HTMLElement {
     this.#setFiles(side === 'left' ? id : this.leftId, side === 'right' ? id : this.rightId);
   }
 
+  /** Says which of the two files could not be read to its end. */
+  #showDamaged() {
+    const file = (id) => this.files.find((f) => f.id === id);
+    this.damaged.replaceChildren(...truncatedNotes(t, currentLanguage(), { left: file(this.leftId), right: file(this.rightId) })
+      .map((text) => el('p', { className: 'compare-note' }, icon('warning'), text)));
+  }
+
   /** Fills the two file lists; files with pending changes are listed but cannot be chosen. */
   #fillFiles() {
     for (const [select, id] of [[this.leftSelect, this.leftId], [this.rightSelect, this.rightId]]) {
@@ -330,6 +344,7 @@ export class CompareView extends HTMLElement {
       select.title = this.files.find((f) => f.id === id)?.path ?? '';
     }
     this.barItems.hidden = !this.files.length;
+    this.#showDamaged();
   }
 
   /** Shows the pair on screen: pages, details and its place in the list. */

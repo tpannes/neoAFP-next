@@ -21,17 +21,20 @@ const INK_BLOCK = 4;
 export const INK_DPI = 10;
 
 /**
- * @typedef {{words: Uint32Array}|{ink: Uint8Array, columns: number}} PageSignature
- *   The sorted hashes of the words of a page, or the mean ink per block (0–255), row by row.
+ * @typedef {{words: Uint32Array, order: number}|{ink: Uint8Array, columns: number}} PageSignature
+ *   The sorted hashes of the words of a page and a hash of the words in their order, or the mean ink per block (0–255), row by row.
  */
 
 /**
  * Signature of a page with text.
  * @param {string[]} words Words of the page.
- * @returns {{words: Uint32Array}} Signature.
+ * @returns {{words: Uint32Array, order: number}} Signature.
  */
 export function wordSignature(words) {
-  return { words: Uint32Array.from(words, hashText).sort() };
+  const hashes = Uint32Array.from(words, hashText);
+  let order = 0x811c9dc5;
+  for (const h of hashes) order = Math.imul(order ^ h, 0x01000193) ^ (order >>> 15);
+  return { words: hashes.sort(), order: order >>> 0 };
 }
 
 /**
@@ -67,7 +70,7 @@ export function inkSignature(img) {
  * How similar two pages are.
  * @param {PageSignature} a Left page.
  * @param {PageSignature} b Right page.
- * @returns {number} 0 (nothing in common) to 1000 (same words, or same ink).
+ * @returns {number} 0 (nothing in common) to 1000 (same words in the same order, or same ink).
  */
 export function similarity(a, b) {
   if (a.words && b.words) {
@@ -82,7 +85,7 @@ export function similarity(a, b) {
       } else if (a.words[i] < b.words[j]) i++;
       else j++;
     }
-    return Math.round((2000 * common) / all);
+    return a.order === b.order && 2 * common === all ? 1000 : Math.min(999, Math.round((2000 * common) / all));
   }
   if (!a.ink || !b.ink || a.columns !== b.columns || a.ink.length !== b.ink.length) return 0;
   let differ = 0;
@@ -91,7 +94,25 @@ export function similarity(a, b) {
     differ += Math.abs(a.ink[i] - b.ink[i]);
     all += Math.max(a.ink[i], b.ink[i]);
   }
-  return all ? Math.round(1000 * (1 - differ / all)) : 1000;
+  return differ ? Math.min(999, Math.round(1000 * (1 - differ / all))) : 1000;
+}
+
+/**
+ * Order of two page lists of the same length by their content, so that swapped files are matched
+ * the same way when several solutions are equally good.
+ * @param {PageSignature[]} a Pages.
+ * @param {PageSignature[]} b Pages.
+ * @returns {number} Below 0: a first; above 0: b first; 0: no difference.
+ */
+function compareLists(a, b) {
+  const parts = (s) => (s.words ? [1, s.order, ...s.words] : s.ink ? [2, s.columns, ...s.ink] : [3]);
+  for (let i = 0; i < a.length; i++) {
+    const [p, q] = [parts(a[i]), parts(b[i])];
+    if (p.length !== q.length) return p.length - q.length;
+    const k = p.findIndex((v, n) => v !== q[n]);
+    if (k >= 0) return p[k] - q[k];
+  }
+  return 0;
 }
 
 /**
@@ -102,7 +123,7 @@ export function similarity(a, b) {
  *   only in the other file. Swapped files give mirrored pairs.
  */
 export function matchPages(a, b) {
-  if (a.length > b.length) return matchPages(b, a).map(({ left, right }) => ({ left: right, right: left }));
+  if (a.length > b.length || (a.length === b.length && compareLists(a, b) > 0)) return matchPages(b, a).map(({ left, right }) => ({ left: right, right: left }));
   // Equal pages at both ends need no table.
   let start = 0;
   while (start < a.length && similarity(a[start], b[start]) === 1000) start++;

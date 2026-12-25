@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
 import { bytes, ebcdic, field, group, ID, triplet, uint, documentOf, environmentGroup, pageGroup, resource, resourceGroup } from '../helpers/afp-builder.js';
+import { compareFields } from '../../src/lib/compare/field-compare.js';
 import { AMI, AMB, SCFL, TRN, mapCodedFont } from '../helpers/fixture-text.js';
 
 const tle = (name, value) => field(ID.TLE, bytes(triplet(0x02, 0x0b, 0x00, ebcdic(name)), triplet(0x36, 0, 0, ebcdic(value))));
@@ -161,4 +162,82 @@ test('an edited copy differs from the original in exactly the edits: one TLE, on
   }, [[1, 1]]);
   assert.deepEqual(brief(two), ['content changed PTX']);
   assert.deepEqual(values(two), [[['BAC', 'CCA']]]);
+});
+
+const doc1 = documentOf('D', page('P1'));
+
+test('resources directly in a resource group, and a NOP before the object (test report on beta.5, F-03)', async () => {
+  const direct = (words) => group(ID.BMO, 'O1LOGO', environmentGroup(), text(ptx(line(500, words))));
+  const form = group('D3A8CD', 'F1FORM', nop('form'));
+  const found = await compare(bytes(resourceGroup(form, direct('Logo')), doc1), bytes(resourceGroup(direct('Lego')), doc1), [[1, 1]]);
+  assert.deepEqual(brief(found), ['resource removed BFM F1FORM', 'resource changed BMO O1LOGO']);
+  assert.deepEqual(found[1].parts, [{ name: 'PTX · TRN – Transparent Data', left: 'Logo', right: 'Lego' }]);
+
+  const wrapped = (words, ...first) => bytes(resourceGroup(resource('O1LOGO', 0xdf, ...first, direct(words))), doc1);
+  assert.deepEqual(brief(await compare(wrapped('Logo', nop('x')), wrapped('Lego', nop('x')), [[1, 1]])), ['resource changed BMO O1LOGO']);
+  const added = await compare(wrapped('Logo'), wrapped('Logo', nop('x')), [[1, 1]]);
+  assert.deepEqual(brief(added), ['resource changed BMO O1LOGO']);
+  assert.deepEqual(added[0].parts, [{ name: 'NOP x', left: null, right: true }]);
+  const between = await compare(bytes(resourceGroup(nop('a')), doc1), bytes(resourceGroup(nop('b')), doc1), [[1, 1]]);
+  assert.deepEqual(brief(between), ['nop changed NOP a']);
+});
+
+test('a resource cut differently is encoding only; sizes include the End field (test report on beta.5, F-04)', async () => {
+  const data = new Uint8Array(10).fill(5);
+  const file = (...cuts) => bytes(resourceGroup(resource('OBJ1', 0x92, group(ID.BOC, 'OBJ1', ...cuts.map((c) => field(ID.OCD, c))))), doc1);
+  const [cut, ...none] = await compare(file(data), file(data.subarray(0, 4), data.subarray(4)), [[1, 1]]);
+  assert.equal(none.length, 0);
+  assert.deepEqual([cut.kind, cut.parts], ['encoding', [{ key: 'fields', left: '1', right: '2', name: 'OCD' }]]);
+  const [other] = await compare(file(data), file(data.slice().fill(6)), [[1, 1]]);
+  const size = String(resource('OBJ1', 0x92, group(ID.BOC, 'OBJ1', field(ID.OCD, data))).length);
+  assert.deepEqual([other.kind, other.parts], ['resource', [{ key: 'content', left: size, right: size }]]);
+});
+
+test('triplets that do not count are not shown as bytes (test report on beta.5, F-05)', () => {
+  const iel = (at) => ({ decoded: true, rawBytes: Uint8Array.of(4, 0x2d, 0, at), parameters: [], triplets: [{ id: 0x2d, raw: Uint8Array.of(4, 0x2d, 0, at) }] });
+  assert.deepEqual(compareFields(iel(1), iel(2), { skipTriplets: new Set([0x2d]) }), []);
+  assert.equal(compareFields(iel(1), iel(2)).length, 1);
+});
+
+test('TLEs of the same name in different code pages are paired (test report on beta.5, F-06)', async () => {
+  const utf8 = new TextEncoder();
+  const other = (name, value) => field(ID.TLE, bytes(triplet(0x01, 0, 0, uint(1208, 2)), triplet(0x02, 0x0b, 0x00, utf8.encode(name)), triplet(0x36, 0, 0, utf8.encode(value))));
+  const found = await compare(documentOf('D', tle('City', 'Bonn'), tle('Customer', 'Meier'), page('P1')), documentOf('D', other('Customer', 'Schulz'), page('P1')), [[1, 1]]);
+  assert.deepEqual(brief(found), ['tle removed TLE City', 'tle changed TLE Customer']);
+});
+
+test('the same number of fields cut elsewhere shows their lengths (test report on beta.5, F-11)', async () => {
+  const data = new Uint8Array(30).fill(7);
+  const one = (...cuts) => documentOf('D', page('P', image(...cuts.map((n) => data.subarray(0, n)))));
+  const [d] = await compare(one(10, 6, 6), one(10, 10, 2), [[1, 1]]);
+  assert.deepEqual([d.kind, d.parts], ['encoding', [{ key: 'fieldLengths', left: '… + 6 + 6', right: '… + 10 + 2' }]]);
+});
+
+test('a file that ends early shows what is missing (GPT report on beta.5, 03)', async () => {
+  const whole = invoice();
+  for (const cut of [1, 17]) assert.deepEqual(brief(await compare(whole, whole.slice(0, -cut))), ['document removed EDT DOC'], `${cut} bytes`);
+  assert.deepEqual(brief(await compare(whole.slice(0, -1), whole)), ['document added EDT DOC']);
+  // Cut inside the text of the page: compared as far as it goes.
+  const one = documentOf('D', page('P1', text(ptx(line(1000, 'First')), ptx(line(1400, 'Second')))));
+  const inText = await compare(one, one.slice(0, -60), [[1, 1]]);
+  assert.ok(inText.length && inText.some((d) => d.shortName === 'EPT') && inText.some((d) => d.shortName === 'EPG') && inText.some((d) => d.shortName === 'EDT'), brief(inText).join());
+  // A removed object is still one difference.
+  const two = bytes(documentOf('D1', page('P1')), documentOf('D2', page('P2')));
+  assert.deepEqual(brief(await compare(two, documentOf('D1', page('P1')), [[1, 1]])), ['document removed BDT D2', 'page removed BPG P2']);
+});
+
+test('changed parameters of Unicode Complex Text show their bytes (GPT report on beta.5, 10)', async () => {
+  const uct = (v, last = 66) => documentOf('D', page('P', text(ptx(bytes(43, 211, 16, 106, 1, 0, 0, 4, 0, 0, 32, 32, 0, 0, 0, 0, 0, v, 0, 65, 0, last)))));
+  const [d] = await compare(uct(0), uct(1), [[1, 1]]);
+  assert.deepEqual(d.parts, [{ name: 'UCT – Unicode Complex Text', key: 'bytes', at: 13, left: '00', right: '01' }]);
+  const [both] = await compare(uct(0), uct(1, 67), [[1, 1]]);
+  assert.deepEqual(both.parts.map((p) => [p.left, p.right]), [['AB', 'AC'], ['00', '01']]);
+});
+
+test('parts left out inside a resource are counted (GPT report on beta.5, 11)', async () => {
+  const file = (n, v) => bytes(resourceGroup(resource('O1', 0xdf, group(ID.BMO, 'O1', environmentGroup(), ...n.map((k) => text(ptx(...Array.from({ length: k }, () => AMB(v)))))))), doc1);
+  for (const [n, shown, more] of [[[199], 199, 0], [[200], 200, 0], [[201], 200, 1], [[150, 201], 200, 151]]) {
+    const [d] = await compare(file(n, 1), file(n, 2), [[1, 1]]);
+    assert.deepEqual([d.parts.length, d.moreParts], [shown, more], String(n));
+  }
 });

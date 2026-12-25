@@ -90,6 +90,30 @@ export function valueText(t, part, value) {
 }
 
 /**
+ * Notes on files that could not be read to their end.
+ * @param {Translator} t Translator.
+ * @param {string} language Language tag.
+ * @param {{left: object, right: object}} files Files (listDocuments).
+ * @returns {string[]} One sentence per such file.
+ */
+export function truncatedNotes(t, language, { left, right }) {
+  return [left, right].filter((f, i, all) => typeof f?.truncatedAt === 'number' && all.findIndex((x) => x?.id === f.id && x?.name === f.name) === i)
+    .map((f) => t('compare.truncated', { name: f.name, offset: new Intl.NumberFormat(language).format(f.truncatedAt) }));
+}
+
+/**
+ * The word changes to frame on the pages beside the changed areas of the image: those no such area
+ * touches.
+ * @param {object} result Result of a pair (CompareRun).
+ * @param {('left'|'right')[]} sides Sides whose words are wanted.
+ * @returns {{x: number, y: number, w: number, h: number}[][]} Boxes per word change (fractions of the frame).
+ */
+export function wordMarks(result, sides) {
+  const free = (w) => !result.boxes.some((b) => b.x < w.x + w.w && w.x < b.x + b.w && b.y < w.y + w.h && w.y < b.y + b.h);
+  return result.words.map((change) => sides.flatMap((s) => change[s]).filter(free));
+}
+
+/**
  * A length in millimeters.
  * @param {string} language Language tag.
  * @param {number} units Length in 1/1440 inch.

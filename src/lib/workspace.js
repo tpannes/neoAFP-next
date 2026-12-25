@@ -388,12 +388,13 @@ export class Workspace {
 
   /**
    * Lists the AFP documents among the open files.
-   * @returns {{id: string, name: string, path: string, pageCount: number, documentCount: number}[]}
-   *   AFP files with their number of pages and of documents (Begin Document fields).
+   * @returns {{id: string, name: string, path: string, pageCount: number, documentCount: number, truncatedAt: number|null}[]}
+   *   AFP files with their number of pages and of documents (Begin Document fields), and the byte
+   *   at which reading stopped early.
    */
   listDocuments() {
     return [...this.files.values()].filter((f) => f.kind === 'document')
-      .map((f) => ({ id: f.id, name: f.name, path: f.path, size: f.byteSource.size, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID) }));
+      .map((f) => ({ id: f.id, name: f.name, path: f.path, size: f.byteSource.size, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID), truncatedAt: f.truncatedAt }));
   }
 
   /**

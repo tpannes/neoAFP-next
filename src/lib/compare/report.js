@@ -7,10 +7,12 @@
  * escapes them, Markdown puts them into code, where links, mentions and formatting have no meaning.
  */
 
-import { pairName, placeName, partName, valueText, changeName, fieldName, countKinds, mmText, sizeText, KINDS } from './labels.js';
+import { pairName, truncatedNotes, placeName, partName, valueText, changeName, fieldName, countKinds, mmText, sizeText, KINDS } from './labels.js';
 
 /** Entries of a list, and pages described, at most. */
 const MAX_ENTRIES = 1000;
+/** Pages listed in one sentence at most. */
+const MAX_NAMES = 20;
 /** Pages with pictures at most. */
 export const MAX_IMAGE_PAGES = 50;
 
@@ -22,7 +24,7 @@ export const MAX_IMAGE_PAGES = 50;
 
 /**
  * @typedef {object} Comparison
- * @property {{left: object, right: object}} files Files (name, size, pageCount).
+ * @property {{left: object, right: object}} files Files (name, size, pageCount, truncatedAt).
  * @property {number} tolerance Tolerance in millimeters.
  * @property {string|null} template Name of the template.
  * @property {import('./areas.js').Area[]} areas Areas left out.
@@ -60,6 +62,7 @@ export function reportModel(c, { t, language, version, created }) {
   heading(1, t('compare.title'));
   text(t('compare.report.created', { date: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'medium' }).format(created), version }));
   if (done < total) out.push({ type: 'text', warning: true, text: t('compare.report.incomplete', { missing: total - done, count: total }) });
+  for (const note of truncatedNotes(t, language, c.files)) out.push({ type: 'text', warning: true, text: note });
   table(['', ...sides], [
     [t('compare.report.file'), { value: left.name }, { value: right.name }],
     [t('compare.report.size'), ...[left, right].map((f) => t('compare.structure.size', { count: f.size }))],
@@ -78,6 +81,9 @@ export function reportModel(c, { t, language, version, created }) {
   heading(2, t('compare.report.summary'));
   text(different ? t('compare.different', { different, count: total }) : done < total || failed ? t('compare.noneDifferent') : t('compare.allSame', { count: total }),
     failed && t('compare.failed', { failed }));
+  // Also on pages that look the same: a substitute can hide a difference.
+  const substituted = c.pairs.filter((_, i) => c.results[i].substituted).map((p) => pairName(t, p));
+  if (substituted.length) text(t('compare.report.substituted', { count: substituted.length }), `${substituted.slice(0, MAX_NAMES).join(', ')}${substituted.length > MAX_NAMES ? ', …' : ''}`);
   if (!c.structure) text(t('compare.report.noStructure'));
   else {
     const { counts, more } = countKinds(c.structure.sections);
@@ -192,6 +198,9 @@ export function reportHtml(blocks, language) {
 function code(value) {
   const text = oneLine(value);
   if (!text.trim()) return text ? `"${text}"` : '';
+  // Readers disagree on whether a bar after two backslashes ends the table cell. Such a text is
+  // written with every punctuation mark as a character reference, which none of them reads as markup.
+  if (text.includes('\\|')) return `<code>${text.replace(/[!-/:-@[-`{-~]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>`;
   // The fence is longer than every run of backticks in the text (CommonMark, "Code spans").
   const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1);
   const pad = /^[` ]|[` ]$/.test(text) ? ' ' : '';

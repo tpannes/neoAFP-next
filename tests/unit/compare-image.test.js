@@ -91,3 +91,34 @@ test('missing page, other page size and overlay', () => {
   assert.equal(wide.width, W + 30);
   assert.equal(wide.changed, 0); // the extra margin is white; the page size is compared separately
 });
+
+test('what lies in an excluded area is no counterpart for a change beside it (test report on beta.5, F-01)', () => {
+  const skip = [{ x0: 40, y0: 40, x1: 80, y1: 80 }];
+  const inside = draw([[72, 50, 8, 20]]);
+  for (const color of [[0, 0, 0], [235, 235, 235]]) {
+    const beside = draw([[83, 53, 6, 8, color]]);
+    for (const [a, b] of [[inside, beside], [beside, inside]]) {
+      const r = compareImages(a, b, { radius: 6, skip });
+      assert.ok(r.changed >= 20, `${color}: ${r.changed}`);
+    }
+  }
+  assert.equal(compareImages(inside, draw([]), { radius: 6, skip }).changed, 0, 'only the area differs');
+  assert.equal(compareImages(draw([[72, 50, 8, 20], [90, 50, 5, 20]]), draw([[91, 50, 5, 20]]), { radius: 6, skip }).changed, 0, 'moved beside the area');
+  const before = inside.pixels.slice();
+  compareImages(inside, draw([]), { radius: 6, skip });
+  assert.deepEqual(inside.pixels, before, 'the page itself stays as it is');
+});
+
+test('exact: every step of a color counts, with a tolerance pale noise does not (GPT report on beta.5, 04)', () => {
+  const a = draw([]);
+  for (const step of [1, 8, 9]) {
+    for (const channel of [0, 1, 2]) {
+      const b = draw([]);
+      for (let y = 50; y < 60; y++) for (let x = 50; x < 60; x++) b.pixels[(y * W + x) * 4 + channel] -= step;
+      const { changed, identical } = compareImages(a, b);
+      assert.deepEqual([changed, identical], [100, false], `${step} in channel ${channel}`);
+      const tolerant = compareImages(a, b, { radius: 1 });
+      assert.deepEqual([tolerant.changed, tolerant.identical], [0, false]);
+    }
+  }
+});

@@ -1123,6 +1123,7 @@
     "compare.structure.part.text": "Testo",
     "compare.structure.part.content": "Dati diversi",
     "compare.structure.part.fields": "Numero di campi",
+    "compare.structure.part.fieldLengths": "Lunghezza dei campi in byte",
     "compare.structure.part.chaining": "Sequenze di controllo concatenate",
     "compare.structure.show.left": "Mostra la sinistra nella vista struttura",
     "compare.structure.show.right": "Mostra la destra nella vista struttura",
@@ -1131,6 +1132,8 @@
     "compare.moreChanges": "Altre modifiche: {count}",
     "compare.wordsOnly": "Le parole sono diverse, ma con questa precisione l’immagine della pagina non lo mostra.",
     "compare.imageOnly": "Le differenze sono solo nell’immagine; le parole sono uguali.",
+    "compare.truncated": "{name} è troncato o danneggiato. È stata confrontata solo la parte leggibile fino al byte {offset}.",
+    "compare.report.substituted": "Pagine con caratteri sostitutivi o risorse mancanti, che possono causare o nascondere differenze: {count}.",
     "compare.substituted": "Questa pagina usa caratteri sostitutivi o mancano risorse. Ciò può causare o nascondere differenze."
   }
 }

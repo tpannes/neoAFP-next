@@ -58,3 +58,15 @@ test('pages without text are matched by their ink', () => {
   assert.equal(similarity(image(0), wordSignature(['a'])), 0);
   assert.equal(short(matchPages([image(0), image(24)], [image(0), image(12), image(24)])), '1-1 0-2 2-3');
 });
+
+test('a page with the same words in another order does not take the place of the equal one (GPT report on beta.5, 06)', () => {
+  assert.equal(short(matchPages(pages('ALPHA BETA', 'GAMMA'), pages('BETA ALPHA', 'ALPHA BETA', 'GAMMA'))), '0-1 1-2 2-3');
+  assert.equal(short(matchPages(pages('ALPHA BETA', 'GAMMA'), pages('BETA ALPHA', 'GAMMA'))), '1-1 2-2');
+});
+
+test('swapped files of the same length give mirrored pairs (GPT report on beta.5, 07)', () => {
+  const mirrored = (pairs) => pairs.map((p) => ({ left: p.right, right: p.left }));
+  for (const [a, b] of [[[A, B], [B, A]], [[A, B, C], [C, A, B]], [[A, B, C, X], [X, C, B, A]], [[A, A, B], [B, A, A]]]) {
+    assert.deepEqual(matchPages(pages(...b), pages(...a)), mirrored(matchPages(pages(...a), pages(...b))));
+  }
+});

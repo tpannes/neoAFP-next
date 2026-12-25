@@ -24,7 +24,7 @@ async function raster(model, dpi) {
       if (c === ' ') return;
       const x = Math.round((run.x + (run.dx[i] ?? 0)) * k);
       const tall = 2 + (c.charCodeAt(0) % 12);
-      for (let y = Math.round(run.y * k) - tall; y < run.y * k; y++) for (let q = x; q < x + 3; q++) pixels.fill(0, (y * width + q) * 4, (y * width + q) * 4 + 3);
+      for (let y = Math.max(0, Math.round(run.y * k) - tall); y < run.y * k; y++) for (let q = x; q < x + 3; q++) pixels.fill(0, (y * width + q) * 4, (y * width + q) * 4 + 3);
     });
   }
   return { width, height, pixels };
@@ -151,4 +151,60 @@ test('words in an area have no say in the pairing (FR-011); results it does not 
   await equal.start();
   assert.equal(states(equal), 'same same same');
   assert.equal(equal.results[0], kept);
+});
+
+test('a result found with a tolerance is not kept for the exact comparison (test report on beta.5, F-02)', async () => {
+  const words = [{ text: 'Alpha', box: [1000, 1000, 1300, 1200] }, { text: 'Beta', box: [2000, 1000, 2300, 1200] }];
+  const moved = [{ text: 'Beta', box: [2040, 1000, 2340, 1200] }, { text: 'Alpha', box: [1040, 1000, 1340, 1200] }];
+  const model = { widthUnits: 11906, heightUnits: 16838, items: [] };
+  const run = new CompareRun({
+    request: async (method, [id]) => {
+      if (method === 'getComparePage') return { model, words: id === 'a' ? words : moved };
+      if (method === 'getDocumentOutline') throw new Error('none');
+      return {};
+    },
+    raster,
+    compare: async (...args) => compareImages(...args),
+  });
+  run.setFiles({ id: 'a', pageCount: 1 }, { id: 'b', pageCount: 1 });
+  run.matched = true;
+  run.setTolerance(2);
+  await run.start();
+  assert.deepEqual([states(run), run.results[0].identical], ['same', false]);
+  run.setTolerance(0);
+  await run.start();
+  assert.equal(states(run), 'different');
+});
+
+test('page sizes that differ by one unit are different (GPT report on beta.5, 08)', async () => {
+  for (const o of [{ width: 11907 }, { width: 11905 }, { height: 16839 }, { height: 16837 }]) {
+    const run = await compare(compareFile([['A']]), compareFile([['A']], o), { tolerance: 2 });
+    assert.ok(run.results[0].reasons.includes('pageSize'), JSON.stringify(o));
+  }
+});
+
+test('areas chosen later or from the start give the same result (GPT report on beta.5, 01)', async () => {
+  const [a, b] = [compareFile([['A']]), compareFile([['A']], { dx: 1 })];
+  const area = { id: 'a', x: 1051, y: 0, w: 300, h: 2000, pages: 'all' };
+  const later = await compare(a, b);
+  later.setAreas([area]);
+  await later.start();
+  assert.equal(states(later), 'different');
+  later.setAreas([]);
+  await later.start();
+  assert.equal(states(later), states(await compare(a, b)));
+});
+
+test('nothing counts as done while pages are paired again; a report can wait for it (GPT report on beta.5, 02)', async () => {
+  const run = await compare(compareFile([['A'], ['B']]), compareFile([['B'], ['A']]));
+  assert.deepEqual(run.counts(), { total: 3, done: 3, different: 2, failed: 0 });
+  run.setAreas([{ id: 'a', x: 0, y: 0, w: 3000, h: 3000, pages: 'all' }]);
+  assert.deepEqual(run.counts(), { total: 3, done: 0, different: 0, failed: 0 });
+  let steps = 0;
+  await run.whenMatched(() => { steps++; }, () => false);
+  assert.ok(steps && run.matched);
+  assert.equal(run.pairs.length, 2);
+  run.setAreas([]);
+  await run.whenMatched(() => {}, () => true);
+  assert.equal(run.matched, false, 'cancelled');
 });
