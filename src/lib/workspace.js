@@ -1812,8 +1812,11 @@ export class Workspace {
    */
   async #resourceRecords() {
     const getFile = (id) => this.getFileRecord(id);
+    const onDamaged = (file, offset, error) => this.diagnostics.add({
+      severity: 'warning', code: 'decodeFailed', fileId: file.id, offset, params: { file: file.path, reason: String(error?.message ?? error) },
+    });
     const records = await Promise.all(this.catalog.list().map((entry) => {
-      if (!this.resourceRecords.has(entry.id)) this.resourceRecords.set(entry.id, describeResource(entry, getFile));
+      if (!this.resourceRecords.has(entry.id)) this.resourceRecords.set(entry.id, describeResource(entry, getFile, onDamaged));
       return this.resourceRecords.get(entry.id);
     }));
     linkDuplicates(records);

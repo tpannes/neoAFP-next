@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
-import { bytes, field, uint, documentOf, group, resourceGroup, ID } from '../helpers/afp-builder.js';
+import { bytes, field, uint, documentOf, group, page, resource, resourceGroup, ID } from '../helpers/afp-builder.js';
 import { fontCharacterSet, codePage, mapCodedFont, AMI, AMB, SCFL, TRN, FONT_NAME } from '../helpers/fixture-text.js';
 
 /**
@@ -86,4 +86,13 @@ test('a resource file is found by its file name, and by a different internal nam
   const [font] = (await ws.getResources()).filter((r) => r.type === 'fontCharacterSet');
   assert.equal(font.name, FONT_NAME);
   assert.ok(await ws.catalog.lookup('fontCharacterSet', 'C0OTHER1'), 'internal name still found');
+});
+
+test('one damaged resource does not keep the others from being listed', async () => {
+  const cut = resource('C0BROKEN', 0x40, group(ID.BFN, 'C0BROKEN', field('D3A789', [0x01])));
+  const image = resource('S1BROKEN', 0xfb, group(ID.BPS, 'S1BROKEN', group(ID.BIM, 'IMAGE001', field('D3EEFB', [0x70, 0x00, 0x91, 0x01, 0xff, 0x95, 0x00]))));
+  const ws = createWorkspace({});
+  await ws.addFiles([createBufferSource(bytes(resourceGroup(cut, image, fontCharacterSet()), documentOf('D1', page('P1'))), 'a.afp')], 'file');
+  const names = (await ws.getResources({}, null)).map((r) => r.name);
+  for (const name of ['C0BROKEN', 'S1BROKEN', FONT_NAME]) assert.ok(names.includes(name), name);
 });
