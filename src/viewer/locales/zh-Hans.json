@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "对象容器",
     "xmp.owner.object": "对象",
     "xmp.noProperties": "无属性",
+    "xmp.failed": "无法读取元数据：{reason}",
     "tagging.title": "文档结构 (AFP Tagging)",
     "tagging.tags": "{count} 个引用",
     "tagging.order": "阅读顺序 {n}",

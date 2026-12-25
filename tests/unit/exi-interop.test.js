@@ -57,6 +57,7 @@ function parse(text) {
         const a = /^([^\s=/>]+)\s*=\s*(["'])/.exec(text.slice(pos, pos + 300));
         pos += a[0].length;
         const e = text.indexOf(a[2], pos);
+        if (el.attrs.some(([n]) => n === a[1])) throw new Error(`attribute ${a[1]} twice in one tag`);
         el.attrs.push([a[1], ent(text.slice(pos, e).replace(/[\t\n\r]/g, ' '))]);
         pos = e + 1;
       }

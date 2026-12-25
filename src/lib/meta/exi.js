@@ -16,6 +16,7 @@
  */
 
 import { inflateRaw } from '../ioca/decoders/inflate.js';
+import { isName, isNcName, isXmlChar, charName } from './xml-chars.js';
 
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const XSI_NS = 'http://www.w3.org/2001/XMLSchema-instance';
@@ -154,7 +155,8 @@ class Reader {
     let s = '';
     for (let i = 0; i < length; i++) {
       const c = this.uint();
-      if (c > 0x10ffff) throw new Error('EXI character out of range');
+      // Also NUL and other characters XML 1.0 does not allow: the text could not be read as XML.
+      if (!isXmlChar(c)) throw new Error(`EXI character ${charName(c)} not allowed in XML`);
       s += String.fromCodePoint(c);
     }
     return s;
@@ -433,7 +435,11 @@ class Body {
           const a = { uri: this.t.uris[p.u], local: p.local, prefix: null, value: null };
           if (this.ns) a.prefix = this.t.prefixes[p.u][this.qnamePrefix(p.u)] ?? null;
           f.el.attrs.push(a);
-          if (p.u === 2 && p.local === 'type' && !this.o.preserve.lexicalValues) {
+          if (p.u === 2 && p.local === 'type' && this.o.preserve.lexicalValues) {
+            // The value of every xsi:type is in the structure channel (9.2.1), so it does not
+            // count for the block size (9.1); with lexical values it is a String.
+            a.value = this.value(`${p.u}:${p.local}`);
+          } else if (p.u === 2 && p.local === 'type') {
             // xsi:type: a QName (7.1.7), in the structure channel (9.2.1).
             const tu = this.uri();
             a.typeName = { uri: this.t.uris[tu], local: this.localName(tu), prefix: this.ns ? this.t.prefixes[tu][this.qnamePrefix(tu)] ?? null : null };
@@ -606,6 +612,7 @@ function readOptions(r) {
     preserve: { dtd: false, prefixes: false, lexicalValues: false, comments: false, pis: false },
     schemaId: undefined, valueMaxLength: Infinity, valuePartitionCapacity: Infinity, blockSize: 1000000, userMeta: false,
   };
+  let alignmentGiven = false;
   const exiNames = ['alignment', 'base64Binary', 'blockSize', 'boolean', 'byte', 'comments', 'common', 'compression',
     'datatypeRepresentationMap', 'date', 'dateTime', 'decimal', 'double', 'dtd', 'fragment', 'gDay', 'gMonth', 'gMonthDay', 'gYear',
     'gYearMonth', 'header', 'hexBinary', 'ieeeBinary32', 'ieeeBinary64', 'integer', 'lesscommon', 'lexicalValues', 'pis',
@@ -690,7 +697,10 @@ function readOptions(r) {
             if (k3 === named) { any(); o.userMeta = true; continue; }
             const which2 = U[s + k3];
             s += k3 + (which2 === 'datatypeRepresentationMap' ? 0 : 1);
-            if (which2 === 'alignment') o.alignment = r.nbit(1) === 0 ? 'byte' : 'pre-compress';
+            if (which2 === 'alignment') {
+              o.alignment = r.nbit(1) === 0 ? 'byte' : 'pre-compress';
+              alignmentGiven = true;
+            }
             else if (which2 === 'selfContained') o.selfContained = true;
             else if (which2 === 'valueMaxLength') o.valueMaxLength = r.uint();
             else if (which2 === 'valuePartitionCapacity') o.valuePartitionCapacity = r.uint();
@@ -699,6 +709,14 @@ function readOptions(r) {
         }
       }
     }
+  }
+  // Elements that must not stand together (5.4); only those present count, not default values.
+  const conflict = (a, b) => { throw new Error(`invalid EXI options: ${a} together with ${b}`); };
+  if (o.compression && alignmentGiven) conflict('alignment', 'compression');
+  if (o.selfContained && (o.compression || o.alignment === 'pre-compress')) conflict('selfContained', o.compression ? 'compression' : 'pre-compress');
+  if (o.strict) {
+    for (const name of ['dtd', 'prefixes', 'comments', 'pis']) if (o.preserve[name]) conflict('strict', name);
+    if (o.selfContained) conflict('strict', 'selfContained');
   }
   return o;
 }
@@ -833,36 +851,67 @@ function serialize(doc, o) {
    */
   const allUris = (root) => {
     const set = new Set();
-    const walk = (n) => {
-      if (n.type !== 'el') return;
+    // A stack instead of recursion: the depth of the elements has no limit.
+    const todo = [root];
+    while (todo.length) {
+      const n = todo.pop();
+      if (n.type !== 'el') continue;
       set.add(n.uri);
       for (const a of n.attrs) {
         set.add(a.uri);
         if (a.typeName) set.add(a.typeName.uri);
       }
-      n.children.forEach(walk);
-    };
-    walk(root);
+      for (let i = n.children.length - 1; i >= 0; i--) todo.push(n.children[i]);
+    }
     set.delete('');
     set.delete(XML_NS);
     return [...set];
   };
   const out = [];
-  const write = (n, scope, root) => {
-    if (n.type === 'text') { out.push(escape(n.value, false)); return; }
-    if (n.type === 'cm') { out.push(`<!--${n.text}-->`); return; }
-    if (n.type === 'pi') { out.push(`<?${n.name}${n.text ? ` ${n.text}` : ''}?>`); return; }
-    if (n.type === 'er') { out.push(`&${n.name};`); return; }
-    if (n.type === 'dt') {
+  const named = (name, ok, what) => {
+    if (!ok(name)) throw new Error(`invalid ${what} "${name}" in EXI data`);
+    return name;
+  };
+  /**
+   * Writes a node other than an element.
+   * @param {object} n Node.
+   */
+  const writeLeaf = (n) => {
+    if (n.type === 'text') out.push(escape(n.value, false));
+    else if (n.type === 'cm') {
+      if (n.text.includes('--') || n.text.endsWith('-')) throw new Error('invalid comment in EXI data');
+      out.push(`<!--${n.text}-->`);
+    } else if (n.type === 'pi') {
+      if (n.text.includes('?>') || n.name.toLowerCase() === 'xml') throw new Error('invalid processing instruction in EXI data');
+      out.push(`<?${named(n.name, isName, 'processing instruction name')}${n.text ? ` ${n.text}` : ''}?>`);
+    } else if (n.type === 'er') out.push(`&${named(n.name, isName, 'entity name')};`);
+    else if (n.type === 'dt') {
       const id = n.pub ? ` PUBLIC "${n.pub}" "${n.sys}"` : n.sys ? ` SYSTEM "${n.sys}"` : '';
-      out.push(`<!DOCTYPE ${n.name}${id}${n.text ? ` [${n.text}]` : ''}>`);
-      return;
+      out.push(`<!DOCTYPE ${named(n.name, isName, 'document type name')}${id}${n.text ? ` [${n.text}]` : ''}>`);
     }
-    const inner = new Map(scope);
-    const decls = [];
+  };
+  /**
+   * Writes the start tag of an element (or the whole tag of an empty one).
+   * @param {object} n Element node.
+   * @param {Map<string, string>} scope Prefix → uri of the enclosing elements.
+   * @param {boolean} root Whether it is a root element.
+   * @returns {{name: string, inner: Map<string, string>}} Name as written, and the scope inside.
+   */
+  const startTag = (n, scope, root) => {
+    let inner = scope;
+    /** Prefix → uri declared on this element. */
+    const own = new Map();
     const declare = (prefix, uri) => {
+      if (own.has(prefix)) {
+        // The same NS event twice, e.g. before and inside a self-contained element: one
+        // declaration, as a tag holds each attribute once (XML 3.1).
+        if (own.get(prefix) === uri) return;
+        throw new Error(`prefix "${prefix}" bound to two namespaces in one element of EXI data`);
+      }
+      if (prefix) named(prefix, isNcName, 'prefix');
+      own.set(prefix, uri);
+      if (inner === scope) inner = new Map(scope);
       inner.set(prefix, uri);
-      decls.push(prefix ? ` xmlns:${prefix}="${escape(uri, true)}"` : ` xmlns="${escape(uri, true)}"`);
     };
     /**
      * A prefix bound to a uri in this element, declared if needed.
@@ -878,16 +927,23 @@ function serialize(doc, o) {
       if ((inner.get(p) ?? '') === uri) return p;
       // A prefix bound to another namespace here is not redeclared for an attribute or a
       // stream without prefixes: another one is taken.
-      if (inner.has(p) && decls.some((d) => d.startsWith(p ? ` xmlns:${p}=` : ' xmlns='))) p = prefixFor(uri);
+      if (own.has(p)) p = prefixFor(uri);
+      for (let i = 1; own.has(p) && own.get(p) !== uri; i++) p = `ns${i}`;
       if ((inner.get(p) ?? '') !== uri) declare(p, uri);
       return p;
     };
     for (const d of n.nsDecls) declare(d.prefix, d.uri);
     if (!preserve && root) for (const uri of allUris(n)) declare(prefixFor(uri), uri);
     const prefix = bind(n.prefix, n.uri, false);
+    named(n.local, isNcName, 'element name');
     const name = prefix ? `${prefix}:${n.local}` : n.local;
     const attrs = [];
+    const seen = new Set();
     for (const a of n.attrs) {
+      named(a.local, isNcName, 'attribute name');
+      const key = `${a.uri} ${a.local}`;
+      if (seen.has(key)) throw new Error(`attribute "${a.local}" twice in one element of EXI data`);
+      seen.add(key);
       const ap = bind(a.prefix, a.uri, true);
       let value = a.value;
       if (a.typeName) {
@@ -896,13 +952,36 @@ function serialize(doc, o) {
       }
       attrs.push(` ${ap ? `${ap}:` : ''}${a.local}="${escape(value, true)}"`);
     }
-    if (!n.children.length) { out.push(`<${name}${decls.join('')}${attrs.join('')}/>`); return; }
-    out.push(`<${name}${decls.join('')}${attrs.join('')}>`);
-    for (const c of n.children) write(c, inner, false);
-    out.push(`</${name}>`);
+    const decls = [...own].map(([p, uri]) => (p ? ` xmlns:${p}="${escape(uri, true)}"` : ` xmlns="${escape(uri, true)}"`));
+    out.push(`<${name}${decls.join('')}${attrs.join('')}${n.children.length ? '' : '/'}>`);
+    return { name, inner };
+  };
+  /**
+   * Writes a node with its descendants (with a stack: the depth has no limit).
+   * @param {object} top Node.
+   */
+  const write = (top) => {
+    if (top.type !== 'el') { writeLeaf(top); return; }
+    const open = [];
+    const enter = (n, scope, root) => {
+      const { name, inner } = startTag(n, scope, root);
+      if (n.children.length) open.push({ name, inner, children: n.children, at: 0 });
+    };
+    enter(top, new Map([['', '']]), true);
+    while (open.length) {
+      const f = open[open.length - 1];
+      if (f.at === f.children.length) {
+        out.push(`</${f.name}>`);
+        open.pop();
+        continue;
+      }
+      const c = f.children[f.at++];
+      if (c.type === 'el') enter(c, f.inner, false);
+      else writeLeaf(c);
+    }
   };
   for (const c of doc.children) {
-    write(c, new Map([['', '']]), true);
+    write(c);
     if (c.type !== 'el' || o.fragment) out.push('\n');
   }
   return out.join('');

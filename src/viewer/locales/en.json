@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "Object container",
     "xmp.owner.object": "Object",
     "xmp.noProperties": "No properties",
+    "xmp.failed": "Metadata could not be read: {reason}",
     "tagging.title": "Document structure (AFP Tagging)",
     "tagging.tags": "{count} references",
     "tagging.order": "Reading order {n}",

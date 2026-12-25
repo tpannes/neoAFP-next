@@ -9,16 +9,20 @@
  *   elements: simple values (text or rdf:resource), arrays (rdf:Bag, rdf:Seq, rdf:Alt with the
  *   xml:lang of Alt items), and structures (rdf:parseType="Resource" or a nested
  *   rdf:Description), whose fields are named "parent/field"; structures in arrays (e.g.
- *   xmpMM:History) are named "parent[n]/field".
+ *   xmpMM:History) are named "parent[n]/field". An empty element with property attributes is a
+ *   structure as well (RDF/XML 2.12); rdf:value as an attribute gives a simple value.
  * - Metadata Object (MOCA Reference AFPC-0013-02, Table 4 "MO Syntax"): MOLength, HeaderLength,
  *   MOType, MOFormat, MOCompression (NONE, GZIP, EXI: schema-less EXI streams, meta/exi.js,
  *   T399), MOName, MOData.
  */
 
 import { decodeExi } from './exi.js';
+import { isName, isXmlChar, charName, forbiddenChar } from './xml-chars.js';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+/** Deepest nesting of structures read (each level makes the names of the fields longer). */
+const MAX_DEPTH = 200;
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
 /**
@@ -36,10 +40,49 @@ const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 function unescape(s) {
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);?/g, (m, ref) => {
     if (!m.endsWith(';')) throw new Error(`unterminated reference ${m}`);
-    if (ref[0] === '#') return String.fromCodePoint(ref[1] === 'x' ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1)));
+    if (ref[0] === '#') {
+      const c = ref[1] === 'x' ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1));
+      if (!isXmlChar(c)) throw new Error(`character ${charName(c)} not allowed`);
+      return String.fromCodePoint(c);
+    }
     if (!(ref in ENTITIES)) throw new Error(`unknown entity &${ref};`);
     return ENTITIES[ref];
   });
+}
+
+/**
+ * Reports an attribute that stands twice in a tag, also with two prefixes of one namespace (XML
+ * 3.1, Namespaces in XML 6.3).
+ * @param {[string, string][]} attrs Attributes.
+ * @param {Map<string, string>} scope Prefix → URI at the element.
+ * @throws {Error} If there is one.
+ */
+function checkUnique(attrs, scope) {
+  const seen = new Set();
+  for (const [name] of attrs) {
+    const i = name.indexOf(':');
+    const uri = i > 0 ? scope.get(name.slice(0, i)) : undefined;
+    for (const key of uri === undefined ? [name] : [name, `${uri} ${name.slice(i + 1)}`]) {
+      if (seen.has(key)) throw new Error(`attribute ${name} twice in one tag`);
+      seen.add(key);
+    }
+  }
+}
+
+/**
+ * Prefixes bound inside an element.
+ * @param {[string, string][]} attrs Its attributes.
+ * @param {Map<string, string>} scope Prefix → URI of the enclosing elements.
+ * @returns {Map<string, string>} The same map if the element declares nothing.
+ */
+function innerScope(attrs, scope) {
+  let inner = scope;
+  for (const [name, value] of attrs) {
+    if (name !== 'xmlns' && !name.startsWith('xmlns:')) continue;
+    if (inner === scope) inner = new Map(scope);
+    inner.set(name.slice(6), value);
+  }
+  return inner;
 }
 
 /**
@@ -49,8 +92,13 @@ function unescape(s) {
  * @throws {Error} If the text is not well-formed XML.
  */
 export function parseXml(text) {
+  const bad = forbiddenChar(text);
+  if (bad) throw new Error(`character ${bad.char} not allowed at ${bad.at}`);
   const stack = [{ name: '#document', attrs: [], children: [] }];
+  const scopes = [new Map([['xml', XML_NS]])];
   let pos = 0;
+  // Names are matched at the position itself: they have no maximum length.
+  const at = (re) => { re.lastIndex = pos; return re.exec(text); };
   const top = () => stack[stack.length - 1];
   const until = (end, what) => {
     const i = text.indexOf(end, pos);
@@ -68,12 +116,13 @@ export function parseXml(text) {
       pos += 2;
       const name = until('>', 'end tag').trim();
       const open = stack.pop();
+      scopes.pop();
       if (stack.length === 0 || open.name !== name) throw new Error(`end tag </${name}> does not match <${open.name}>`);
       continue;
     }
     if (text[pos] === '<') {
-      const m = /^<([^\s/>]+)/.exec(text.slice(pos, pos + 256));
-      if (!m) throw new Error(`invalid tag at ${pos}`);
+      const m = at(/<([^\s/>]+)/y);
+      if (!m || !isName(m[1])) throw new Error(`invalid tag at ${pos}`);
       pos += m[0].length;
       const el = { name: m[1], attrs: [], children: [] };
       for (;;) {
@@ -81,10 +130,17 @@ export function parseXml(text) {
         const start = pos;
         while (pos < text.length && /\s/.test(text[pos])) pos++;
         const ws = text.slice(start, pos);
-        if (text.startsWith('/>', pos)) { pos += 2; top().children.push(el); break; }
-        if (text[pos] === '>') { pos += 1; top().children.push(el); stack.push(el); break; }
-        const a = /^([^\s=/>]+)\s*=\s*(["'])/.exec(text.slice(pos, pos + 256));
-        if (!a || ws.length === 0) throw new Error(`invalid attribute at ${pos}`);
+        const empty = text.startsWith('/>', pos);
+        if (empty || text[pos] === '>') {
+          const scope = innerScope(el.attrs, scopes[scopes.length - 1]);
+          if (el.attrs.length > 1) checkUnique(el.attrs, scope);
+          pos += empty ? 2 : 1;
+          top().children.push(el);
+          if (!empty) { stack.push(el); scopes.push(scope); }
+          break;
+        }
+        const a = at(/([^\s=/>]+)\s*=\s*(["'])/y);
+        if (!a || !isName(a[1]) || ws.length === 0) throw new Error(`invalid attribute at ${pos}`);
         pos += a[0].length;
         el.attrs.push([a[1], unescape(until(a[2], 'attribute value'))]);
       }
@@ -106,17 +162,14 @@ export function parseXml(text) {
 }
 
 /**
- * Resolves the namespace of every element and attribute (xmlns declarations).
+ * Resolves the namespace of an element and its attributes (xmlns declarations).
  * @param {XmlElement} el Element.
  * @param {Map<string, string>} scope Prefix → URI of the enclosing elements.
- * @returns {object} Element with `ns`, `prefix`, `local`, resolved `attrs` and `children`.
+ * @returns {{node: object, inner: Map<string, string>}} Element with `ns`, `prefix`, `local`,
+ *   resolved `attrs` and (not yet resolved) `children`; the prefixes inside it.
  */
-function resolve(el, scope) {
-  const inner = new Map(scope);
-  for (const [name, value] of el.attrs) {
-    if (name === 'xmlns') inner.set('', value);
-    else if (name.startsWith('xmlns:')) inner.set(name.slice(6), value);
-  }
+function resolveElement(el, scope) {
+  const inner = innerScope(el.attrs, scope);
   const split = (qname, isAttr) => {
     const i = qname.indexOf(':');
     const prefix = i < 0 ? '' : qname.slice(0, i);
@@ -124,11 +177,32 @@ function resolve(el, scope) {
     const ns = prefix === 'xml' ? XML_NS : (isAttr && !prefix ? null : inner.get(prefix) ?? null);
     return { prefix, local, ns };
   };
-  return {
+  const node = {
     ...split(el.name, false),
     attrs: el.attrs.filter(([n]) => n !== 'xmlns' && !n.startsWith('xmlns:')).map(([n, value]) => ({ ...split(n, true), value })),
-    children: el.children.map((c) => (typeof c === 'string' ? c : resolve(c, inner))),
+    children: el.children,
   };
+  return { node, inner };
+}
+
+/**
+ * Resolves the namespaces of an element tree (with a stack: the depth has no limit).
+ * @param {XmlElement} root Root element.
+ * @returns {object} Resolved tree (see resolveElement).
+ */
+function resolve(root) {
+  const first = resolveElement(root, new Map([['xml', XML_NS]]));
+  const todo = [first];
+  while (todo.length) {
+    const { node, inner } = todo.pop();
+    node.children = node.children.map((c) => {
+      if (typeof c === 'string') return c;
+      const child = resolveElement(c, inner);
+      todo.push(child);
+      return child.node;
+    });
+  }
+  return first.node;
 }
 
 /**
@@ -142,7 +216,16 @@ const elements = (el) => el.children.filter((c) => typeof c !== 'string');
  * @param {object} el Resolved element.
  * @returns {string} Text.
  */
-const textOf = (el) => el.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('');
+function textOf(el) {
+  let s = '';
+  const todo = [el];
+  while (todo.length) {
+    const n = todo.pop();
+    if (typeof n === 'string') s += n;
+    else for (let i = n.children.length - 1; i >= 0; i--) todo.push(n.children[i]);
+  }
+  return s;
+}
 /**
  * Tells whether a node is a given RDF element.
  * @param {object} node Resolved element.
@@ -158,6 +241,27 @@ const isRdf = (node, local) => node.ns === RDF && node.local === local;
  * @returns {string|undefined} Value.
  */
 const attr = (el, ns, local) => el.attrs.find((a) => a.ns === ns && a.local === local)?.value;
+/**
+ * Tells whether an attribute is a property: not an RDF or xml attribute (rdf:about, xml:lang …)
+ * and not one without a namespace.
+ * @param {{ns: string|null}} a Resolved attribute.
+ * @returns {boolean} True for a property attribute.
+ */
+const isPropertyAttr = (a) => a.ns !== RDF && a.ns !== XML_NS && a.ns !== null;
+/**
+ * Tells whether an empty element is a structure with its fields as attributes (RDF/XML 2.12): not
+ * one with a value of its own (rdf:resource, rdf:value), whose attributes are qualifiers.
+ * @param {object} el Resolved property element or rdf:li.
+ * @returns {boolean} True for such a structure.
+ */
+const isAttributeStruct = (el) => el.attrs.some(isPropertyAttr) && attr(el, RDF, 'resource') === undefined && attr(el, RDF, 'value') === undefined
+  && el.children.every((c) => typeof c === 'string' && !c.trim());
+/**
+ * Simple value of a property element or rdf:li.
+ * @param {object} el Resolved element.
+ * @returns {string} Its rdf:resource, rdf:value or text.
+ */
+const simpleValue = (el) => attr(el, RDF, 'resource') ?? attr(el, RDF, 'value') ?? textOf(el);
 
 /**
  * Names a property or a structure field. Fields keep the namespace and prefix of the top-level
@@ -178,14 +282,13 @@ const nameOf = (node, path, top) => (top
  * @param {string} path Name prefix for structure fields ("" at top level).
  * @param {object[]} out Properties.
  * @param {{namespace: string, prefix: string}|null} [top] The top-level property, inside a structure.
+ * @param {number} [depth] Enclosing structures.
  * @returns {void}
  */
-function readDescription(desc, path, out, top = null) {
-  for (const a of desc.attrs) {
-    if (a.ns === RDF || a.ns === XML_NS || a.ns === null) continue;
-    out.push({ ...nameOf(a, path, top), value: a.value });
-  }
-  for (const prop of elements(desc)) readProperty(prop, path, out, top);
+function readDescription(desc, path, out, top = null, depth = 0) {
+  if (depth > MAX_DEPTH) throw new Error(`structures nested more than ${MAX_DEPTH} levels deep`);
+  for (const a of desc.attrs) if (isPropertyAttr(a)) out.push({ ...nameOf(a, path, top), value: a.value });
+  for (const prop of elements(desc)) readProperty(prop, path, out, top, depth);
 }
 
 /**
@@ -194,25 +297,27 @@ function readDescription(desc, path, out, top = null) {
  * @param {string} path Name prefix.
  * @param {object[]} out Properties.
  * @param {{namespace: string, prefix: string}|null} [top] The top-level property, inside a structure.
+ * @param {number} [depth] Enclosing structures.
  * @returns {void}
  */
-function readProperty(prop, path, out, top = null) {
+function readProperty(prop, path, out, top = null, depth = 0) {
   const base = nameOf(prop, path, top);
   const owner = top ?? base;
   const resource = attr(prop, RDF, 'resource');
   if (resource !== undefined) { out.push({ ...base, value: resource }); return; }
-  if (attr(prop, RDF, 'parseType') === 'Resource') { readDescription(prop, `${base.name}/`, out, owner); return; }
+  if (attr(prop, RDF, 'parseType') === 'Resource' || isAttributeStruct(prop)) { readDescription(prop, `${base.name}/`, out, owner, depth + 1); return; }
   const [first] = elements(prop);
   if (first && ['Bag', 'Seq', 'Alt'].some((k) => isRdf(first, k))) {
     const items = elements(first).filter((li) => isRdf(li, 'li'));
-    // Items that are structures (rdf:parseType="Resource" or a nested rdf:Description) give their
-    // fields as "name[n]/field", like structure properties; the other items are the values.
-    const structOf = (li) => (attr(li, RDF, 'parseType') === 'Resource' ? li : elements(li).find((e) => isRdf(e, 'Description')) ?? null);
+    // Items that are structures (rdf:parseType="Resource", fields as attributes or a nested
+    // rdf:Description) give their fields as "name[n]/field", like structure properties; the other
+    // items are the values.
+    const structOf = (li) => (attr(li, RDF, 'parseType') === 'Resource' || isAttributeStruct(li) ? li : elements(li).find((e) => isRdf(e, 'Description')) ?? null);
     const simple = items.filter((li) => !structOf(li));
     const fields = [];
-    items.forEach((li, i) => { const st = structOf(li); if (st) readDescription(st, `${base.name}[${i + 1}]/`, fields, owner); });
+    items.forEach((li, i) => { const st = structOf(li); if (st) readDescription(st, `${base.name}[${i + 1}]/`, fields, owner, depth + 1); });
     if (simple.length || !fields.length) {
-      const entry = { ...base, arrayType: first.local, values: simple.map((li) => attr(li, RDF, 'resource') ?? textOf(li)) };
+      const entry = { ...base, arrayType: first.local, values: simple.map(simpleValue) };
       const langs = simple.map((li) => attr(li, XML_NS, 'lang') ?? null);
       if (first.local === 'Alt' && langs.some((l) => l !== null)) entry.languages = langs;
       out.push(entry);
@@ -220,8 +325,8 @@ function readProperty(prop, path, out, top = null) {
     out.push(...fields);
     return;
   }
-  if (first && isRdf(first, 'Description')) { readDescription(first, `${base.name}/`, out, owner); return; }
-  out.push({ ...base, value: textOf(prop) });
+  if (first && isRdf(first, 'Description')) { readDescription(first, `${base.name}/`, out, owner, depth + 1); return; }
+  out.push({ ...base, value: simpleValue(prop) });
 }
 
 /**
@@ -229,24 +334,25 @@ function readProperty(prop, path, out, top = null) {
  * @param {string} rawText XMP text (with or without xpacket wrapper).
  * @param {(d: {severity: string, code: string, params: object}) => void} [report] Records a
  *   diagnostic when the text is not well-formed XML.
- * @returns {{rawText: string, properties: object[]}} The original text and the properties
- *   ({namespace, prefix, name, value} or {…, arrayType, values[, languages]}).
+ * @returns {{rawText: string, properties: object[], error?: string}} The original text and the
+ *   properties ({namespace, prefix, name, value} or {…, arrayType, values[, languages]}); `error`
+ *   when they could not be read.
  */
 export function parseXmp(rawText, report = () => {}) {
-  let root;
   try {
-    root = resolve(parseXml(rawText), new Map([['xml', XML_NS]]));
+    const properties = [];
+    const todo = [resolve(parseXml(rawText))];
+    while (todo.length) {
+      const el = todo.pop();
+      if (isRdf(el, 'Description')) readDescription(el, '', properties);
+      else todo.push(...elements(el).reverse());
+    }
+    return { rawText, properties };
   } catch (e) {
-    report({ severity: 'warning', code: 'decodeFailed', params: { reason: `XMP: ${e.message}` } });
-    return { rawText, properties: [] };
+    const error = `XMP: ${e.message}`;
+    report({ severity: 'warning', code: 'decodeFailed', params: { reason: error } });
+    return { rawText, properties: [], error };
   }
-  const properties = [];
-  const walk = (el) => {
-    if (isRdf(el, 'Description')) readDescription(el, '', properties);
-    else elements(el).forEach(walk);
-  };
-  walk(root);
-  return { rawText, properties };
 }
 
 /**

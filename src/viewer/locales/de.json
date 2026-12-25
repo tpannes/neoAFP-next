@@ -684,6 +684,7 @@
     "xmp.owner.objectContainer": "Objekt-Container",
     "xmp.owner.object": "Objekt",
     "xmp.noProperties": "Keine Eigenschaften",
+    "xmp.failed": "Metadaten nicht lesbar: {reason}",
     "tagging.title": "Dokumentstruktur (AFP Tagging)",
     "tagging.tags": "{count} Verweise",
     "tagging.order": "Lesereihenfolge {n}",
