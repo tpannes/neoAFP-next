@@ -31,7 +31,10 @@ async function start() {
   resources.attach(client, app);
   const compare = document.createElement('compare-view');
   app.registerScreen('compare', compare);
-  compare.attach(client, app, () => viewer.doc?.id ?? null);
+  compare.attach(client, app, () => viewer.doc?.id ?? null, async (fileId, row) => {
+    app.showScreen('viewer');
+    await viewer.showField(fileId, row);
+  });
   app.showScreen('viewer');
   // Files opened by double-click in the installed app (one window per launch). A single
   // resource without an AFP file opens straight in the Resource-Explorer's fullscreen view.

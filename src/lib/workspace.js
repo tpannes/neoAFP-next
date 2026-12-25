@@ -24,6 +24,7 @@ import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
 import { pageWords } from './compare/text-compare.js';
 import { wordsOutside } from './compare/areas.js';
+import { compareStructureStep } from './compare/structure-compare.js';
 import { wordSignature } from './compare/page-match.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
 import { placeItem } from './render/transform.js';
@@ -1082,6 +1083,26 @@ export class Workspace {
   async getCompareSignature(documentId, pageNumber, options = {}) {
     const words = wordsOutside(pageWords(await this.getRenderModel(documentId, pageNumber), options), options.areas ?? []);
     return words.length ? wordSignature(words.map((w) => w.text)) : null;
+  }
+
+  /**
+   * Compares one step of the structure of two files (specs/003-afp-compare, FR-040–FR-044), see
+   * compare/structure-compare.js. Files with pending changes are refused: their fields are those of
+   * the original.
+   * @param {string} leftId Left file.
+   * @param {string} rightId Right file.
+   * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}}} what
+   *   The inline resources, or what follows one page pair up to and including the next one.
+   * @returns {Promise<{differences: import('./compare/structure-compare.js').Difference[], more: number,
+   *   page: {differences: object[], more: number}|null}>} Differences.
+   */
+  async compareStructure(leftId, rightId, what) {
+    const { tle = null, nop = null } = this.codePageOverrides;
+    const sides = [leftId, rightId].map((id) => {
+      if (this.editSessions?.get(id)?.active.length) throw Object.assign(new Error('pending changes'), { code: 'pendingChanges' });
+      return { file: this.#document(id), tle, nop };
+    });
+    return compareStructureStep(...sides, what);
   }
 
   /**

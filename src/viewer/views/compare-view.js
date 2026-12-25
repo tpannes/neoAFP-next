@@ -2,15 +2,18 @@
  * AFP compare screen (specs/003-afp-compare): two open AFP files page by page. The top bar holds
  * the two files; below are the tools (side by side or overlay, differences, zoom, accuracy), the
  * list of page pairs with their state, the pages with the differences marked and the list of what
- * differs on the pair. Comparing goes on in the background while the screen is shown.
+ * differs on the pair. Comparing goes on in the background while the screen is shown. The switch
+ * "Pages | Structure" shows the differences of the structured fields instead (compare-structure.js).
  */
 
 import '../components/compare-pages.js';
 import '../components/compare-areas.js';
+import '../components/compare-structure.js';
 import '../render/image-renderer.js';
 import '../render/pdf-bridge.js';
 import { ZOOM_STEPS } from '../components/compare-pages.js';
 import { CompareRun } from '../compare/compare-run.js';
+import { StructureRun } from '../compare/structure-run.js';
 import { TemplateStore, STORAGE_KEY } from '../compare/template-store.js';
 import { rasterPage } from '../compare/page-raster.js';
 import { CanvasRenderer } from '../render/canvas-renderer.js';
@@ -67,12 +70,15 @@ export class CompareView extends HTMLElement {
    * @param {WorkerClient} client Parser worker client.
    * @param {HTMLElement} app Application frame.
    * @param {() => string|null} shownFile Id of the file the AFP-Viewer shows.
+   * @param {(fileId: string, row: number) => void} showField Opens a field in the structure view.
    * @returns {void}
    */
-  attach(client, app, shownFile) {
+  attach(client, app, shownFile, showField) {
     this.client = client;
     this.app = app;
     this.shownFile = shownFile;
+    this.showField = showField;
+    this.level = 'pages';
     this.files = [];
     this.leftId = null;
     this.rightId = null;
@@ -88,6 +94,7 @@ export class CompareView extends HTMLElement {
         return this.worker.request({ method: 'compareImages', args: [left, right, options], transfer: [left, right].filter(Boolean).map((p) => p.pixels.buffer) });
       },
     });
+    this.structureRun = new StructureRun((method, args) => client.request({ method, args, priority: 'low' }));
     this.run.setTolerance(loadPrefs().compareTolerance);
     this.store = new TemplateStore(browserStorage());
     this.run.setAreas(this.store.areas);
@@ -97,7 +104,13 @@ export class CompareView extends HTMLElement {
     });
     this.run.addEventListener('change', () => this.#refresh());
     this.#build();
-    app.addEventListener('screenchange', ({ detail }) => (detail.screen === 'compare' ? this.#enter() : this.run.pause()));
+    app.addEventListener('screenchange', ({ detail }) => {
+      if (detail.screen === 'compare') this.#enter();
+      else {
+        this.run.pause();
+        this.structureRun.pause();
+      }
+    });
     app.addEventListener('filesadded', () => {
       if (app.activeScreen === 'compare') this.#enter();
     });
@@ -112,6 +125,7 @@ export class CompareView extends HTMLElement {
       this.#showTolerance();
       this.#fillTemplates();
       this.areas.build();
+      this.structure.build();
       this.#showDetails();
       if (!this.hidden) this.#showPair();
     });
@@ -134,6 +148,12 @@ export class CompareView extends HTMLElement {
       el('span', { className: 'compare-side right', i18n: 'compare.right' }), this.rightSelect);
     applyTranslations(this.barItems);
 
+    this.levelButtons = new Map([['pages', 'pages', 'compare.level.pages'], ['structure', 'tree', 'compare.level.structure']].map(([level, symbol, key]) => {
+      const b = iconButton(symbol, key);
+      b.addEventListener('click', () => this.#setLevel(level));
+      return [level, b];
+    }));
+    const levels = el('div', { className: 'segmented', attrs: { role: 'group', 'data-i18n-attr': 'aria-label:compare.level' } }, ...this.levelButtons.values());
     this.modeButtons = new Map([['side', 'sheetSides', 'compare.sideBySide'], ['overlay', 'laidOver', 'compare.overlay']].map(([mode, symbol, key]) => {
       const b = iconButton(symbol, key);
       b.addEventListener('click', () => this.#setMode(mode));
@@ -164,9 +184,9 @@ export class CompareView extends HTMLElement {
     this.areasButton.setAttribute('aria-pressed', 'false');
     this.areasButton.addEventListener('click', () => this.#editAreas(this.areas.hidden));
     this.toolbar = el('div', { className: 'browser-toolbar compare-toolbar', attrs: { role: 'toolbar', 'data-i18n-attr': 'aria-label:compare.title' } },
-      modes, el('div', { className: 'tool-group' }, this.upButton, this.downButton),
-      el('div', { className: 'tool-group' }, zoomOut, this.zoomSelect, zoomIn), tolerance,
-      el('div', { className: 'tool-group' }, this.templateSelect, this.areasButton));
+      levels, this.pageTools = el('div', { className: 'compare-page-tools' }, modes, el('div', { className: 'tool-group' }, this.upButton, this.downButton),
+        el('div', { className: 'tool-group' }, zoomOut, this.zoomSelect, zoomIn), tolerance,
+        el('div', { className: 'tool-group' }, this.templateSelect, this.areasButton)));
 
     this.summary = el('p', { className: 'compare-summary' });
     this.progress = el('progress', { attrs: { 'data-i18n-attr': 'aria-label:compare.progress' } });
@@ -204,13 +224,17 @@ export class CompareView extends HTMLElement {
     this.areas.dataset.i18nAttr = 'aria-label:compare.areas';
     this.areas.attach({ store: this.store, pages: this.pages, applying: (areas) => (this.shownPair ? this.run.areasOf(this.shownPair, areas) : areas) });
     this.body.append(this.areas);
+    this.structure = document.createElement('compare-structure');
+    this.structure.className = 'compare-body';
+    this.structure.attach({ run: this.structureRun, showField: (side, row) => this.showField(side === 'left' ? this.leftId : this.rightId, row), hasAreas: () => this.store.areas.length > 0 });
 
     this.empty = el('div', { className: 'empty-state' }, el('div', {}, el('h2', { i18n: 'compare.title' }), this.emptyText = el('p', { i18n: 'compare.needTwo' })));
-    this.replaceChildren(this.toolbar, this.body, this.empty,
+    this.replaceChildren(this.toolbar, this.body, this.structure, this.empty,
       el('p', { className: 'visually-hidden', i18n: 'compare.toleranceHint', attrs: { id: 'compare-tolerance-hint' } }));
     this.#fillZoom();
     this.#fillTemplates();
     this.#setMode('side');
+    this.#setLevel('pages');
     this.#showTolerance();
     applyTranslations(this);
   }
@@ -235,7 +259,10 @@ export class CompareView extends HTMLElement {
     if (usable(this.leftId) && usable(this.rightId)) {
       this.#fillFiles();
       if (anew) this.#setFiles(this.leftId, this.rightId);
-      else this.run.start();
+      else {
+        this.run.start();
+        this.#compareStructure();
+      }
       return;
     }
     const shown = this.shownFile();
@@ -257,13 +284,14 @@ export class CompareView extends HTMLElement {
     this.leftId = ready ? leftId : null;
     this.rightId = ready ? rightId : null;
     this.toolbar.hidden = !ready;
-    this.body.hidden = !ready;
     this.empty.hidden = ready;
+    this.#showLevel();
     const pending = this.files.some((f) => f.pending) && this.files.length > 1;
     this.emptyText.dataset.i18n = pending ? 'compare.pendingChanges' : 'compare.needTwo';
     this.emptyText.textContent = t(this.emptyText.dataset.i18n);
     this.#fillFiles();
     this.finished = false;
+    this.structureRun.setFiles(this.leftId, this.rightId);
     this.run.setFiles(ready ? file(leftId) : null, ready ? file(rightId) : null);
     this.#showPair();
     this.run.start();
@@ -333,6 +361,7 @@ export class CompareView extends HTMLElement {
     this.upButton.disabled = run.nextDifference(-1) < 0;
     this.downButton.disabled = run.nextDifference(1) < 0;
     this.#showSummary();
+    this.#compareStructure();
   }
 
   /** Builds the list of page pairs. */
@@ -488,6 +517,34 @@ export class CompareView extends HTMLElement {
     for (const [m, b] of this.modeButtons) b.setAttribute('aria-pressed', String(m === mode));
     this.legend.hidden = mode !== 'overlay';
     this.pages.setMode(mode);
+  }
+
+  /**
+   * Chooses what is compared on the screen: the pages or the structure.
+   * @param {'pages'|'structure'} level Level.
+   * @returns {void}
+   */
+  #setLevel(level) {
+    this.level = level;
+    for (const [l, b] of this.levelButtons) b.setAttribute('aria-pressed', String(l === level));
+    this.#showLevel();
+    this.structure.refresh();
+    this.#compareStructure();
+  }
+
+  /** Shows the part of the chosen level, if there are two files. */
+  #showLevel() {
+    const ready = Boolean(this.leftId && this.rightId);
+    this.body.hidden = !ready || this.level !== 'pages';
+    this.structure.hidden = !ready || this.level !== 'structure';
+    this.pageTools.hidden = this.level !== 'pages';
+  }
+
+  /** Compares the structure while it is shown, once the pages are paired by content. */
+  #compareStructure() {
+    if (this.level !== 'structure' || this.app.activeScreen !== 'compare' || !this.leftId || !this.run.matched) return;
+    this.structureRun.setPairs(this.run.pairs);
+    this.structureRun.start();
   }
 
   /** Fills the zoom list. */
