@@ -43,14 +43,15 @@ export function toleranceRadius(mm) {
  * Compares two drawn pages.
  * @param {Image|null} a Left page, or null when there is none (white).
  * @param {Image|null} b Right page, or null.
- * @param {{radius?: number, overlay?: boolean}} [o] Largest shift in pixels that is no change;
- *   whether to draw the overlay image too.
+ * @param {{radius?: number, overlay?: boolean, skip?: {x0: number, y0: number, x1: number, y1: number}[]}} [o]
+ *   Largest shift in pixels that is no change; whether to draw the overlay image too; pixel
+ *   rectangles that do not count (x1 and y1 excluded).
  * @returns {{width: number, height: number, identical: boolean, changed: number,
  *   boxes: {x: number, y: number, w: number, h: number}[], overlay?: Uint8ClampedArray}} Frame
- *   size, whether not a single pixel differs, number of pixels that count as changed, changed
+ *   size, whether not a single pixel differs (`skip` does not matter here), number of pixels that count as changed, changed
  *   areas (fractions of the frame) and the overlay.
  */
-export function compareImages(a, b, { radius = 0, overlay = false } = {}) {
+export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } = {}) {
   const width = Math.max(a?.width ?? 0, b?.width ?? 0, 1);
   const height = Math.max(a?.height ?? 0, b?.height ?? 0, 1);
   const pa = framed(a, width, height);
@@ -75,10 +76,35 @@ export function compareImages(a, b, { radius = 0, overlay = false } = {}) {
     }
   }
   const identical = !changed;
-  if (changed && radius > 0) changed = dropShifted(pa, pb, mask, { width, height, radius, x0, y0, x1, y1 });
+  if (changed && skip.length) changed = clearRects(mask, width, height, skip, 0);
+  if (changed && radius > 0) {
+    changed = dropShifted(pa, pb, mask, { width, height, radius, x0, y0, x1, y1 });
+    // The blur carries what differs in an area one pixel beyond its edge.
+    if (changed && skip.length) changed = clearRects(mask, width, height, skip, 1);
+  }
   const out = { width, height, identical, changed, boxes: changed ? maskBoxes(mask, width, height) : [] };
   if (overlay) out.overlay = drawOverlay(pa, pb, mask);
   return out;
+}
+
+/**
+ * Takes the pixels of rectangles out of the changed ones.
+ * @param {Uint8Array} mask Changed pixels; rewritten.
+ * @param {number} width Frame width.
+ * @param {number} height Frame height.
+ * @param {{x0: number, y0: number, x1: number, y1: number}[]} rects Rectangles (x1 and y1 excluded).
+ * @param {number} margin Pixels added on every side.
+ * @returns {number} Pixels that still count as changed.
+ */
+function clearRects(mask, width, height, rects, margin) {
+  for (const r of rects) {
+    const x0 = Math.min(width, Math.max(0, r.x0 - margin));
+    const x1 = Math.min(width, r.x1 + margin);
+    for (let y = Math.max(0, r.y0 - margin); y < Math.min(height, r.y1 + margin); y++) mask.fill(0, y * width + x0, y * width + x1);
+  }
+  let changed = 0;
+  for (let i = 0; i < mask.length; i++) changed += mask[i];
+  return changed;
 }
 
 /**

@@ -7,6 +7,7 @@
 
 import { matchPages, inkSignature, INK_DPI } from '../../lib/compare/page-match.js';
 import { compareWords } from '../../lib/compare/text-compare.js';
+import { areasOfPage, areaPixels, firstPages, whiten, wordsOutside } from '../../lib/compare/areas.js';
 import { COMPARE_DPI, toleranceRadius } from '../../lib/compare/image-compare.js';
 
 /** Page units per millimeter. */
@@ -23,7 +24,8 @@ const SAME_SIZE = 1;
  * @property {object[]} boxes Changed areas (fractions of the frame).
  * @property {object[]} words Changed words (compareWords).
  * @property {{left: number[], right: number[]}|null} sizes Page sizes in page units.
- * @property {boolean} identical Not a single pixel differs: the result holds at every tolerance.
+ * @property {boolean} identical Not a single pixel or word differs, areas left out included: the
+ *   result holds at every tolerance and with any areas.
  * @property {boolean} substituted Drawn with a substitute font or without a missing resource.
  */
 
@@ -48,6 +50,10 @@ export class CompareRun extends EventTarget {
     this.right = null;
     this.tolerance = 0;
     this.hideTestPrint = false;
+    /** @type {import('../../lib/compare/areas.js').Area[]} Areas that do not count. */
+    this.areas = [];
+    /** @type {{left: Set<number>, right: Set<number>}|null} First pages of the documents; null: not read yet. */
+    this.firstPages = null;
     /** @type {{left: number, right: number}[]} Page numbers; 0: no such page. */
     this.pairs = [];
     /** @type {PairResult[]} */
@@ -78,6 +84,9 @@ export class CompareRun extends EventTarget {
     this.left = left;
     this.right = right;
     this.pagesRead = 0;
+    this.firstPages = null;
+    /** Whether the pairs came from the content before the areas changed. */
+    this.pairedOnce = false;
     const n = left && right ? left.pageCount : 0;
     const m = left && right ? right.pageCount : 0;
     this.pairs = Array.from({ length: Math.max(n, m) }, (_, i) => ({ left: i < n ? i + 1 : 0, right: i < m ? i + 1 : 0 }));
@@ -112,6 +121,42 @@ export class CompareRun extends EventTarget {
     if (again) this.start();
   }
 
+  /**
+   * Sets the areas that do not count. Results they do not touch are kept. The pages are paired
+   * again, because the words in the areas have no say in it; until then the pairs stay.
+   * @param {import('../../lib/compare/areas.js').Area[]} areas Areas.
+   * @returns {void}
+   */
+  setAreas(areas) {
+    if (JSON.stringify(areas) === JSON.stringify(this.areas)) return;
+    const before = this.pairs.map((p) => JSON.stringify(this.areasOf(p)));
+    this.areas = areas;
+    const again = this.running;
+    this.pause();
+    if (this.left && this.left.id !== this.right.id) {
+      this.results = this.results.map((r, i) => {
+        const compared = r.state === 'same' || r.state === 'different';
+        return !compared || r.identical || before[i] === JSON.stringify(this.areasOf(this.pairs[i])) ? r : { ...this.#blank(this.pairs[i]), state: 'waiting' };
+      });
+      this.matched = false;
+      this.pagesRead = 0;
+    }
+    this.#changed();
+    if (again) this.start();
+  }
+
+  /**
+   * The areas that apply to a pair. The left page decides whether it is a first page.
+   * @param {{left: number, right: number}} pair Pair.
+   * @param {import('../../lib/compare/areas.js').Area[]} [areas] Areas to pick from.
+   * @returns {import('../../lib/compare/areas.js').Area[]} Areas; all of them while the first
+   *   pages are not known yet.
+   */
+  areasOf(pair, areas = this.areas) {
+    if (!this.firstPages) return areas;
+    return areasOfPage(areas, pair.left ? this.firstPages.left.has(pair.left) : this.firstPages.right.has(pair.right));
+  }
+
   /** Stops the work; start() goes on where it stopped. */
   pause() {
     this.generation++;
@@ -126,9 +171,19 @@ export class CompareRun extends EventTarget {
     if (this.running || !this.left || !this.right) return;
     this.running = true;
     const mine = this.generation;
+    if (!this.firstPages) {
+      const [left, right] = await Promise.all([this.left, this.right].map((f) => this.#firstPages(f)));
+      if (mine !== this.generation) return;
+      this.firstPages = { left, right };
+      this.#changed();
+    }
+    const taken = new Set();
+    // Changed areas: the pair on screen comes before the pairing, so that the effect shows at once.
+    const shown = this.results[this.shown];
+    if (this.pairedOnce && shown?.state === 'waiting' && this.pairs[this.shown].left && this.pairs[this.shown].right) await this.#compareAt(this.shown, mine);
+    if (mine !== this.generation) return;
     if (!this.matched) await this.#match(mine);
     if (mine !== this.generation) return;
-    const taken = new Set();
     await Promise.all(Array.from({ length: LANES }, () => this.#lane(mine, taken)));
     if (mine !== this.generation) return;
     this.running = false;
@@ -158,16 +213,39 @@ export class CompareRun extends EventTarget {
       const i = this.results[this.shown] && free(this.results[this.shown], this.shown) ? this.shown : this.results.findIndex(free);
       if (i < 0) return;
       taken.add(i);
-      let result;
-      try {
-        result = await this.#comparePair(this.pairs[i]);
-      } catch {
-        result = { ...this.#blank(this.pairs[i]), state: 'failed' };
-      }
+      await this.#compareAt(i, mine);
       taken.delete(i);
-      if (mine !== this.generation) return;
-      this.results[i] = result;
-      this.#changed();
+    }
+  }
+
+  /**
+   * Compares the pair at a position and keeps the result.
+   * @param {number} i Position.
+   * @param {number} mine Generation this work belongs to.
+   * @returns {Promise<void>} Resolves when done; a result of an older generation is thrown away.
+   */
+  async #compareAt(i, mine) {
+    let result;
+    try {
+      result = await this.#comparePair(this.pairs[i]);
+    } catch {
+      result = { ...this.#blank(this.pairs[i]), state: 'failed' };
+    }
+    if (mine !== this.generation) return;
+    this.results[i] = result;
+    this.#changed();
+  }
+
+  /**
+   * Reads which pages are the first ones of their document.
+   * @param {{id: string, pageCount: number}} file File.
+   * @returns {Promise<Set<number>>} Page numbers; page 1 if the documents cannot be read.
+   */
+  async #firstPages(file) {
+    try {
+      return firstPages(await this.request('getDocumentOutline', [file.id], false));
+    } catch {
+      return new Set([1]);
     }
   }
 
@@ -192,15 +270,17 @@ export class CompareRun extends EventTarget {
     const size = (p) => [p.model.widthUnits, p.model.heightUnits];
     const sizes = { left: size(a), right: size(b) };
     const frame = { width: Math.max(sizes.left[0], sizes.right[0]), height: Math.max(sizes.left[1], sizes.right[1]) };
-    const words = compareWords(a.words, b.words, { frame, tolerance: this.tolerance * UNITS_PER_MM });
+    const areas = this.areasOf(pair);
+    const wordOptions = { frame, tolerance: this.tolerance * UNITS_PER_MM };
+    const words = compareWords(wordsOutside(a.words, areas), wordsOutside(b.words, areas), wordOptions);
     const radius = toleranceRadius(this.tolerance);
-    const image = await this.compare(await this.raster(a.model, COMPARE_DPI), await this.raster(b.model, COMPARE_DPI), { radius });
+    const image = await this.compare(await this.raster(a.model, COMPARE_DPI), await this.raster(b.model, COMPARE_DPI), { radius, skip: areaPixels(areas, COMPARE_DPI) });
     const reasons = [];
     if (sizes.left.some((v, i) => Math.abs(v - sizes.right[i]) > SAME_SIZE)) reasons.push('pageSize');
     if (image.changed) reasons.push('image');
     if (words.length) reasons.push('words');
     const substituted = [a, b].some((p) => p.model.items.some((item) => item.type === 'placeholder' || item.font?.kind === 'substitute'));
-    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && !words.length, substituted };
+    return { state: reasons.length ? 'different' : 'same', reasons, boxes: image.boxes, words, sizes, identical: image.identical && !words.length && (!areas.length || !compareWords(a.words, b.words, wordOptions).length), substituted };
   }
 
   /**
@@ -212,7 +292,7 @@ export class CompareRun extends EventTarget {
     const pair = this.pairs[i];
     const [a, b] = await Promise.all([this.#page('left', pair.left, true), this.#page('right', pair.right, true)]);
     const draw = (p) => (p ? this.raster(p.model, COMPARE_DPI) : null);
-    return this.compare(await draw(a), await draw(b), { radius: toleranceRadius(this.tolerance), overlay: true });
+    return this.compare(await draw(a), await draw(b), { radius: toleranceRadius(this.tolerance), overlay: true, skip: areaPixels(this.areasOf(pair), COMPARE_DPI) });
   }
 
   /**
@@ -223,10 +303,10 @@ export class CompareRun extends EventTarget {
   async #match(mine) {
     this.pagesRead = 0;
     const signatures = [];
-    for (const { id, pageCount } of [this.left, this.right]) {
+    for (const [side, { id, pageCount }] of [['left', this.left], ['right', this.right]]) {
       const list = [];
       for (let page = 1; page <= pageCount; page++) {
-        list.push(await this.#signature(id, page));
+        list.push(await this.#signature(id, page, areasOfPage(this.areas, this.firstPages[side].has(page))));
         if (mine !== this.generation) return;
         this.pagesRead++;
         this.#changed();
@@ -234,10 +314,13 @@ export class CompareRun extends EventTarget {
       signatures.push(list);
     }
     const before = this.pairs[this.shown];
+    // Compared before the pages were paired again: what is not waiting still holds.
+    const known = new Map(this.pairs.map((p, i) => [`${p.left}-${p.right}`, this.results[i]]).filter(([, r]) => r.state !== 'waiting'));
     this.pairs = matchPages(...signatures);
     this.matched = true;
+    this.pairedOnce = true;
     this.shown = Math.max(0, this.pairs.findIndex((p) => (before?.left ? p.left === before.left : p.right === before?.right)));
-    this.results = this.pairs.map((p) => this.#blank(p));
+    this.results = this.pairs.map((p) => known.get(`${p.left}-${p.right}`) ?? this.#blank(p));
     this.#changed();
   }
 
@@ -245,13 +328,14 @@ export class CompareRun extends EventTarget {
    * The signature of a page.
    * @param {string} id File id.
    * @param {number} page Page number.
+   * @param {import('../../lib/compare/areas.js').Area[]} areas Areas of this page.
    * @returns {Promise<object>} Signature; an empty one, which matches no page, if the page cannot be read.
    */
-  async #signature(id, page) {
+  async #signature(id, page, areas) {
     try {
-      const words = await this.request('getCompareSignature', [id, page, { hideTestPrint: this.hideTestPrint }], false);
+      const words = await this.request('getCompareSignature', [id, page, { hideTestPrint: this.hideTestPrint, areas }], false);
       if (words) return words;
-      return inkSignature(await this.raster(await this.request('getRenderModel', [id, page], false), INK_DPI));
+      return inkSignature(whiten(await this.raster(await this.request('getRenderModel', [id, page], false), INK_DPI), areaPixels(areas, INK_DPI)));
     } catch {
       return {};
     }

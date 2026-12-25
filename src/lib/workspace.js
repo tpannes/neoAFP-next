@@ -23,6 +23,7 @@ import { isSystemFile } from './io/system-files.js';
 import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
 import { pageWords } from './compare/text-compare.js';
+import { wordsOutside } from './compare/areas.js';
 import { wordSignature } from './compare/page-match.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
 import { placeItem } from './render/transform.js';
@@ -1073,12 +1074,13 @@ export class Workspace {
    * Returns the signature by which the comparison pairs pages with text (FR-010).
    * @param {string} documentId Document file id.
    * @param {number} pageNumber Page number starting at 1.
-   * @param {{hideTestPrint?: boolean}} [options] Whether test print marks are left out.
+   * @param {{hideTestPrint?: boolean, areas?: import('./compare/areas.js').Area[]}} [options]
+   *   Whether test print marks are left out; areas of this page whose words do not count.
    * @returns {Promise<import('./compare/page-match.js').PageSignature|null>} Signature, or null for
-   *   a page without text (its signature is made from the drawn page).
+   *   a page without text that counts (its signature is made from the drawn page).
    */
   async getCompareSignature(documentId, pageNumber, options = {}) {
-    const words = pageWords(await this.getRenderModel(documentId, pageNumber), options);
+    const words = wordsOutside(pageWords(await this.getRenderModel(documentId, pageNumber), options), options.areas ?? []);
     return words.length ? wordSignature(words.map((w) => w.text)) : null;
   }
 

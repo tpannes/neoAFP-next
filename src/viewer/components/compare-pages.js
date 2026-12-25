@@ -2,6 +2,8 @@
  * <compare-pages>: the page pair on screen in AFP compare (specs/003-afp-compare), side by side
  * or laid over each other, with the changed areas framed. The pages are drawn at the zoom; the
  * frames and the overlay come from the comparison, so what is marked does not depend on the zoom.
+ * Every page has a layer for the areas left out (compare-areas.js), which hears of new pages by
+ * the event `layout`.
  */
 
 import { t } from '../i18n/i18n.js';
@@ -72,6 +74,15 @@ export class ComparePages extends HTMLElement {
   }
 
   /**
+   * Draws the overlay again after other settings; the page frame stays.
+   * @returns {void}
+   */
+  refreshOverlay() {
+    const sheet = this.sheets?.find((s) => s.side === 'overlay');
+    if (sheet) this.#drawOverlay(sheet, ++this.token);
+  }
+
+  /**
    * Sets the zoom.
    * @param {number|null} zoom Percent, or null to fit the width.
    * @returns {void}
@@ -136,7 +147,8 @@ export class ComparePages extends HTMLElement {
     const { left, right } = this.models;
     const sides = this.mode === 'side' ? ['left', 'right'] : ['overlay'];
     this.width = this.clientWidth;
-    const units = {
+    /** Size of the frame in page units. */
+    const units = this.units = {
       width: Math.max(left?.widthUnits ?? 0, right?.widthUnits ?? 0, 1),
       height: Math.max(left?.heightUnits ?? 0, right?.heightUnits ?? 0, 1),
     };
@@ -148,6 +160,7 @@ export class ComparePages extends HTMLElement {
     this.replaceChildren(...this.sheets.map((s) => s.element));
     this.mark(this.result, this.focused);
     this.dispatchEvent(new Event('zoomchange'));
+    this.dispatchEvent(new Event('layout'));
     for (const sheet of this.sheets) {
       if (sheet.side === 'overlay') await this.#drawOverlay(sheet, token);
       else if (this.models[sheet.side]) await this.#drawPage(sheet, this.models[sheet.side], token);
@@ -160,7 +173,7 @@ export class ComparePages extends HTMLElement {
    * @param {'left'|'right'|'overlay'} side Side.
    * @param {number} width Width in CSS pixels.
    * @param {number} height Height in CSS pixels.
-   * @returns {{side: string, element: HTMLElement, canvas: HTMLCanvasElement, marks: HTMLElement}} Parts.
+   * @returns {{side: string, element: HTMLElement, canvas: HTMLCanvasElement, marks: HTMLElement, areas: HTMLElement}} Parts.
    */
   #sheet(side, width, height) {
     const page = this.pair[side];
@@ -179,7 +192,9 @@ export class ComparePages extends HTMLElement {
     const marks = document.createElement('div');
     marks.className = 'compare-marks';
     marks.setAttribute('aria-hidden', 'true');
-    sheet.append(canvas, marks);
+    const areas = document.createElement('div');
+    areas.className = 'compare-areas-layer';
+    sheet.append(canvas, marks, areas);
     if (side !== 'overlay' && !this.models[side]) {
       sheet.classList.add('missing');
       const note = document.createElement('p');
@@ -188,7 +203,7 @@ export class ComparePages extends HTMLElement {
       sheet.append(note);
     }
     element.append(caption, sheet);
-    return { side, element, canvas, marks };
+    return { side, element, canvas, marks, areas };
   }
 
   /**

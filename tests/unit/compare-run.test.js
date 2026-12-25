@@ -109,3 +109,46 @@ test('the same file on both sides needs no work; pausing stops and start goes on
   await again.start();
   assert.equal(states(again), 'same same different');
 });
+
+test('an area over the changed number: same; without it different again; the page rule counts (FR-032)', async () => {
+  // Line 2 of a page has its baseline at 1400 (1/1440 inch).
+  const area = (pages, o = {}) => ({ id: 'a', x: 900, y: 1150, w: 6000, h: 350, pages, ...o });
+  const other = compareFile(base.map(([a, b]) => [a, b.replace('00.00', '99.99')]));
+  const run = await compare(compareFile(base), other);
+  assert.equal(states(run), 'different different different');
+  const expect = { all: 'same same same', first: 'same different different', following: 'different same same' };
+  for (const [pages, result] of Object.entries(expect)) {
+    run.setAreas([area(pages)]);
+    await run.start();
+    assert.equal(states(run), result, pages);
+  }
+  run.setAreas([area('all', { y: 5000 })]);
+  await run.start();
+  assert.equal(states(run), 'different different different', 'an area elsewhere');
+  run.setAreas([area('all')]);
+  run.setTolerance(0.5);
+  await run.start();
+  assert.equal(states(run), 'same same same');
+  run.setAreas([]);
+  await run.start();
+  assert.equal(states(run), 'different different different');
+});
+
+test('words in an area have no say in the pairing (FR-011); results it does not touch are kept', async () => {
+  // Without the area, every page shares more words with its neighbor than with its counterpart.
+  const page = (n, stamp) => [`Page ${n} body${n}`, `${stamp} ${stamp}a ${stamp}b ${stamp}c ${stamp}d`];
+  const run = await compare(compareFile([page(1, 'p'), page(2, 'q'), page(3, 'r')]), compareFile([page(1, 'q'), page(2, 'r'), page(3, 's')]));
+  assert.notDeepEqual(run.pairs.map((p) => [p.left, p.right]), [[1, 1], [2, 2], [3, 3]]);
+  run.setAreas([{ id: 'a', x: 900, y: 1150, w: 9000, h: 350, pages: 'all' }]);
+  await run.start();
+  assert.deepEqual(run.pairs.map((p) => [p.left, p.right]), [[1, 1], [2, 2], [3, 3]]);
+  assert.equal(states(run), 'same same same');
+
+  const equal = await compare(compareFile(base), compareFile([base[0], base[1], ['Gamma three', 'Total 301.00']]));
+  const [kept] = equal.results;
+  equal.setAreas([{ id: 'a', x: 900, y: 1150, w: 6000, h: 350, pages: 'all' }]);
+  assert.equal(states(equal), 'same same waiting');
+  await equal.start();
+  assert.equal(states(equal), 'same same same');
+  assert.equal(equal.results[0], kept);
+});

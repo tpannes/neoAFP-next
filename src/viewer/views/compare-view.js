@@ -6,10 +6,12 @@
  */
 
 import '../components/compare-pages.js';
+import '../components/compare-areas.js';
 import '../render/image-renderer.js';
 import '../render/pdf-bridge.js';
 import { ZOOM_STEPS } from '../components/compare-pages.js';
 import { CompareRun } from '../compare/compare-run.js';
+import { TemplateStore, STORAGE_KEY } from '../compare/template-store.js';
 import { rasterPage } from '../compare/page-raster.js';
 import { CanvasRenderer } from '../render/canvas-renderer.js';
 import { WorkerClient } from '../worker-client.js';
@@ -21,10 +23,24 @@ import { icon, iconButton } from '../icons.js';
 const MAX_TOLERANCE = 2;
 /** Time without a change of the slider before pages are compared again, in milliseconds. */
 const SLIDER_DELAY = 350;
+/** Time without a change of the areas before pages are compared again, in milliseconds. */
+const AREAS_DELAY = 350;
 /** Word changes listed per pair at most. */
 const MAX_LISTED = 200;
 /** Icon of every state. */
 const STATE_ICONS = { waiting: 'other', same: 'check', different: 'warning', onlyLeft: 'previous', onlyRight: 'next', failed: 'error' };
+
+/**
+ * The browser storage.
+ * @returns {Storage|null} Storage, or null if the browser gives no access to it.
+ */
+function browserStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Creates an element.
@@ -73,6 +89,12 @@ export class CompareView extends HTMLElement {
       },
     });
     this.run.setTolerance(loadPrefs().compareTolerance);
+    this.store = new TemplateStore(browserStorage());
+    this.run.setAreas(this.store.areas);
+    this.store.addEventListener('change', () => this.#onAreas());
+    window.addEventListener('storage', (e) => {
+      if (e.storageArea === this.store.storage && (e.key === STORAGE_KEY || e.key === null)) this.store.follow(e);
+    });
     this.run.addEventListener('change', () => this.#refresh());
     this.#build();
     app.addEventListener('screenchange', ({ detail }) => (detail.screen === 'compare' ? this.#enter() : this.run.pause()));
@@ -88,6 +110,8 @@ export class CompareView extends HTMLElement {
       this.#fillFiles();
       this.#rebuildList();
       this.#showTolerance();
+      this.#fillTemplates();
+      this.areas.build();
       this.#showDetails();
       if (!this.hidden) this.#showPair();
     });
@@ -134,9 +158,15 @@ export class CompareView extends HTMLElement {
     const tolerance = el('div', { className: 'compare-tolerance', attrs: { 'data-i18n-attr': 'title:compare.toleranceHint' } },
       el('label', { i18n: 'compare.tolerance', attrs: { for: 'compare-tolerance' } }),
       this.sliderValue, el('span', { className: 'muted', i18n: 'compare.exact' }), this.slider, el('span', { className: 'muted', i18n: 'compare.tolerant' }));
+    this.templateSelect = el('select', { className: 'compare-template-select', attrs: { 'data-i18n-attr': 'aria-label:compare.template,title:compare.template' } });
+    this.templateSelect.addEventListener('change', () => this.store.select(this.templateSelect.value || null));
+    this.areasButton = iconButton('ignoreArea', 'compare.areas');
+    this.areasButton.setAttribute('aria-pressed', 'false');
+    this.areasButton.addEventListener('click', () => this.#editAreas(this.areas.hidden));
     this.toolbar = el('div', { className: 'browser-toolbar compare-toolbar', attrs: { role: 'toolbar', 'data-i18n-attr': 'aria-label:compare.title' } },
       modes, el('div', { className: 'tool-group' }, this.upButton, this.downButton),
-      el('div', { className: 'tool-group' }, zoomOut, this.zoomSelect, zoomIn), tolerance);
+      el('div', { className: 'tool-group' }, zoomOut, this.zoomSelect, zoomIn), tolerance,
+      el('div', { className: 'tool-group' }, this.templateSelect, this.areasButton));
 
     this.summary = el('p', { className: 'compare-summary' });
     this.progress = el('progress', { attrs: { 'data-i18n-attr': 'aria-label:compare.progress' } });
@@ -167,11 +197,19 @@ export class CompareView extends HTMLElement {
     this.legend.hidden = true;
     this.details = el('aside', { className: 'compare-details', attrs: { 'data-i18n-attr': 'aria-label:compare.differences' } });
     this.body = el('div', { className: 'compare-body' }, side, el('div', { className: 'compare-stage' }, this.legend, this.pages), this.details);
+    this.areas = document.createElement('compare-areas');
+    this.areas.className = 'compare-details';
+    this.areas.hidden = true;
+    this.areas.setAttribute('role', 'complementary');
+    this.areas.dataset.i18nAttr = 'aria-label:compare.areas';
+    this.areas.attach({ store: this.store, pages: this.pages, applying: (areas) => (this.shownPair ? this.run.areasOf(this.shownPair, areas) : areas) });
+    this.body.append(this.areas);
 
     this.empty = el('div', { className: 'empty-state' }, el('div', {}, el('h2', { i18n: 'compare.title' }), this.emptyText = el('p', { i18n: 'compare.needTwo' })));
     this.replaceChildren(this.toolbar, this.body, this.empty,
       el('p', { className: 'visually-hidden', i18n: 'compare.toleranceHint', attrs: { id: 'compare-tolerance-hint' } }));
     this.#fillZoom();
+    this.#fillTemplates();
     this.#setMode('side');
     this.#showTolerance();
     applyTranslations(this);
@@ -287,6 +325,10 @@ export class CompareView extends HTMLElement {
       this.shownResult = result;
       this.pages.mark(result, this.focused);
       this.#showDetails();
+    }
+    if (this.firstPages !== run.firstPages) {
+      this.firstPages = run.firstPages;
+      this.areas.sync();
     }
     this.upButton.disabled = run.nextDifference(-1) < 0;
     this.downButton.disabled = run.nextDifference(1) < 0;
@@ -490,9 +532,40 @@ export class CompareView extends HTMLElement {
       savePrefs({ compareTolerance: mm });
       this.finished = false;
       this.run.setTolerance(mm);
-      if (this.pages.mode === 'overlay') this.pages.setMode('overlay');
+      this.pages.refreshOverlay();
       if (this.app.activeScreen === 'compare') this.run.start();
     }, SLIDER_DELAY);
+  }
+
+  /** Fills the list of templates. */
+  #fillTemplates() {
+    this.templateSelect.replaceChildren(new Option(t('compare.template.none'), ''), ...this.store.templates.map((o) => new Option(o.name, o.id)));
+    this.templateSelect.value = this.store.activeId ?? '';
+  }
+
+  /** The templates or areas changed: shows them at once and compares again when they rest. */
+  #onAreas() {
+    this.#fillTemplates();
+    clearTimeout(this.areasTimer);
+    this.areasTimer = setTimeout(() => {
+      if (JSON.stringify(this.run.areas) === JSON.stringify(this.store.areas)) return;
+      this.finished = false;
+      this.run.setAreas(this.store.areas);
+      this.pages.refreshOverlay();
+      if (this.app.activeScreen === 'compare') this.run.start();
+    }, AREAS_DELAY);
+  }
+
+  /**
+   * Shows the panel of the areas instead of the differences and lets them be drawn on the pages.
+   * @param {boolean} on Whether to edit areas.
+   * @returns {void}
+   */
+  #editAreas(on) {
+    this.areasButton.setAttribute('aria-pressed', String(on));
+    this.areas.hidden = !on;
+    this.details.hidden = on;
+    this.areas.setEditing(on);
   }
 
   /** Shows the value of the slider. */
