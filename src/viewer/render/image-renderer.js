@@ -5,11 +5,12 @@
  */
 
 import { registerItemRenderer } from './canvas-renderer.js';
+import { DrawableCache } from './drawable-cache.js';
 import { toRgba } from '../../lib/ioca/color.js';
 import { withSvgSize } from '../../lib/objcontainer/svg.js';
 
-/** imageRef → Promise of a drawable image (or null if it cannot be shown). */
-const cache = new Map();
+/** imageRef and colors → drawable image (or null if it cannot be shown). */
+const cache = new DrawableCache();
 
 /**
  * Creates a canvas of a given size (OffscreenCanvas where available).
@@ -315,11 +316,8 @@ registerItemRenderer('image', async (ctx, item, renderer) => {
   }
   // The same image can be included with different colors (Include Object Color Specification).
   const key = `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}|${item.svgSize ? `${item.svgSize.width}x${item.svgSize.height}` : ''}`;
-  if (!cache.has(key)) {
-    cache.set(key, renderer.client.request({ method: 'getImagePixels', args: [item.imageRef], priority: 'high' })
-      .then((px) => toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null, svgSize: item.svgSize ?? null })).catch(() => null));
-  }
-  const image = await cache.get(key);
+  const image = await cache.get(key, () => renderer.client.request({ method: 'getImagePixels', args: [item.imageRef], priority: 'high' })
+    .then((px) => toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null, svgSize: item.svgSize ?? null })).catch(() => null));
   if (!image) return;
   const { x, y, width, height } = item.rect;
   ctx.save();
