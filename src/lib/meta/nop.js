@@ -45,7 +45,9 @@ export function detectNopCodePage(bytes) {
 }
 
 /**
- * Tells whether bytes are valid UTF-8 with at least one character of two or more bytes.
+ * Tells whether bytes are valid UTF-8 with at least one character of two or more bytes. The second
+ * byte has a narrower range after some first bytes (RFC 3629, 4): no longer form than needed, no
+ * surrogates, nothing above U+10FFFF.
  * @param {Uint8Array} bytes Bytes.
  * @returns {boolean} True for UTF-8 text that is not plain ASCII.
  */
@@ -56,6 +58,8 @@ export function isMultibyteUtf8(bytes) {
     if (b < 0x80) continue;
     const n = b >= 0xc2 && b <= 0xdf ? 1 : b >= 0xe0 && b <= 0xef ? 2 : b >= 0xf0 && b <= 0xf4 ? 3 : -1;
     if (n < 0 || i + n >= bytes.length) return false;
+    const second = bytes[i + 1];
+    if ((b === 0xe0 && second < 0xa0) || (b === 0xed && second > 0x9f) || (b === 0xf0 && second < 0x90) || (b === 0xf4 && second > 0x8f)) return false;
     for (let k = 1; k <= n; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return false;
     i += n;
     multi = true;

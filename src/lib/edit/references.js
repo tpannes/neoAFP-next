@@ -21,9 +21,8 @@
 import { copyLayout } from './assemble.js';
 import { firstSegment } from '../modca/field-index.js';
 import { documentOfIndex, documentRows, objectsNamed, beginNameText, nameText, BPG, BNG } from '../modca/index-target.js';
-import { fieldData } from '../modca/access.js';
 import { planTaggingUpdates } from './afp-tagging.js';
-import { inheritedCodePage, codePageOf } from '../meta/owner.js';
+import { inheritedCodePage, codePageOf, isContinuation, segmentedData } from '../meta/owner.js';
 import { uncheckedCharacterSets } from './check.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
@@ -143,27 +142,6 @@ async function groupNames(d, from, to, start) {
 }
 
 /**
- * The data of a field and of the segments that continue it (segmentation flag X'20', the same
- * identifier in the next fields; test report 5 finding 6).
- * @param {object} file File record.
- * @param {number} row First segment.
- * @returns {Promise<Uint8Array>} Joined data.
- */
-async function joinedData(file, row) {
-  const { index } = file;
-  const parts = [await fieldData(file, row)];
-  for (let r = row; (index.flags[r] & 0x20) && r + 1 < index.count && index.id[r + 1] === index.id[row]; r++) parts.push(await fieldData(file, r + 1));
-  if (parts.length === 1) return parts[0];
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
-}
-
-/**
  * Link Logical Elements that name a deleted TLE by its Process Element Name. Each source or
  * target group is resolved with its own qualifiers (test report 5 findings 5 and 8): the
  * document it names (else the LLE's own), the page or page group it names (else any), and the
@@ -180,8 +158,8 @@ async function linkRefs(file, state, tleOwner) {
     for (let p = row; p >= 0; p = index.parent[p]) if (index.id[p] === BPG || index.id[p] === BNG) set.add(p);
   };
   for (const [row, c] of state.rows) {
-    if (c.op !== 'remove' || index.id[row] !== TLE) continue;
-    const d = await fieldData(file, row);
+    if (c.op !== 'remove' || index.id[row] !== TLE || isContinuation(index, row)) continue;
+    const d = await segmentedData(file, row);
     const names = await processNames(d, 0, d.length, await inheritedCodePage(file, row));
     if (!names.length) continue;
     // The pages and page groups the TLE belongs to: where it stands, and for a TLE in a document
@@ -204,10 +182,10 @@ async function linkRefs(file, state, tleOwner) {
   const out = [];
   for (let row = 0; row < index.count; row++) {
     if (index.id[row] !== LLE) continue;
-    if (row > 0 && index.id[row - 1] === LLE && (index.flags[row - 1] & 0x20)) continue; // a later segment
+    if (isContinuation(index, row)) continue;
     // A link that leaves the copy itself names nothing there (re-review on 3.0.0-beta.12, 07).
     if (gone(row)) continue;
-    const d = await joinedData(file, row);
+    const d = await segmentedData(file, row);
     const groups = [];
     // Link type and a reserved byte, then repeating groups: length (2), function, triplets.
     for (let at = 2; at + 3 <= d.length; ) {

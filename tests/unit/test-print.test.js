@@ -104,3 +104,80 @@ test('only the complete word: partial words, other words and plain content are k
   assert.deepEqual(found(pageContent()), []);
   assert.deepEqual(found([]), []);
 });
+
+test('a line of the page that crosses the word does not hide it, and stays (check of beta.8)', () => {
+  const word = rules(REFERENCE, { dx: 5000, dy: 700 });
+  const crossing = { ...rules([[1000, 1200, 10000, 1200]], { thickness: 8 })[0] };
+  assert.deepEqual(found([crossing, ...word]), range(1, 40));
+  assert.deepEqual(found([...word, { ...crossing, thickness: 22, color: '#FF0000' }]), range(0, 40), 'same width, another color');
+  assert.deepEqual(found([...word, { ...crossing, thickness: 22, via: [{ fileId: 'f', row: 3 }] }]), range(0, 40), 'from an overlay');
+});
+
+test('a word drawn with lines of different widths is found', () => {
+  const mixed = rules(REFERENCE, { dx: 5000, dy: 700 }).map((r, i) => (i % 2 ? { ...r, thickness: 26 } : r));
+  assert.deepEqual(found(mixed), range(0, 40));
+});
+
+test('longer words that hold TEST are left alone (check of beta.8)', () => {
+  const E = REFERENCE.slice(8, 20);
+  const at = (lines, dx) => lines.map(([a, b, c, d]) => [a + dx, b, c + dx, d]);
+  assert.deepEqual(found(rules([...REFERENCE, ...at(E, 2592)])), [], 'TESTE');
+  assert.deepEqual(found(rules([...REFERENCE, ...at(E, -1782)])), [], 'ETEST');
+  assert.deepEqual(found(rules([...REFERENCE, ...at(REFERENCE, 6000)])), range(0, 80), 'twice, apart');
+});
+
+/** Solid block letters: x, y, length, whether upright; each a rule from its middle line. */
+const LETTERS = {
+  T: [[0, 0, 700], [275, 0, 1000, true]],
+  E: [[0, 0, 600], [0, 425, 450], [0, 850, 600], [0, 0, 1000, true]],
+  S: [[0, 0, 600], [0, 425, 600], [0, 850, 600], [0, 0, 575, true], [450, 425, 575, true]],
+};
+
+/**
+ * Draws letters from solid rules.
+ * @param {string} word Letters T, E, S.
+ * @param {{dx?: number, dy?: number, flat?: number, upright?: number}} [o] Place, and the widths of
+ *   the flat and the upright rules.
+ * @returns {object[]} Rule items.
+ */
+function solid(word, { dx = 0, dy = 0, flat = 150, upright = 150 } = {}) {
+  return [...word].flatMap((letter, i) => LETTERS[letter].map(([x, y, long, up]) => {
+    const w = up ? upright : flat;
+    // The bar at the foot, the right upright and the end of the upper left one of the S fit the width.
+    const [left, top] = [dx + i * 800 + (x === 450 ? 600 - w : x), dy + (y === 850 ? 1000 - w : y)];
+    const length = up && long === 575 && x === 0 ? 425 + flat : long;
+    const line = up ? { x1: left + w / 2, x2: left + w / 2, y1: top, y2: top + length } : { x1: left, x2: left + length, y1: top + w / 2, y2: top + w / 2 };
+    return { type: 'rule', ...line, thickness: w, color: '#000000', sourceField: 7 };
+  }));
+}
+
+test('a longer word is left alone also when a letter has another width (GPT 4.0.0-beta.9, 07)', () => {
+  const place = { dx: 2000, dy: 2000 };
+  assert.deepEqual(found(solid('TEST', place)), range(0, 13));
+  for (const flat of [145, 100, 60]) {
+    const e = solid('E', { dx: 2000 + 4 * 800, dy: 2000, flat, upright: flat });
+    assert.deepEqual(found([...solid('TEST', place), ...e]), [], `TEST + E, ${flat} wide`);
+    assert.deepEqual(found([...e, ...solid('TEST', place)]), [], `E written first, ${flat} wide`);
+    const front = solid('E', { dx: 2000 - 800, dy: 2000, flat, upright: flat });
+    assert.deepEqual(found([...solid('TEST', place), ...front]), [], `E + TEST, ${flat} wide`);
+  }
+});
+
+test('lines of another width beside the word are no letters', () => {
+  const word = solid('TEST', { dx: 2000, dy: 2000 });
+  const cell = (dx) => rules([[dx, 2000, dx + 800, 2000], [dx + 800, 2000, dx + 800, 3000], [dx + 800, 3000, dx, 3000], [dx, 3000, dx, 2000]], { thickness: 10 });
+  assert.deepEqual(found([...word, ...cell(2000 + 4 * 800)]), range(0, 13), 'a box');
+  assert.deepEqual(found([...word, ...rules([[5300, 1500, 5300, 3500]], { thickness: 10 })]), range(0, 13), 'a line');
+  assert.deepEqual(found([...word, ...rules([[5250, 2010, 5950, 2010], [5260, 2000, 5260, 3000], [5250, 2600, 5950, 2600]], { thickness: 20 })]), range(0, 13), 'the corner of a table with thin lines');
+  assert.deepEqual(found([...word, ...solid('E', { dx: 2000 + 6 * 800, dy: 2000, flat: 145, upright: 145 })]), range(0, 13), 'a letter far away');
+  assert.deepEqual(found([...word, ...solid('E', { dx: 2000 + 4 * 800, dy: 3500, flat: 145, upright: 145 })]), range(0, 13), 'a letter in another line');
+});
+
+test('a second word with several widths is found beside a first one with one width (Gemini 4.0.0-beta.9, F-07)', () => {
+  const one = solid('TEST', { dx: 1000, dy: 1000, flat: 160, upright: 160 });
+  const mixed = solid('TEST', { dx: 5000, dy: 8000, flat: 120, upright: 200 });
+  assert.deepEqual(found(mixed), range(0, 13));
+  assert.deepEqual(found([...one, ...mixed]), range(0, 26));
+  assert.deepEqual(found([...mixed, ...one]), range(0, 26));
+  assert.deepEqual(found([...mixed, ...one, ...solid('TEST', { dx: 1000, dy: 12000, flat: 100, upright: 140 })]), range(0, 39));
+});

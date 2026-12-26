@@ -117,7 +117,7 @@ export class DocumentView extends HTMLElement {
     let redraw = null;
     this.search.addEventListener('marks', () => {
       clearTimeout(redraw);
-      redraw = setTimeout(() => this.scroller.redraw(), 50);
+      redraw = setTimeout(() => this.#markHits(), 50);
     });
     this.search.addEventListener('clear', () => this.scroller.setSearch(null));
     this.exportMenu = document.createElement('menu-button');
@@ -500,7 +500,7 @@ export class DocumentView extends HTMLElement {
     const page = Math.min(this.pageCount, Math.max(1, pageNumber));
     const current = itemIndex === undefined || itemIndex === null ? null : { page, itemIndex, charStart, charEnd };
     this.scroller.setHighlight(page, null, null, this.documentId);
-    this.scroller.setSearch({ marks: (p) => this.search.marksOf(p), current });
+    this.#markHits(current);
     if (!current || this.offsetParent === null) this.showPage(page);
     else {
       this.page = page;
@@ -509,6 +509,20 @@ export class DocumentView extends HTMLElement {
     }
     // The view is at the hit: the next step continues from it, not from the page shown.
     this.search.viewPage = null;
+  }
+
+  /**
+   * Marks the search hits on the pages drawn.
+   * @param {{page: number, itemIndex: number, charStart: number, charEnd: number}|null} [current]
+   *   The current hit; default: the one the search is at (its place can change with an edit).
+   * @returns {void}
+   */
+  #markHits(current) {
+    if (current === undefined) {
+      const { pageNumber: page, itemIndex, charStart, charEnd } = this.search.current() ?? {};
+      current = itemIndex === undefined ? null : { page, itemIndex, charStart, charEnd };
+    }
+    this.scroller.setSearch({ marks: (p) => this.search.marksOf(p), current });
   }
 
   /**

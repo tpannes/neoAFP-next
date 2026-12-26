@@ -69,14 +69,18 @@ export class NotAllowedError extends Error {
 /**
  * The current state of all TLE edits, folded from the session's changes.
  * @param {import('./session.js').EditSession} session Session.
- * @returns {{values: Map<number, string|null>, added: Map<string, {row: number, name: string, value: string|null}>}}
- *   Changed value per TLE number (null = deleted); added TLEs by key (value null = deleted again).
+ * @returns {{values: Map<number, string|null>, added: Map<string, {row: number, name: string, value: string|null}>, damaged: Set<string>}}
+ *   Changed value per TLE number (null = deleted); added TLEs by key (value null = deleted again);
+ *   ids of those whose new bytes the code page chosen now cannot read (see readPendingTles).
  */
 export function tleEdits(session) {
   const values = new Map();
   const added = new Map();
+  const damaged = new Set();
   for (const change of session.active) {
     for (const t of change.data?.tles ?? []) {
+      const id = t.key ?? `t${t.i}`;
+      if (t.damaged) damaged.add(id); else damaged.delete(id);
       if (t.key) {
         const a = added.get(t.key);
         if (t.add) added.set(t.key, { row: t.add.row, name: t.add.name, value: t.add.value });
@@ -86,7 +90,52 @@ export function tleEdits(session) {
       }
     }
   }
-  return { values, added };
+  return { values, added, damaged };
+}
+
+/**
+ * Reads the values and names of pending TLE changes from their new bytes in the code page chosen
+ * now, like those of the file: the copy holds these bytes, and the table shows them in the code
+ * page chosen, else in the one the file declares (GPT 4.0.0-beta.9, 03: after a switch the table
+ * went on showing the text as entered, and a name could be added twice).
+ * @param {object} file File record.
+ * @param {import('./session.js').EditSession} session Session; the texts in its changes are renewed.
+ * @param {() => string|null} choice The code page chosen for TLEs, or null.
+ * @returns {Promise<void>} Resolves when all pending changes are read in the code page chosen.
+ */
+export async function readPendingTles(file, session, choice) {
+  const after = new Map();
+  const scopes = new Map();
+  const scopeAt = async (row) => {
+    if (!scopes.has(row)) scopes.set(row, await placeCodePage(file, row));
+    return scopes.get(row);
+  };
+  for (const change of session.active) {
+    const { ops, data } = change;
+    for (const op of ops) if (op.op === 'insert') after.set(op.key, op.after);
+    // The choice may change again meanwhile: the texts are set together with the code page they
+    // are in.
+    while (data?.tles && data.codePage !== choice()) {
+      const codePage = choice();
+      const texts = [];
+      for (const [k, t] of data.tles.entries()) {
+        const op = ops[k];
+        if (t.value === null || !op) continue;
+        // A TLE brought back has the bytes of the file (op `keep`).
+        const bytes = op.bytes ?? await file.byteSource.read(file.index.offset[op.row], file.index.header[op.row] + file.index.dataLength[op.row]);
+        const scope = t.key ? await scopeAt(after.get(t.key)) : await inheritedCodePage(file, op.row);
+        const got = await readBack(bytes, scope, DEFAULT_CODE_PAGE, codePage);
+        texts.push([t, got, t.key ? got.nameDamaged || got.valueDamaged : got.valueDamaged]);
+      }
+      if (choice() !== codePage) continue;
+      for (const [t, got, damaged] of texts) {
+        if (t.add) Object.assign(t.add, { name: got.name, value: got.value });
+        else t.value = got.value;
+        t.damaged = damaged;
+      }
+      data.codePage = codePage;
+    }
+  }
 }
 
 /**
@@ -102,23 +151,40 @@ function currentValue(ctx, edits, i) {
 }
 
 /**
- * The TLEs of one cell (row and name), with their current values.
+ * The TLEs of table rows with their current values. The edits are folded once for all rows (GPT
+ * 4.0.0-beta.9, 17: an action on many rows took four times as long for twice the rows).
  * @param {object} ctx Context.
- * @param {number} row Table row.
- * @param {string} name Attribute name.
- * @returns {{id: string, value: string}[]} TLEs ("t<number>" for TLEs of the file, the key of
- *   added ones) in order; deleted ones are left out.
+ * @returns {(row: number) => {id: string, name: string, value: string}[]} Reader: the TLEs of a row
+ *   ("t<number>" for TLEs of the file, the key of added ones) in order; deleted ones are left out.
  */
-export function cellTles(ctx, row, name) {
+function rowReader(ctx) {
   const edits = tleEdits(ctx.session);
-  const out = [];
-  for (const i of ctx.table.tlesOfRow(row)) {
-    if (ctx.table.decodeAt(ctx.store, i).name !== name) continue;
-    const value = currentValue(ctx, edits, i);
-    if (value !== null) out.push({ id: `t${i}`, value });
+  const addedIn = new Map();
+  for (const [id, { row, name, value }] of edits.added) {
+    if (value === null) continue;
+    if (!addedIn.has(row)) addedIn.set(row, []);
+    addedIn.get(row).push({ id, name, value });
   }
-  for (const [key, a] of edits.added) if (a.row === row && a.name === name && a.value !== null) out.push({ id: key, value: a.value });
-  return out;
+  return (row) => {
+    const out = [];
+    for (const i of ctx.table.tlesOfRow(row)) {
+      const value = currentValue(ctx, edits, i);
+      if (value !== null) out.push({ id: `t${i}`, name: ctx.table.decodeAt(ctx.store, i).name, value });
+    }
+    return out.concat(addedIn.get(row) ?? []);
+  };
+}
+
+/**
+ * The TLEs of an attribute in table rows, with their current values.
+ * @param {object} ctx Context.
+ * @param {number[]} rows Table rows.
+ * @param {string} name Attribute name.
+ * @returns {{id: string, value: string}[][]} Per row its TLEs of that name (rowReader).
+ */
+export function columnTles(ctx, rows, name) {
+  const tlesOf = rowReader(ctx);
+  return rows.map((row) => tlesOf(row).filter((t) => t.name === name).map(({ id, value }) => ({ id, value })));
 }
 
 /**
@@ -133,11 +199,17 @@ async function checkReadable(bytes, codePage, offset) {
   // Damaged: bytes the code page does not define (U+FFFD), lone surrogates, unbalanced shift
   // codes. Another valid form of the same characters is fine (report 8 finding 06).
   const damaged = !(await isWellFormed(codePage, bytes));
-  if (damaged) {
-    const e = new NotAllowedError(`the TLE at ${offset} has bytes ${codePage} cannot read; it can only be deleted`, 'damagedValue');
-    e.offset = offset;
-    throw e;
-  }
+  if (damaged) throw damagedValue(codePage, offset);
+}
+
+/**
+ * The error for a TLE whose text its code page cannot read.
+ * @param {string} codePage Code page id.
+ * @param {number} offset Offset of the TLE; for an added one, of the field it follows.
+ * @returns {NotAllowedError} Reason `damagedValue`.
+ */
+function damagedValue(codePage, offset) {
+  return Object.assign(new NotAllowedError(`the TLE at ${offset} has bytes ${codePage} cannot read; it can only be deleted`, 'damagedValue'), { offset });
 }
 
 /**
@@ -273,9 +345,11 @@ function newTleField(enc, scope, parts, fallback) {
  * @param {Uint8Array} field The TLE field with X'5A'.
  * @param {object|null} scope Code page in force at the place.
  * @param {string} fallback Code page id a reader uses where none is declared.
- * @returns {Promise<{name: string|null, value: string|null}>} Texts.
+ * @param {string|null} [chosen] Code page id to read it in, whatever is declared.
+ * @returns {Promise<{name: string|null, value: string|null, nameDamaged?: boolean, valueDamaged?: boolean}>}
+ *   Texts, and whether their code page cannot read the bytes as they are.
  */
-async function readBack(field, scope, fallback) {
+async function readBack(field, scope, fallback, chosen = null) {
   const ext = field[6] & 0x80 ? field[9] : 0;
   const d = field.subarray(9 + ext);
   let cp = scope;
@@ -286,9 +360,10 @@ async function readBack(field, scope, fallback) {
     if (id === 0x01 && body.length >= 4) cp = codePageOf(body[0] === 0 && body[1] === 0 ? { ccsid: (body[2] << 8) | body[3] } : { gcsgid: (body[0] << 8) | body[1], cpgid: (body[2] << 8) | body[3] });
     const part = id === 0x02 && body[0] === 0x0b ? 'name' : id === 0x36 ? 'value' : null;
     if (!part) continue;
-    const cpId = cp?.id ?? fallback;
+    const cpId = chosen ?? cp?.id ?? fallback;
     await loadCodePage(cpId);
     out[part] = decode(cpId, body.subarray(2));
+    out[`${part}Damaged`] = !(await isWellFormed(cpId, body.subarray(2)));
   }
   return out;
 }
@@ -480,6 +555,7 @@ async function buildChange(ctx, sets, adds) {
         // sequences) is not changed: a change would rewrite the parts the user did not touch
         // (test report 7 finding 5). Deleting it stays possible.
         await checkReadable(ctx.store.valueBytes(i), enc.value.id, ctx.file.index.offset[fieldRow]);
+        if (edits.damaged.has(s.id)) throw damagedValue(enc.value.id, ctx.file.index.offset[fieldRow]);
         const { index, byteSource } = ctx.file;
         const data = await fieldData(ctx.file, fieldRow);
         checkTleShape(data, index.offset[fieldRow]);
@@ -496,11 +572,15 @@ async function buildChange(ctx, sets, adds) {
       if (!a || a.value === null) throw new NotAllowedError(`no TLE ${s.id}`, 'unknownTle');
       // The same code page rule as for TLEs of the file, also for deleting (report 5 finding 10):
       // an added TLE is written in the encoding of its row's first TLE.
-      writeCodePages(ctx, ctx.table.firstInRow[a.row]);
+      const enc = writeCodePages(ctx, ctx.table.firstInRow[a.row]);
       rows.add(a.row);
       tles.push({ key: s.id, value: s.value });
       if (s.value === null) ops.push({ op: 'removeInsert', key: s.id });
-      else ops.push({ op: 'replaceInsert', key: s.id, bytes: await newTle(ctx, a.row, a.name, s.value, await insertionRow(ctx, a.row)) });
+      else {
+        const after = await insertionRow(ctx, a.row);
+        if (edits.damaged.has(s.id)) throw damagedValue(enc.value.id, ctx.file.index.offset[after]);
+        ops.push({ op: 'replaceInsert', key: s.id, bytes: await newTle(ctx, a.row, a.name, s.value, after) });
+      }
     }
   }
   for (const a of adds) {
@@ -513,6 +593,19 @@ async function buildChange(ctx, sets, adds) {
     ops.push({ op: 'insert', after, key, bytes: await newTle(ctx, a.row, a.name, a.value, after) });
   }
   return { tles, ops, rows };
+}
+
+/**
+ * The code page that applies where a new TLE goes.
+ * @param {object} file File record.
+ * @param {number} after Field row the TLE follows.
+ * @returns {Promise<object|null>} Code page, or null if none is declared.
+ */
+async function placeCodePage(file, after) {
+  const { index } = file;
+  const begin = firstSegment(index, after);
+  const owner = index.id[begin] === BDT || index.id[begin] === BNG || index.id[begin] === BPG ? begin : index.parent[after];
+  return owner >= 0 ? codePageWithin(file, owner) : null;
 }
 
 /**
@@ -531,9 +624,7 @@ async function newTle(ctx, row, name, value, after) {
   checkNotSegmented(ctx, template);
   const fromTemplate = writeCodePages(ctx, template);
   const { index } = ctx.file;
-  const begin = firstSegment(index, after);
-  const owner = index.id[begin] === BDT || index.id[begin] === BNG || index.id[begin] === BPG ? begin : index.parent[after];
-  const scope = owner >= 0 ? await codePageWithin(ctx.file, owner) : null;
+  const scope = await placeCodePage(ctx.file, after);
   // Refused now rather than when saving (code review F-13): a place whose declared code page
   // neoAFP cannot read, and a place right after a field that says it continues.
   const ownDeclarations = [fromTemplate.name, fromTemplate.value].every((cp) => cp.number !== null && cp.number !== undefined);
@@ -579,7 +670,7 @@ export async function applyTleChange(ctx, kind, label, sets, adds = []) {
   if (!sets.length && !adds.length) return 0;
   const { tles, ops, rows } = await buildChange(ctx, sets, adds);
   if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
-  ctx.session.apply({ kind, label, ops, data: { tles } });
+  ctx.session.apply({ kind, label, ops, data: { tles, codePage: ctx.override } });
   ctx.table.applyEdits(tleEdits(ctx.session), rows);
   return tles.length;
 }
@@ -614,7 +705,7 @@ export async function restoreTles(ctx, ids, label) {
   }
   if (!tles.length) return 0;
   if (ctx.isCurrent && !ctx.isCurrent()) throw Object.assign(new Error('the edit session ended'), { code: 'notEditing' });
-  ctx.session.apply({ kind: 'tle.restore', label, ops, data: { tles } });
+  ctx.session.apply({ kind: 'tle.restore', label, ops, data: { tles, codePage: ctx.override } });
   ctx.table.applyEdits(tleEdits(ctx.session), rows);
   return tles.length;
 }
@@ -631,11 +722,10 @@ export async function restoreTles(ctx, ids, label) {
 export async function setTleColumn(ctx, rows, name, value) {
   const sets = [];
   const adds = [];
-  for (const row of rows) {
-    const cell = cellTles(ctx, row, name);
+  columnTles(ctx, rows, name).forEach((cell, k) => {
     if (cell.length) for (const t of cell) { if (t.value !== value) sets.push({ id: t.id, value }); }
-    else adds.push({ row, name, value });
-  }
+    else adds.push({ row: rows[k], name, value });
+  });
   // Rows of removed pages and page groups are left out (their TLEs are deleted already).
   const kept = [];
   for (const a of adds) if (!inRemoved(ctx, await insertionRow(ctx, a.row))) kept.push(a);
@@ -673,12 +763,12 @@ function findReplacements(ctx, spec) {
   if (!spec.search) throw new NotAllowedError('nothing to search for', 'noSearch');
   const re = new RegExp(literal(spec.search), `gu${spec.ignoreCase ? 'i' : ''}`);
   const columns = spec.columns?.length ? new Set(spec.columns) : null;
-  const edits = tleEdits(ctx.session);
+  const tlesOf = rowReader(ctx);
   const sets = [];
   const samples = [];
   let empty = 0;
   const consider = (id, row, name, before) => {
-    if (before === null || (columns && !columns.has(name))) return;
+    if (columns && !columns.has(name)) return;
     // A function as replacement: "$1" or "$&" in the text are characters like any other.
     const after = before.replace(re, () => spec.replacement);
     if (after === before) return;
@@ -686,10 +776,7 @@ function findReplacements(ctx, spec) {
     if (after === '') empty++;
     if (samples.length < PREVIEW_SAMPLES) samples.push({ row, owner: ctx.table.ownerNames[row], name, before, after });
   };
-  for (const row of spec.rows) {
-    for (const i of ctx.table.tlesOfRow(row)) consider(`t${i}`, row, ctx.table.decodeAt(ctx.store, i).name, currentValue(ctx, edits, i));
-    for (const [key, a] of edits.added) if (a.row === row) consider(key, row, a.name, a.value);
-  }
+  for (const row of spec.rows) for (const t of tlesOf(row)) consider(t.id, row, t.name, t.value);
   return { sets, samples, empty };
 }
 
