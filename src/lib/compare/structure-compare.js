@@ -13,7 +13,7 @@
 
 import { diffSequences } from './sequence-diff.js';
 import { splitControls, TRN, UCT } from './text-controls.js';
-import { withoutTestPrint, graphicsWithoutTestPrint, mapWithout, prepares } from './test-print-structure.js';
+import { withoutTestPrint, notesWithoutTestPrint, graphicsWithoutTestPrint, mapWithout, prepares, startValues } from './test-print-structure.js';
 import { compareFields, compareBytes, hexPairs, shorten } from './field-compare.js';
 import { getField } from '../modca/fields.js';
 import { sequentialReader, SCAN_WINDOW } from '../modca/access.js';
@@ -21,7 +21,7 @@ import { isBegin, isEnd, lastSegment } from '../modca/field-index.js';
 import { lookupField } from '../modca/registry/index.js';
 import { fieldKind } from '../modca/tree.js';
 import { ebcdicName } from '../modca/bytes.js';
-import { fieldTriplets, isContinuation } from '../meta/owner.js';
+import { fieldTriplets, isContinuation, logicalData } from '../meta/owner.js';
 import { beginNameText } from '../modca/index-target.js';
 import { tlePreview } from '../meta/tle.js';
 import { detectNopCodePage } from '../meta/nop.js';
@@ -38,18 +38,23 @@ const PTX = 0xd3ee9b;
 const BDA = 0xd3eeeb;
 const GAD = 0xd3eebb;
 const IEL = 0xd3b2a7;
+/** Begin Document Environment Group of a form definition: holds for all its medium maps. */
+const BDG = 0xd3a8c4;
 /** Begin Active Environment Group, Begin Object Environment Group and the text descriptor in them. */
 const BAG = 0xd3a8c9;
 const BOG = 0xd3a8c7;
 const PTD = 0xd3b19b;
 /** Length of a text descriptor without initial text conditions (MO:DCA "PTD"). */
 const PTD_FIXED = 14;
+/** Begin Overlay, Begin Form Map (form definition). */
+const BMO = 0xd3a8df;
+const BFM = 0xd3a8cd;
 /** Resources that draw something: overlay, page segment. */
-const DRAWN = new Set([0xd3a8df, 0xd3a85f]);
+const DRAWN = new Set([BMO, 0xd3a85f]);
 /** Fields that include something by its name or are named by it. */
 const NAMED = new Set([0xd3af5f, 0xd3afd8, 0xd3afc3, 0xd3afaf, 0xd3abcc]);
 /** Resources whose fields are compared: overlay, page segment, form definition. */
-const DETAILED = new Set([0xd3a8df, 0xd3a85f, 0xd3a8cd]);
+const DETAILED = new Set([BMO, 0xd3a85f, BFM]);
 /** Triplets with positions in the file (MO:DCA X'2D', X'57', X'58', X'59'). */
 const POSITIONS = new Set([0x2d, 0x57, 0x58, 0x59]);
 /** Differences per step and parts per difference at most. */
@@ -130,8 +135,9 @@ class Side {
     this.nopCodePage = nopCodePage;
     /**
      * Set on a pair of pages or resources with a test print: what draws it here, and whether it
-     * comes from text and from graphics with other content on one of the two sides.
-     * @type {(import('./test-print-structure.js').TestPrintMarks&{inText: boolean, inGraphics: boolean})|null}
+     * comes from text and from graphics with other content on one of the two sides; of a form
+     * definition the numbers of the medium overlays with a test print only.
+     * @type {(import('./test-print-structure.js').TestPrintMarks&{inText: boolean, inGraphics: boolean, numbers?: Set<number>})|null}
      */
     this.marks = null;
     this.seen = 0;
@@ -163,16 +169,25 @@ class Side {
   async controls(rows) {
     const all = splitControls(await this.data(rows));
     const object = this.index.parent[rows[0]];
-    return this.marks?.inText ? withoutTestPrint(all, this.marks.rules.get(object), !this.#hasInitialText(object)) : all;
+    return this.marks?.inText ? withoutTestPrint(all, this.marks.rules.get(object), startValues(await this.#initialText(object))) : all;
   }
 
   /**
-   * Whether the descriptor of a text object has initial text conditions: its own descriptor, else
-   * the one of the page or overlay around it.
-   * @param {number} row Begin row of the text object.
-   * @returns {boolean} True with initial text conditions.
+   * The NOPs between the control sequences of a text object that are no part of its test print.
+   * @param {number[]} rows Rows of its PTX fields.
+   * @returns {Promise<import('./text-controls.js').Control[]>} NOPs with content.
    */
-  #hasInitialText(row) {
+  async notes(rows) {
+    return notesWithoutTestPrint(splitControls(await this.data(rows)), this.marks?.rules.get(this.index.parent[rows[0]]));
+  }
+
+  /**
+   * The initial text conditions of a text object: in its own descriptor, else in the one of the
+   * page or overlay around it, or around the page segment it stands in.
+   * @param {number} row Begin row of the text object.
+   * @returns {Promise<import('./text-controls.js').Control[]>} Control sequences.
+   */
+  async #initialText(row) {
     const { index } = this;
     const find = (object, group) => {
       if (object < 0) return -1;
@@ -183,9 +198,10 @@ class Side {
       }
       return -1;
     };
-    const own = find(row, BOG);
-    const ptd = own >= 0 ? own : find(index.parent[row], BAG);
-    return ptd >= 0 && index.dataLength[ptd] > PTD_FIXED;
+    const ptd = [[row, BOG], [index.parent[row], BAG], [this.marks?.within ?? -1, BAG]].reduce((found, [object, group]) => (found >= 0 ? found : find(object, group)), -1);
+    // Read on its own, not through the sequential reader, which would jump back in the file.
+    if (ptd < 0 || index.dataLength[ptd] <= PTD_FIXED) return [];
+    return splitControls((await logicalData(this.file, ptd)).slice(PTD_FIXED));
   }
 
   /**
@@ -282,9 +298,12 @@ class Side {
  * `cut` tells how the data is spread over fields; the hash of an object includes the cuts inside,
  * its `content` does not.
  * @typedef {{type: 'field'|'data'|'group'|'page', id: number, rows: number[], key: string,
- *   hash: string, content?: string, cut: string, begin?: object, children?: object[], end?: object|null, of?: number, after?: string, behind?: number, fields: number}} Entry
+ *   hash: string, content?: string, cut: string, begin?: object|null, children?: object[], end?: object|null, of?: number, after?: string, behind?: number,
+ *   data?: Uint8Array, controls?: import('./text-controls.js').Control[], rest?: boolean, fields: number}} Entry
  *   `of`: of an End field, the row of its Begin field, −1 for none. `after`: of a field among data
- *   fields, the hash of the data before it; `behind`: how many bytes these are.
+ *   fields, the hash of the data before it; `behind`: how many bytes these are. `data`, `controls`:
+ *   what counts of a field or text without the test print. `rest`: of an object that draws nothing
+ *   but the test print, only its NOPs.
  */
 
 /**
@@ -373,6 +392,40 @@ async function groupEntry(side, row) {
 }
 
 /**
+ * What counts of an object or resource that draws nothing but the test print: its NOPs (GPT
+ * 4.0.0-beta.9, 06). If the other file has no such object, they count as part of the test print.
+ * @param {Side} side File.
+ * @param {number} row Begin row.
+ * @returns {Promise<Entry>} Entry without the Begin and End field.
+ */
+async function restEntry(side, row) {
+  const { index } = side;
+  const id = index.id[row];
+  const last = side.endOf(row);
+  const children = [];
+  const texts = new Map();
+  for (let r = lastSegment(index, row) + 1; r <= last; r++) {
+    if (index.id[r] === NOP && !isContinuation(index, r)) children.push(await fieldEntry(side, r));
+    if (index.id[r] !== PTX) continue;
+    const text = texts.get(index.parent[r]);
+    if (text) text.rows.push(r);
+    else {
+      texts.set(index.parent[r], { type: 'data', id: PTX, rows: [r], key: String(PTX), hash: '', cut: '', fields: 1 });
+      children.push(texts.get(index.parent[r]));
+    }
+  }
+  for (const text of texts.values()) {
+    text.controls = await side.notes(text.rows);
+    const hash = new Hash();
+    for (const c of text.controls) hash.add(Uint8Array.of(c.data.length)).add(c.data);
+    text.hash = `${PTX}.${hash}`;
+  }
+  const kept = children.filter((e) => !e.controls || e.controls.length);
+  const hash = `${id}.rest.${kept.map((e) => e.hash).join()}`;
+  return { type: 'group', id, rows: [row], key: String(id), hash, content: hash, cut: '', begin: null, children: kept, end: null, rest: true, fields: last - row + 1 };
+}
+
+/**
  * The entries of a stretch of the file. Resource groups are left out (compared on their own); a
  * page is an entry without a look inside; objects that hold pages are listed as single fields.
  * @param {Side} side File.
@@ -386,11 +439,14 @@ async function entries(side, from, to) {
   const streams = new Map();
   /** Fields that stand after some data of their object, with this data and its length. */
   const among = [];
+  /** Numbers a form definition gives to overlays that draw only the test print. */
+  const overlaysTakenOut = new Set(side.marks?.numbers);
   const cleaned = (s) => (s.id === PTX && side.marks?.inText) || (s.id === GAD && side.marks?.inGraphics);
   for (let row = from; row <= to;) {
     if (++side.seen % TURN === 0) await new Promise((done) => { setTimeout(done, 0); });
     const id = index.id[row];
     if (id === BRG || side.marks?.rows.has(row)) {
+      if (id !== BRG && isBegin(id)) out.push(await restEntry(side, row));
       row = (isBegin(id) ? side.endOf(row) : lastSegment(index, row)) + 1;
       continue;
     }
@@ -403,9 +459,8 @@ async function entries(side, from, to) {
       }
       if (last <= to && !side.hasPage(row, last)) {
         const group = await groupEntry(side, row);
-        // Beside a test print, a text object that draws nothing else counts as not there, unless
-        // there is a NOP in it.
-        if (!side.marks?.inText || id !== BPT || group.children.some((e) => e.id === PTX || e.id === NOP)) out.push(group);
+        // Beside a test print, of a text object that draws nothing else only the NOPs count.
+        out.push(side.marks?.inText && id === BPT && !group.children.some((e) => e.id === PTX) ? await restEntry(side, row) : group);
         row = last + 1;
         continue;
       }
@@ -425,13 +480,12 @@ async function entries(side, from, to) {
     }
     const field = await fieldEntry(side, row);
     row = field.rows.at(-1) + 1;
-    // The names of what draws only the test print do not count in the maps of the page.
-    const map = side.marks && mapWithout(id, await side.data(field.rows), side.marks.names);
+    // The names of what draws only the test print do not count in the maps of the page and the
+    // form definition.
+    const map = side.marks && mapWithout(id, await side.data(field.rows), side.marks.names, overlaysTakenOut);
     if (map) {
       if (!map.length) continue;
-      const hash = new Hash();
-      for (const group of map) hash.add(group);
-      field.hash = `${id}.${hash}`;
+      Object.assign(field, { hash: `${id}.${new Hash().add(map)}`, cut: '1', data: map });
     }
     // Data fields are joined at the place of the first one: where a field stands among them is kept
     // here.
@@ -440,6 +494,7 @@ async function entries(side, from, to) {
     else if (before) Object.assign(field, { after: String(before.hash), behind: before.hash.n });
     out.push(field);
   }
+  if (side.marks && index.id[index.parent[from]] === BDG) side.marks.numbers = overlaysTakenOut;
   for (const s of streams.values()) {
     if (cleaned(s)) {
       // Beside a test print, text and graphics count by their control sequences and orders, not by
@@ -450,7 +505,7 @@ async function entries(side, from, to) {
       for (const c of parts) s.hash.add(Uint8Array.of(c.type ?? 0, c.data.length >> 8, c.data.length)).add(c.data);
       s.hash = `${s.id}.${s.hash}`;
       // What was drawn before a field tells its place.
-      const drawn = parts.filter((c) => s.id !== PTX || !prepares(c));
+      const drawn = parts.filter((c) => !(s.id === PTX ? prepares(c) : c.sets));
       for (const { field, at } of among.filter((a) => a.stream === s)) {
         const before = drawn.filter((c) => c.at < at);
         if (before.length) Object.assign(field, { after: String(before.length), behind: before.reduce((n, c) => n + c.data.length, 0) });
@@ -594,7 +649,7 @@ class Step {
     let i = 0;
     let j = 0;
     const both = (toA) => { while (i < toA) out.push([a[i++], b[j++]]); };
-    const fits = (p, q) => p.id === q.id && p.type === q.type && p.type !== 'page' && this.#fits(p, q);
+    const fits = (p, q) => p.id === q.id && p.type === q.type && p.rest === q.rest && p.type !== 'page' && this.#fits(p, q);
     for (const c of diffSequences(a.length, b.length, (p, q) => a[p].hash === b[q].hash && a[p].cut === b[q].cut && fits(a[p], b[q]))) {
       both(c.a0);
       // TLEs are told apart by their attribute name, as text: files can use different code pages.
@@ -624,6 +679,8 @@ class Step {
     const mates = a ? this.mates.left : this.mates.right;
     if (isContainer(e)) mates.set(e.rows[0], null);
     if (e.of >= 0 && typeof mates.get(e.of) !== 'number') return;
+    // An object with the test print only counts as not there.
+    if (e.rest) return;
     await this.add(a, b);
   }
 
@@ -639,7 +696,7 @@ class Step {
       return;
     }
     if (a.type === 'group') {
-      await this.lists([a.begin], [b.begin]);
+      if (a.begin && b.begin) await this.lists([a.begin], [b.begin]);
       await this.lists(a.children, b.children);
       if (a.end && b.end) await this.lists([a.end], [b.end]);
       else if (a.end || b.end) await this.add(a.end, b.end);
@@ -698,8 +755,8 @@ class Step {
    * @returns {Promise<void>} Resolves when compared.
    */
   async #text(a, b) {
-    const left = await this.left.controls(a.rows);
-    const right = await this.right.controls(b.rows);
+    const left = a.controls ?? await this.left.controls(a.rows);
+    const right = b.controls ?? await this.right.controls(b.rows);
     const equal = (p, q) => p.type === q.type && p.data.length === q.data.length && p.data.every((v, i) => v === q.data[i]);
     const parts = [];
     let first = null;
@@ -739,16 +796,17 @@ class Step {
 }
 
 /**
- * A field as the structure view shows it; the segments of a segmented one are read as one field.
+ * A field as the structure view shows it, without what is taken out of it; the segments of a
+ * segmented one are read as one field.
  * @param {Side} side File.
  * @param {Entry} e Entry of a field.
  * @returns {Promise<object>} Field (getField).
  */
 async function logicalField(side, e) {
   const [row] = e.rows;
-  if (e.rows.length === 1) return getField(side.file, row, side.tleCodePage);
+  if (e.rows.length === 1 && !e.data) return getField(side.file, row, side.tleCodePage);
   // An introducer without flags; getField does not look at its length, which can be too small here.
-  const data = await side.data(e.rows);
+  const data = e.data ?? await side.data(e.rows);
   const whole = new Uint8Array(9 + data.length);
   whole.set([0x5a, 0, 0, e.id >> 16, (e.id >> 8) & 0xff, e.id & 0xff]);
   whole.set(data, 9);
@@ -914,20 +972,31 @@ function markBoth(left, right, found = []) {
  * @param {Side} right Right file.
  * @param {{row: number, object: number, at: number}|undefined} x Left resource.
  * @param {{row: number, object: number, at: number}|undefined} y Right resource.
- * @param {StepFile['resourceTestPrint'][]} asked Finds what draws the test print of a resource, for
- *   both files.
+ * @param {{marks: (i: 0|1, row: number) => Promise<import('./test-print-structure.js').TestPrintMarks|null>,
+ *   names: (i: 0|1) => Promise<Set<string>>}} testPrint What draws the test print of an overlay or
+ *   page segment of the left (0) or right file, and the names of the overlays that draw nothing else.
  * @returns {Promise<(Entry|null)[]>} Entries; null: not there, or it draws nothing but the test
  *   print.
  */
-async function resourcePair(left, right, x, y, asked) {
+async function resourcePair(left, right, x, y, testPrint) {
   const both = async () => [x ? await groupEntry(left, x.row) : null, y ? await groupEntry(right, y.row) : null];
   const [e, f] = await both();
-  if ((e && f && e.hash === f.hash) || !DRAWN.has((x ?? y).object)) return [e, f];
-  const found = [x && await asked[0]?.(x.at), y && await asked[1]?.(y.at)];
+  if (e && f && e.hash === f.hash) return [e, f];
+  const { object } = x ?? y;
+  if (object === BFM && x && y) {
+    // A form definition can put such overlays on pages and sheets.
+    const names = [await testPrint.names(0), await testPrint.names(1)];
+    if (!names.some((n) => n.size)) return [e, f];
+    markBoth(left, right, names.map((n) => ({ rules: new Map(), graphics: new Map(), rows: new Set(), names: n, only: false })));
+    return both();
+  }
+  if (!DRAWN.has(object)) return [e, f];
+  const found = [x && await testPrint.marks(0, x.at), y && await testPrint.marks(1, y.at)];
   if (!markBoth(left, right, found)) return [e, f];
   // Beside one that draws more, one with the test print only is an empty one.
-  if ([x, y].every((r, i) => !r || found[i]?.only)) return [null, null];
-  return both();
+  if (![x, y].every((r, i) => !r || found[i]?.only)) return both();
+  // Of two with the test print only the NOPs count.
+  return x && y ? [await restEntry(left, x.row), await restEntry(right, y.row)] : [null, null];
 }
 
 /**
@@ -940,6 +1009,18 @@ async function resourcePair(left, right, x, y, asked) {
 async function compareResources(left, right, asked) {
   const step = new Step(left, right, 'resource');
   const [{ resources: a, loose: looseA, groups: groupsA }, { resources: b, loose: looseB, groups: groupsB }] = [await inlineResources(left), await inlineResources(right)];
+  const known = [new Map(), new Map()];
+  const testPrint = {
+    marks: async (i, row) => {
+      if (!known[i].has(row)) known[i].set(row, await asked[i]?.(row) ?? null);
+      return known[i].get(row);
+    },
+    names: async (i) => {
+      const names = new Set();
+      for (const list of [a, b][i].values()) for (const { object, name, at } of list) if (object === BMO && (await testPrint.marks(i, at))?.only) names.add(name);
+      return names;
+    },
+  };
   // The groups themselves in their order. One that only one file has shows by its resources.
   for (let i = 0; i < Math.min(groupsA.length, groupsB.length); i++) await step.entry(groupsA[i], groupsB[i]);
   for (const key of new Set([...a.keys(), ...b.keys()])) {
@@ -947,14 +1028,14 @@ async function compareResources(left, right, asked) {
     for (let i = 0; i < Math.max(p.length, q.length); i++) {
       const [x, y] = [p[i], q[i]];
       markBoth(left, right);
-      const [e, f] = await resourcePair(left, right, x, y, asked);
+      const [e, f] = await resourcePair(left, right, x, y, testPrint);
       if (e?.hash === f?.hash) continue;
       const { object, name } = x ?? y;
       const inner = new Step(left, right, 'content');
       let parts = [];
       let kind = 'resource';
       if (e && f) {
-        await inner.lists([e.begin], [f.begin]);
+        if (e.begin && f.begin) await inner.lists([e.begin], [f.begin]);
         const same = e.children.length === f.children.length && e.children.every((c, k) => contentOf(c) === contentOf(f.children[k]));
         if (same || DETAILED.has(object)) await inner.lists(e.children, f.children);
         parts = inner.differences.flatMap(asParts);
@@ -972,8 +1053,8 @@ async function compareResources(left, right, asked) {
       }
       await step.add(e, f, { kind, parts });
       const added = step.differences.at(-1);
-      const known = lookupField(object);
-      if (!step.more) Object.assign(added, { idHex: object.toString(16).toUpperCase(), fieldKind: fieldKind(object), shortName: known?.shortName ?? null, fullName: known?.fullName ?? null, label: name, moreParts: added.moreParts + inner.more + inner.differences.reduce((n, d) => n + d.moreParts, 0) });
+      const type = lookupField(object);
+      if (!step.more) Object.assign(added, { idHex: object.toString(16).toUpperCase(), fieldKind: fieldKind(object), shortName: type?.shortName ?? null, fullName: type?.fullName ?? null, label: name, moreParts: added.moreParts + inner.more + inner.differences.reduce((n, d) => n + d.moreParts, 0) });
     }
   }
   markBoth(left, right);

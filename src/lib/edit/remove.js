@@ -12,17 +12,17 @@
  *
  * Resources (FR-033, E8): an inline resource of the file is offered for removal when the
  * original used it and the copy no longer does. "Used" is decided conservatively by name: a
- * resource counts as used when its name (EBCDIC, padded or not; ASCII; UTF-16BE) occurs in a
- * field of the kept file that can refer to resources (all fields except Begin, End, data, NOP and
- * TLE fields), or in such a field of another used resource (fonts of an overlay, objects of a page
+ * resource counts as used when its name (EBCDIC, padded or not; ASCII; UTF-16BE; in upper or lower
+ * case, as the lookup does not tell them apart) occurs in a field of the kept file that can refer
+ * to resources (all fields except Begin, End, data, NOP and TLE fields; the segments of a segmented
+ * field are one field), or in such a field of another used resource (fonts of an overlay, objects of a page
  * segment, overlays of a form definition). Form definitions are always kept and always count as
  * users. A name that happens to occur elsewhere only keeps a resource: nothing in use is offered.
  */
 
-import { fieldData } from '../modca/access.js';
 import { ebcdicName } from '../modca/bytes.js';
 import { lastSegment } from '../modca/field-index.js';
-import { isContinuation } from '../meta/owner.js';
+import { isContinuation, logicalData, segmentedData } from '../meta/owner.js';
 import { NotAllowedError, tleEdits } from './tle-edit.js';
 import { indexTargets } from './doc-index.js';
 import { decodeIncludePage, findIncludedPage } from '../render/include-page.js';
@@ -157,14 +157,14 @@ async function includedPages(file, removed) {
   const out = new Set();
   const targets = [];
   for (let r = 0; r < index.count; r++) {
-    if (index.id[r] !== IPG || removed(r)) continue;
-    const ipg = decodeIncludePage(await fieldData(file, r));
+    if (index.id[r] !== IPG || removed(r) || isContinuation(index, r)) continue;
+    const ipg = decodeIncludePage(await segmentedData(file, r));
     const page = await findIncludedPage(file, ipg, r);
     if (page !== null && page !== undefined) out.add(page);
     else targets.push(ipg);
   }
   if (!targets.length) return out;
-  const nameOf = async (row) => ebcdicName(await fieldData(file, row), 0, 8);
+  const nameOf = async (row) => ebcdicName(await logicalData(file, row), 0, 8);
   for (const bdt of documentRows(index)) {
     const docName = await nameOf(bdt);
     const end = endOf(index, bdt);
@@ -422,15 +422,21 @@ function mayRefer(id) {
   return type !== 0xa8 && type !== 0xa9 && type !== 0xee && id !== NOP && id !== TLE;
 }
 
+/** Bytes with the small letters of EBCDIC and ASCII made capital ones; the others as they are. */
+const CAPITAL = Uint8Array.from({ length: 256 }, (_, b) => {
+  if (b >= 0x61 && b <= 0x7a) return b - 0x20;
+  if ((b >= 0x81 && b <= 0x89) || (b >= 0x91 && b <= 0x99) || (b >= 0xa2 && b <= 0xa9)) return b + 0x40;
+  return b;
+});
+
 /**
- * The byte forms a resource name may be written in.
+ * The byte forms a resource name may be written in, with capital letters (see CAPITAL).
  * @param {string[]} names Names (lookup name, shown name, Begin name).
  * @returns {Promise<Uint8Array[]>} Encodings.
  */
 async function nameForms(names) {
   const out = [];
-  for (const raw of new Set(names.filter(Boolean))) {
-    const name = raw.trim();
+  for (const name of new Set(names.filter(Boolean).flatMap((n) => [n.trim().toUpperCase(), n.trim().toLowerCase()]))) {
     if (!name) continue;
     try {
       const e = await encodeText('ebcdic-500', name);
@@ -445,28 +451,56 @@ async function nameForms(names) {
     }
     out.push(utf16);
   }
-  return out;
+  return out.map((form) => form.map((b) => CAPITAL[b]));
 }
 
 /**
- * Finds which of a set of name forms occur in bytes.
- * @param {Uint8Array} data Bytes.
- * @param {Map<string, {bytes: Uint8Array, owner: number}[]>} byPrefix Forms by their first two bytes.
- * @param {(owner: number) => void} hit Called with the owner of each form found.
- * @returns {void}
+ * Finds which of a set of resources the fields of a range name. Bytes that only look like a name
+ * count too: they keep a resource that could go.
+ * @param {object} file File record.
+ * @param {number} from First row.
+ * @param {number} to Last row.
+ * @param {(row: number) => boolean} removed Removed rows.
+ * @param {Map<number, {bytes: Uint8Array, owner: *}[]>} byPrefix Name forms by their first two bytes.
+ * @param {(owner: *, row: number) => void} hit Called with the owner of each form found.
+ * @returns {Promise<void>} Resolves when done.
  */
-function scan(data, byPrefix, hit) {
-  for (let i = 0; i + 1 < data.length; i++) {
-    const list = byPrefix.get((data[i] << 8) | data[i + 1]);
-    if (!list) continue;
-    for (const f of list) {
-      const b = f.bytes;
-      if (i + b.length > data.length) continue;
-      let k = 2;
-      while (k < b.length && data[i + k] === b[k]) k++;
-      if (k >= b.length) hit(f.owner);
+async function scanNames(file, from, to, removed, byPrefix, hit) {
+  const { index } = file;
+  for (let row = from; row <= to; row++) {
+    // The segments of a field are read with the first one: a name can be split between them.
+    if (!mayRefer(index.id[row]) || removed(row) || isContinuation(index, row)) continue;
+    const data = await segmentedData(file, row);
+    for (let i = 0; i + 1 < data.length; i++) {
+      const list = byPrefix.get((CAPITAL[data[i]] << 8) | CAPITAL[data[i + 1]]);
+      if (!list) continue;
+      for (const { bytes, owner } of list) {
+        if (i + bytes.length > data.length) continue;
+        let k = 2;
+        while (k < bytes.length && CAPITAL[data[i + k]] === bytes[k]) k++;
+        if (k >= bytes.length) hit(owner, row);
+      }
     }
   }
+}
+
+/**
+ * Name forms by their first two bytes.
+ * @param {{forms: Uint8Array[]}[]} resources Resources.
+ * @param {(resource: object, i: number) => *} ownerOf What stands for a resource in the result.
+ * @returns {Map<number, {bytes: Uint8Array, owner: *}[]>} Forms.
+ */
+function formsByPrefix(resources, ownerOf) {
+  const out = new Map();
+  resources.forEach((r, i) => {
+    for (const bytes of r.forms) {
+      if (bytes.length < 2) continue;
+      const key = (bytes[0] << 8) | bytes[1];
+      if (!out.has(key)) out.set(key, []);
+      out.get(key).push({ bytes, owner: ownerOf(r, i) });
+    }
+  });
+  return out;
 }
 
 /**
@@ -479,15 +513,7 @@ function scan(data, byPrefix, hit) {
  */
 async function usedResources(file, resources, removed) {
   const { index } = file;
-  const byPrefix = new Map();
-  resources.forEach((r, k) => {
-    for (const bytes of r.forms) {
-      if (bytes.length < 2) continue;
-      const key = (bytes[0] << 8) | bytes[1];
-      if (!byPrefix.has(key)) byPrefix.set(key, []);
-      byPrefix.get(key).push({ bytes, owner: k });
-    }
-  });
+  const byPrefix = formsByPrefix(resources, (r, k) => k);
   const sorted = resources.map((r, k) => [r.from, r.to, k]).sort((a, b) => a[0] - b[0]);
   const ownerOf = (row) => {
     for (const [from, to, k] of sorted) if (row >= from && row <= to) return k;
@@ -502,12 +528,7 @@ async function usedResources(file, resources, removed) {
   };
   // Form definitions always count as users.
   resources.forEach((r, k) => { if (r.formdef) mark(k); });
-  const scanRows = async (from, to) => {
-    for (let row = from; row <= to; row++) {
-      if (!mayRefer(index.id[row]) || removed(row)) continue;
-      scan(await fieldData(file, row), byPrefix, (k) => { if (ownerOf(row) !== k) mark(k); });
-    }
-  };
+  const scanRows = (from, to) => scanNames(file, from, to, removed, byPrefix, (k, row) => { if (ownerOf(row) !== k) mark(k); });
   // The kept file outside the inline resources.
   let row = 0;
   for (const [from, to] of sorted) {
@@ -559,8 +580,8 @@ async function inlineResources(file, entries) {
     const parent = index.parent[e.beginRow];
     const from = parent >= 0 && index.id[parent] === BRS ? parent : e.beginRow;
     const to = endOf(index, from);
-    const names = [e.name, e.displayName, ebcdicName(await fieldData(file, e.beginRow), 0, 8)];
-    if (index.id[from] === BRS) names.push(ebcdicName(await fieldData(file, from), 0, 8));
+    const names = [e.name, e.displayName, ebcdicName(await logicalData(file, e.beginRow), 0, 8)];
+    if (index.id[from] === BRS) names.push(ebcdicName(await logicalData(file, from), 0, 8));
     resources.push({ entry: e, beginRow: e.beginRow, from, to, forms: await nameForms(names), formdef: e.type === 'formDefinition' });
   }
   return resources;
@@ -584,24 +605,10 @@ export async function removableResources(file, state, entries, chosen) {
   let changed = true;
   while (changed) {
     changed = false;
-    const goingNow = resources.filter((r) => going.has(r.entry.id));
-    const byPrefix = new Map();
-    goingNow.forEach((r) => {
-      for (const bytes of r.forms) {
-        if (bytes.length < 2) continue;
-        const key = (bytes[0] << 8) | bytes[1];
-        if (!byPrefix.has(key)) byPrefix.set(key, []);
-        byPrefix.get(key).push({ bytes, owner: r.entry.id });
-      }
-    });
+    const byPrefix = formsByPrefix(resources.filter((r) => going.has(r.entry.id)), (r) => r.entry.id);
     for (const r of resources) {
       if (going.has(r.entry.id) || removed(r.from)) continue;
-      for (let row = r.from; row <= r.to; row++) {
-        if (!mayRefer(file.index.id[row]) || removed(row)) continue;
-        scan(await fieldData(file, row), byPrefix, (id) => {
-          if (id !== r.entry.id && going.delete(id)) changed = true;
-        });
-      }
+      await scanNames(file, r.from, r.to, removed, byPrefix, (id) => { if (id !== r.entry.id && going.delete(id)) changed = true; });
     }
   }
   return chosen.filter((c) => going.has(c.id));

@@ -5,6 +5,9 @@ import { CompareRun } from '../../src/viewer/compare/compare-run.js';
 import { compareImages } from '../../src/lib/compare/image-compare.js';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
 import { compareFile } from '../helpers/compare-samples.js';
+import { alikePages, wordSignature } from '../../src/lib/compare/page-match.js';
+import { bytes, field, uint, ID, group, documentOf, environmentGroup } from '../helpers/afp-builder.js';
+import { AMI, AMB, SCFL, TRN, cs, mapCodedFont } from '../helpers/fixture-text.js';
 
 const UNITS_PER_MM = 1440 / 25.4;
 
@@ -256,4 +259,64 @@ test('a result tells on which sides a test print was found (GPT report on beta.8
   run.setFiles(run.left, run.right);
   await run.start();
   assert.deepEqual(run.results.map((r) => r.testPrint), run.results.map(() => ({ left: true, right: false })));
+});
+
+/**
+ * Compares two files whose pages have a letterhead and one line each.
+ * @param {number[]} a Heights of the lines on the left (page units).
+ * @param {number[]} b Heights on the right.
+ * @param {{head?: string, areas?: object[]}} [o] Text on every page, areas that do not count.
+ * @returns {Promise<string>} Pages paired, and what came out.
+ */
+async function comparePlaces(a, b, { head = 'ABC', areas = [] } = {}) {
+  const file = (places) => documentOf('LINES', ...places.map((y, i) => group(ID.BPG, `P${i + 1}`, environmentGroup(11906, 16838, mapCodedFont()),
+    field(ID.BPT), field(ID.PTX, bytes(SCFL(1), ...(head ? [AMI(1000), AMB(1000), TRN(head)] : []), AMI(1000), AMB(y), cs(0xe4, uint(8000, 2), uint(200, 2), 0))), field(ID.EPT))));
+  const ws = createWorkspace({});
+  const files = await ws.addFiles([createBufferSource(file(a), 'a.afp'), createBufferSource(file(b), 'b.afp')], 'file');
+  const run = new CompareRun({
+    request: async (method, args) => ws[method](...args),
+    raster: async (model, dpi) => {
+      const page = await raster(model, dpi);
+      const k = dpi / 1440;
+      for (const r of model.items.filter((i) => i.type === 'rule')) {
+        for (let y = Math.round((r.y1 - r.thickness / 2) * k); y < Math.round((r.y1 + r.thickness / 2) * k); y++) for (let x = Math.round(r.x1 * k); x < r.x2 * k; x++) page.pixels.fill(0, (y * page.width + x) * 4, (y * page.width + x) * 4 + 3);
+      }
+      return page;
+    },
+    compare: async (...args) => compareImages(...args),
+  });
+  run.setFiles(files[0], files[1]);
+  run.setAreas(areas);
+  await run.start();
+  return run.pairs.map((p, i) => `${p.left}/${p.right} ${run.results[i].state}`).join(', ');
+}
+
+test('pages with the same words are paired by their look (GPT 4.0.0-beta.9, 10)', async () => {
+  const [left, right] = [[3000, 5000, 7000], [3000, 11000, 5000, 7000]];
+  const inserted = '1/1 same, 0/2 onlyRight, 2/3 same, 3/4 same';
+  assert.equal(await comparePlaces(left, right, { head: '' }), inserted, 'without a letterhead');
+  assert.equal(await comparePlaces(left, right), inserted);
+  assert.equal(await comparePlaces(right, left), '1/1 same, 2/0 onlyLeft, 3/2 same, 4/3 same');
+  assert.equal(await comparePlaces([3000, 5000, 7000, 9000], [3000, 11000, 5000, 7000]), '1/1 same, 0/2 onlyRight, 2/3 same, 3/4 same, 4/0 onlyLeft', 'one added, one removed');
+  const area = { id: 'a', x: 0, y: 2000, w: 11906, h: 12000, pages: 'all' };
+  assert.equal(await comparePlaces(left, right, { areas: [area] }), '1/1 same, 2/2 same, 3/3 same, 0/4 onlyRight', 'an area over the lines');
+});
+
+test('only pages whose words leave their place open are looked at', () => {
+  const pages = (text) => [...text].map((c) => wordSignature([c]));
+  const alike = (a, b) => Object.values(alikePages(pages(a), pages(b))).map((list) => list.join());
+  assert.deepEqual(alike('1t2t3t', '1t3t'), ['', ''], 'the same back of every letter');
+  assert.deepEqual(alike('1tu2tu3tu', '1tu2tu3tu'), ['', ''], 'two of them');
+  assert.deepEqual(alike('hhh', 'hhhh'), ['0,1,2', '0,1,2,3']);
+  assert.deepEqual(alike('1hhh2h', '1h'), ['1,2,3,5', '1'], 'all pages with these words');
+  assert.deepEqual(alike('htht', 'hththt'), ['0,1,2,3', '0,1,2,3,4,5']);
+  assert.deepEqual(alike('hhh', 'xyz'), ['', '']);
+});
+
+test('areas can be chosen while only one file is there (Gemini 4.0.0-beta.9, F-09)', () => {
+  const run = new CompareRun({ request: async () => null, raster: async () => null, compare: async () => null });
+  run.setFiles({ id: 'a', pageCount: 1 }, null);
+  run.setAreas([{ id: '1', x: 0, y: 0, w: 100, h: 100, pages: 'all' }]);
+  assert.equal(run.areas.length, 1);
+  assert.deepEqual(run.pairs, []);
 });

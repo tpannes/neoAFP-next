@@ -4,7 +4,8 @@
  * pages differ. Taken over from neoPCL (same author and license) with bounded memory.
  *
  * Every page gets a signature: its words, or for a page without text (a scanned page) the ink in
- * a coarse grid. The page lists are aligned in order (pages never cross) so that the sum of the
+ * a coarse grid; pages whose words cannot tell them apart (only a letterhead that is the same
+ * everywhere) get both. The page lists are aligned in order (pages never cross) so that the sum of the
  * similarities is largest. Pages of a form letter are all much alike; so pages that are unique and
  * equal in both files, or that have words in common which no other page has, count more. Pages
  * without a counterpart between two matches are paired one by one
@@ -14,6 +15,8 @@
 
 /** Similarity from which two pages can be the same page, in thousandths. */
 const MIN_SIMILAR = 400;
+/** What pages with the same words have in common at least, whatever they look like. */
+const SAME_WORDS = 900;
 /** Extra room beside the diagonal of the alignment: pages may shift by this much and back. */
 const BAND = 64;
 /** Table cells at most (six bytes each). */
@@ -35,9 +38,9 @@ const INK_BLOCK = 4;
 export const INK_DPI = 10;
 
 /**
- * @typedef {({words: Uint32Array, order: number}|{ink: Uint8Array, columns: number})&{size?: number[]}} PageSignature
- *   The sorted hashes of the words of a page and a hash of the words in their order, or the mean ink per block (0–255), row by row;
- *   `size`: width and height of the page in page units.
+ * @typedef {{words?: Uint32Array, order?: number, ink?: Uint8Array, columns?: number, size?: number[]}} PageSignature
+ *   The sorted hashes of the words of a page and a hash of the words in their order, or the mean ink per block (0–255), row by row,
+ *   or both; `size`: width and height of the page in page units.
  */
 
 /**
@@ -82,6 +85,33 @@ export function inkSignature(img) {
 }
 
 /**
+ * Finds the pages whose words do not tell which page of the other file is theirs: among pages that
+ * follow each other the same words come up again, and no page with words of its own stands between
+ * them (GPT 4.0.0-beta.9, 10).
+ * @param {PageSignature[]} a Pages of the left file.
+ * @param {PageSignature[]} b Pages of the right file.
+ * @returns {{left: number[], right: number[]}} Positions of the pages with such words, if both files
+ *   have them.
+ */
+export function alikePages(a, b) {
+  const [keysA, keysB] = [a, b].map((list) => list.map(keyOf));
+  const alike = new Set();
+  for (const keys of [keysA, keysB]) {
+    const times = new Map();
+    for (const k of keys) times.set(k, (times.get(k) ?? 0) + 1);
+    let run = new Set();
+    for (const k of keys) {
+      if (k === null || times.get(k) === 1) run = new Set();
+      else if (run.has(k)) for (const other of run) alike.add(other);
+      else run.add(k);
+    }
+  }
+  const [inA, inB] = [new Set(keysA), new Set(keysB)];
+  const positions = (list, keys) => keys.flatMap((k, i) => (list[i].words && alike.has(k) && inA.has(k) && inB.has(k) ? [i] : []));
+  return { left: positions(a, keysA), right: positions(b, keysB) };
+}
+
+/**
  * How similar the content of two pages is.
  * @param {PageSignature} a Left page.
  * @param {PageSignature} b Right page.
@@ -100,8 +130,20 @@ function contentSimilarity(a, b) {
       } else if (a.words[i] < b.words[j]) i++;
       else j++;
     }
-    return a.order === b.order && 2 * common === all ? 1000 : Math.min(999, Math.round((2000 * common) / all));
+    if (a.order !== b.order || 2 * common !== all) return Math.min(999, Math.round((2000 * common) / all));
+    // The same words: with another look (a drawing, a picture) not quite the same page.
+    return a.ink && b.ink ? SAME_WORDS + Math.floor((inkSimilarity(a, b) * (1000 - SAME_WORDS)) / 1000) : 1000;
   }
+  return inkSimilarity(a, b);
+}
+
+/**
+ * How similar two pages look.
+ * @param {PageSignature} a Left page.
+ * @param {PageSignature} b Right page.
+ * @returns {number} 0 (nothing in common, or not comparable) to 1000 (same ink).
+ */
+function inkSimilarity(a, b) {
   if (!a.ink || !b.ink || a.columns !== b.columns || a.ink.length !== b.ink.length) return 0;
   let differ = 0;
   let all = 0;
@@ -131,7 +173,7 @@ export function similarity(a, b) {
  * @returns {number} Below 0: a first; above 0: b first; 0: no difference.
  */
 function compareLists(a, b) {
-  const parts = (s) => [...(s.words ? [1, s.order, ...s.words] : s.ink ? [2, s.columns, ...s.ink] : [3]), ...(s.size ?? [])];
+  const parts = (s) => [...(s.words ? [1, s.order, ...s.words] : s.ink ? [2] : [3]), ...(s.ink ? [s.columns, ...s.ink] : []), ...(s.size ?? [])];
   for (let i = 0; i < a.length; i++) {
     const [p, q] = [parts(a[i]), parts(b[i])];
     if (p.length !== q.length) return p.length - q.length;
@@ -178,8 +220,8 @@ export function matchPages(a, b, onUnaligned = () => {}) {
  * @returns {string|null} Key; null for a page that could not be read.
  */
 function keyOf(s) {
-  if (s.words) return `${s.order}.${s.words.length}`;
-  return s.ink ? `ink ${s.columns}.${hashText(s.ink.join())}` : null;
+  const ink = s.ink ? `ink ${s.columns}.${hashText(s.ink.join())}` : null;
+  return s.words ? `${s.order}.${s.words.length}${ink ?? ''}` : ink;
 }
 
 /**

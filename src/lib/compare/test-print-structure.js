@@ -12,7 +12,7 @@
 import { hexPairs } from './field-compare.js';
 import { extendedColor, NAMED_COLORS } from '../ptoca/ptoca.js';
 import { splitOrders } from '../goca/goca.js';
-import { ebcdicName } from '../modca/bytes.js';
+import { ebcdicName, s } from '../modca/bytes.js';
 
 const STO = 0xf6;
 const NOP = 0xf8;
@@ -47,6 +47,8 @@ const START = 'start';
  * @property {Set<number>} rows Rows of objects and Include fields that draw nothing else.
  * @property {Set<string>} names Names of the overlays and page segments such Include fields include.
  * @property {boolean} only Whether nothing else is drawn at all.
+ * @property {number} [within] Of a page segment: row of the page or overlay whose environment it is
+ *   drawn in.
  */
 
 /**
@@ -161,6 +163,25 @@ function startsWith({ type, data }) {
 }
 
 /**
+ * The values at the start of a text object: upright, black, no margin, no intercharacter
+ * adjustment (PTOCA "Control Sequence", default page-level conditions), and what the initial text
+ * conditions of its descriptor set.
+ * @param {import('./text-controls.js').Control[]} [initial] Initial text conditions.
+ * @returns {Record<string, string|null>} Values; missing: not known.
+ */
+export function startValues(initial = []) {
+  const known = { orientation: UPRIGHT, color: START, margin: START, adjustment: START };
+  for (const control of initial) {
+    const { type, data } = control;
+    const value = `${type} ${hexPairs(data)}`;
+    if (type === STO) Object.assign(known, { orientation: value, inline: null, baseline: null });
+    else if (SETTERS.has(type)) known[SETTERS.get(type)] = startsWith(control) ? START : value;
+    else if (MOVES.has(type)) known[MOVES.get(type)[0]] = MOVES.get(type)[1] ? value : null;
+  }
+  return known;
+}
+
+/**
  * Whether a control sequence only prepares what is drawn after it.
  * @param {import('./text-controls.js').Control} control Control sequence.
  * @returns {boolean} True for moves, turns, settings and notes.
@@ -171,14 +192,34 @@ export const prepares = ({ type }) => type === STO || type === NOP || SETTERS.ha
  * The control sequences of a text object without its test print, by effect.
  * @param {import('./text-controls.js').Control[]} controls Control sequences.
  * @param {Set<number>} [marked] Positions of the parameters of the test print's rules.
- * @param {boolean} [plain] Whether the object starts upright and in black: its descriptor has no
- *   initial text conditions.
+ * @param {Record<string, string|null>} [start] Values at the start of the object (startValues).
  * @returns {import('./text-controls.js').Control[]} Control sequences left; none if they draw
  *   nothing.
  */
-export function withoutTestPrint(controls, marked = new Set(), plain = true) {
+export function withoutTestPrint(controls, marked, start) {
+  const { left, draws } = takeOut(controls, marked, start);
+  return draws ? left : [];
+}
+
+/**
+ * The NOPs of a text object that are no part of its test print.
+ * @param {import('./text-controls.js').Control[]} controls Control sequences.
+ * @param {Set<number>} [marked] Positions of the parameters of the test print's rules.
+ * @returns {import('./text-controls.js').Control[]} NOPs with content.
+ */
+export const notesWithoutTestPrint = (controls, marked) => takeOut(controls, marked).left.filter((c) => c.type === NOP);
+
+/**
+ * Takes the test print out of control sequences.
+ * @param {import('./text-controls.js').Control[]} controls Control sequences.
+ * @param {Set<number>} [marked] Positions of the parameters of the test print's rules.
+ * @param {Record<string, string|null>} [start] Values at the start of the object.
+ * @returns {{left: import('./text-controls.js').Control[], draws: boolean}} What is left, and
+ *   whether it draws anything.
+ */
+function takeOut(controls, marked = new Set(), start = startValues()) {
   const out = [];
-  let known = plain ? { orientation: UPRIGHT, color: START, margin: START, adjustment: START } : {};
+  let known = start;
   let pending = [];
   let notes = [];
   let suppressions = [];
@@ -222,6 +263,12 @@ export function withoutTestPrint(controls, marked = new Set(), plain = true) {
       else suppressions.push(control);
       continue;
     }
+    if (type === BLN && !lined.size) {
+      // Begin Line goes to the inline margin (PTOCA "BLN"): moves along the line right before it
+      // draw nothing, unless a turn after them takes the position along.
+      const turn = pending.findLastIndex((p) => p.slot === 'orientation');
+      pending = pending.filter((p, i) => i <= turn || p.slot !== 'inline');
+    }
     flush();
     out.push(control);
     if (LINED.has(type)) {
@@ -236,95 +283,232 @@ export function withoutTestPrint(controls, marked = new Set(), plain = true) {
   }
   // Moves and settings after the last element have no effect.
   out.push(...notes, ...suppressions);
-  return draws ? out : [];
+  return { left: out, draws };
 }
 
 /** Graphics orders that set one value (GOCA, "Drawing Orders") → what they set. */
 const ORDER_SETTERS = new Map([[0x0a, 'color'], [0x26, 'color'], [0xb2, 'color'], [0x11, 'width'], [0x19, 'width'], [0x18, 'type'], [0x20, 'type'],
-  [0x1a, 'end'], [0x1b, 'join'], [0x08, 'set'], [0x28, 'pattern'], [0x0c, 'mix'], [0x0d, 'backgroundMix'], [0x21, 'position']]);
+  [0x1a, 'end'], [0x1b, 'join'], [0x08, 'set'], [0x28, 'pattern'], [0xa0, 'reference'], [0x0c, 'mix'], [0x0d, 'backgroundMix'], [0x22, 'arc'],
+  [0x29, 'marker'], [0x37, 'markerCell'], [0x3c, 'markerSet'], [0x3b, 'markerPrecision'], [0x33, 'cell'], [0x34, 'angle'], [0x35, 'shear'],
+  [0x38, 'characterSet'], [0x39, 'precision'], [0x3a, 'direction']]);
+/** Setters for which zero is a value of its own, not the drawing default: GSCLT, GSAP, GSPRP. */
+const ZERO_COUNTS = new Set([0x20, 0x22, 0xa0]);
 const BEGIN_SEGMENT = 0x70;
+/** Begin Segment, FLAG2: both APP bits set append the data to the segment before. */
+const APPEND = 0x06;
 /** Set Current Position. */
 const GSCP = 0x21;
+const GBAR = 0x68;
+const GEAR = 0x60;
+/** Begin Custom Pattern, End Custom Pattern: what is between them has its own settings. */
+const GBCP = 0xde;
+const GECP = 0x5e;
+/** Orders from X'80' on that use no settings: Image Data, End Image, Delete Pattern. */
+const USE_NOTHING = new Set([0x92, 0x93, 0xdf]);
+
+/**
+ * Whether an order draws from the current position ("… at Current Position").
+ * @param {number} code Order code, no setter.
+ * @returns {boolean} True for such orders.
+ */
+const fromCurrent = (code) => code >= 0x80 && code < 0xc0 && !USE_NOTHING.has(code);
+
+/**
+ * The current position after an order (GOCA "Current Position" and the semantics of the orders).
+ * @param {number} code Order code.
+ * @param {Uint8Array} data Its data.
+ * @param {number[]} at Position before it; empty if it cannot be told.
+ * @returns {number[]} Position after it.
+ */
+function positionAfter(code, data, at) {
+  const point = (i) => (i >= 0 && i + 4 <= data.length ? [s(data, i, 2), s(data, i + 2, 2)] : at);
+  const given = code >= 0xc0;
+  switch (code | 0x40) {
+    // Line, marker, fillet, Bezier curve: the last point.
+    case 0xc1: case 0xc2: case 0xc5: case 0xe5: return point(data.length - (data.length % 4) - 4);
+    // Box: its first corner.
+    case 0xc0: return given ? point(2) : at;
+    // Character string, full arc, image: where they are placed.
+    case 0xc3: case 0xc7: case 0xd1: return given ? point(0) : at;
+    // Relative line: the sum of its offsets.
+    case 0xe1: {
+      let [x, y] = given ? point(0) : at;
+      if (x === undefined) return [];
+      for (let i = given ? 4 : 0; i + 2 <= data.length; i += 2) [x, y] = [x + s(data, i, 1), y + s(data, i + 1, 1)];
+      return [x, y];
+    }
+    // Partial arc: its end, which is not worked out. The test print has none.
+    case 0xe3: return [];
+    default: return at;
+  }
+}
 
 /**
  * The orders of a graphics object without its test print, by effect.
  * @param {Uint8Array} bytes Joined data of its GAD fields.
  * @param {[number, number][]} [marked] Positions of the first and last order of each line and area
  *   of the test print.
- * @returns {{at: number, data: Uint8Array}[]} Orders left, with their code; the length of a segment
- *   is blanked.
+ * @returns {{at: number, data: Uint8Array, sets?: boolean}[]} Orders left, with their code; the
+ *   length of a segment is blanked; `sets`: only prepares what is drawn after it.
  */
 export function graphicsWithoutTestPrint(bytes, marked = []) {
-  const orders = splitOrders(bytes);
   const out = [];
+  const keep = (at, code, data, sets) => out.push({ at, data: Uint8Array.of(code >> 8, code & 0xff, ...data), ...(sets ? { sets } : {}) });
+  /** Settings in effect in what is left; missing: the drawing default. */
   let known = new Map();
   let pending = new Map();
-  /** The last order taken out, while the current position is still the one it left. */
-  let moved = null;
-  const keep = (at, code, data) => out.push({ at, data: Uint8Array.of(code >> 8, code & 0xff, ...data) });
-  for (const { code, data, pos } of orders) {
-    const slot = ORDER_SETTERS.get(code);
-    if (slot) {
-      pending.set(slot, { pos, code, data, value: `${code} ${hexPairs(data)}` });
-      if (code === GSCP) moved = null;
+  /** Current position in the object, and in what is left of it. */
+  let at = [0, 0];
+  let there = at;
+  const moveThere = (pos) => {
+    if (at === there || (at.length && at.join() === there.join())) return;
+    keep(pos, GSCP, at.flatMap((v) => [(v >> 8) & 0xff, v & 0xff]), true);
+    there = at;
+  };
+  /** In a fixed order: which of two settings comes first does not matter. */
+  const flush = () => {
+    for (const slot of new Set(ORDER_SETTERS.values())) {
+      const p = pending.get(slot);
+      // Zero is the drawing default, which holds at the start.
+      if (!p || p.value === known.get(slot) || (!known.has(slot) && !ZERO_COUNTS.has(p.code) && p.data.every((v) => v === 0))) continue;
+      keep(p.pos, p.code, p.data, true);
+      known.set(slot, p.value);
+    }
+    pending = new Map();
+  };
+  let inPattern = false;
+  let inArea = false;
+  for (const { code, data, pos } of splitOrders(bytes)) {
+    if (inPattern && code !== GBCP) {
+      keep(pos, code, data);
+      inPattern = code !== GECP;
       continue;
     }
     if (marked.some(([from, to]) => pos >= from && pos <= to)) {
-      moved = data;
-      pending.delete('position');
-      known.delete('position');
+      at = positionAfter(code, data, at);
       continue;
     }
     if (code === 0x00) continue;
-    for (const [name, p] of pending) {
-      // Zero is the drawing default, which holds at the start.
-      if (p.value === known.get(name) || (!known.has(name) && name !== 'position' && p.data.every((v) => v === 0))) continue;
-      keep(p.pos, p.code, p.data);
-      known.set(name, p.value);
+    if (code === GSCP) {
+      at = positionAfter(0xc1, data, at);
+      // In an area it begins another figure.
+      if (inArea) {
+        keep(pos, code, data);
+        there = at;
+      }
+      continue;
     }
-    pending = new Map();
-    // Draws from where the test print ended.
-    if (moved && code >= 0x80 && code < 0xc0) keep(pos, GSCP, moved);
-    if (code >= 0x80) {
-      moved = null;
-      known.delete('position');
+    if (ORDER_SETTERS.has(code)) {
+      pending.set(ORDER_SETTERS.get(code), { pos, code, data, value: `${code} ${hexPairs(data)}` });
+      continue;
     }
     if (code === BEGIN_SEGMENT) {
-      known = new Map();
+      // A new segment starts with the drawing defaults at the origin, an appended one goes on.
+      if ((data[5] & APPEND) !== APPEND) {
+        [known, pending] = [new Map(), new Map()];
+        at = there = [0, 0];
+      }
       // Bytes 6 and 7 of the parameters: the length of the segment (GOCA "Begin Segment").
       keep(pos, code, data.map((v, i) => (i === 6 || i === 7 ? 0 : v)));
-    } else keep(pos, code, data);
+      continue;
+    }
+    if (code === GBAR || (code >= 0x80 && !USE_NOTHING.has(code))) flush();
+    if (fromCurrent(code)) moveThere(pos);
+    keep(pos, code, data);
+    if (code === GBAR || code === GEAR) inArea = code === GBAR;
+    inPattern = code === GBCP;
+    // An order with its own start point leaves the same position in both.
+    const after = positionAfter(code, data, at);
+    if (after !== at) at = there = after;
   }
+  // Settings after the last order have no effect.
   return out;
 }
 
 const MPO = 0xd3abd8;
 const MPS = 0xd3b15f;
+/** Form definition: Map Medium Overlay, Medium Modification Control, Page Modification Control. */
+const MMO = 0xd3b1df;
+const MMC = 0xd3a788;
+const PMC = 0xd3a7af;
+/** Keywords of an MMC that name an overlay by its number: medium overlay, medium preprinted form overlay. */
+const OVERLAY_KEYWORDS = new Set([0xf2, 0xd2]);
+/** Triplet Resource Object Include: byte 2 the type of the resource, from byte 3 on its name. */
+const INCLUDE_TRIPLET = 0x6c;
+const UNITS_TRIPLET = 0x4b;
 
 /**
- * The repeating groups of a Map Page Overlay or Map Page Segment field that name other resources
- * than given ones.
+ * A field that maps or includes overlays or page segments by name, without given ones.
  * @param {number} id Field identifier.
  * @param {Uint8Array} data Data.
  * @param {Set<string>} names Names of overlays and page segments left out.
- * @returns {Uint8Array[]|null} Groups left, or null if all count or the field is no such map.
+ * @param {Set<number>} [numbers] Numbers under which the overlays left out are known (changed by a
+ *   Map Medium Overlay); a Medium Modification Control is read with them.
+ * @returns {Uint8Array|null} Data left, empty if nothing counts; null if all of it counts or the
+ *   field is no such field.
  */
-export function mapWithout(id, data, names) {
-  if (!names.size || (id !== MPO && id !== MPS)) return null;
+export function mapWithout(id, data, names, numbers = new Set()) {
+  if (id === PMC || id === MMC) return modificationWithout(id, data, names, numbers);
+  // MPS, MMO: the length of the groups, three reserved bytes, then the groups.
+  const fixed = id === MPS || id === MMO;
+  if (!names.size || (!fixed && id !== MPO)) return null;
   const groups = [];
   let left = 0;
-  for (let at = id === MPS ? 4 : 0; at < data.length;) {
-    const length = id === MPS ? data[0] : (data[at] << 8) | data[at + 1];
+  for (let at = fixed ? 4 : 0; at < data.length;) {
+    const length = fixed ? data[0] : (data[at] << 8) | data[at + 1];
     if (length < 3) return null;
     const group = data.subarray(at, at + length);
-    let name = id === MPS ? ebcdicName(group, 4, 8) : '';
+    let name = fixed ? ebcdicName(group, 4, 8) : '';
     // MPO: triplets after the length; the Fully Qualified Name of type X'84' names the overlay.
     for (let t = 2; id === MPO && t < group.length && group[t] >= 2; t += group[t]) {
       if (group[t + 1] === 0x02 && group[t + 2] === 0x84) name = ebcdicName(group, t + 4, group[t] - 4);
     }
-    if (names.has(name)) left++;
-    else groups.push(group);
+    if (names.has(name)) {
+      left++;
+      if (id === MMO) numbers.add(group[0]);
+    } else {
+      groups.push(group);
+      if (id === MMO) numbers.delete(group[0]);
+    }
     at += length;
   }
-  return left ? groups : null;
+  if (!left) return null;
+  return groups.length ? joined([...(fixed ? [data.subarray(0, 4)] : []), ...groups]) : new Uint8Array(0);
+}
+
+/**
+ * A Page or Medium Modification Control without given overlays.
+ * @param {number} id Field identifier (PMC, MMC).
+ * @param {Uint8Array} data Data.
+ * @param {Set<string>} names Names of the overlays left out.
+ * @param {Set<number>} numbers Their numbers in the medium map.
+ * @returns {Uint8Array|null} Data left, empty for a control that modifies nothing; null if all of
+ *   it counts.
+ */
+function modificationWithout(id, data, names, numbers) {
+  // Two bytes with the number of the control, then triplets, or pairs of a keyword and its value.
+  const kept = [];
+  let at = 2;
+  while (at < data.length) {
+    const length = id === MMC ? 2 : data[at];
+    // What cannot be read counts.
+    if (length < 2) return null;
+    const part = data.subarray(at, at + length);
+    const leftOut = id === MMC ? OVERLAY_KEYWORDS.has(part[0]) && numbers.has(part[1]) : part[1] === INCLUDE_TRIPLET && names.has(ebcdicName(part, 3, 8));
+    if (!leftOut) kept.push(part);
+    at += length;
+  }
+  // Measurement units alone (triplet X'4B') place nothing.
+  if (kept.every((part) => id === PMC && part[1] === UNITS_TRIPLET)) return new Uint8Array(0);
+  const out = joined([data.subarray(0, 2), ...kept]);
+  return out.length === data.length ? null : out;
+}
+
+/**
+ * Joins bytes.
+ * @param {Uint8Array[]} parts Parts.
+ * @returns {Uint8Array} All of them.
+ */
+function joined(parts) {
+  return Uint8Array.from(parts.flatMap((p) => [...p]));
 }

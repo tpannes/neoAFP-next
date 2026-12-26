@@ -97,6 +97,25 @@ function printedTwice(run, others) {
 }
 
 /**
+ * Tells whether a run carries on the one before it on the same line without a space, so that both
+ * can hold parts of one word. Runs next to each other in the data only: nothing is sorted.
+ * @param {object} run Glyph run.
+ * @param {object} next The run after it.
+ * @returns {boolean} True when they touch.
+ */
+export function touches(run, next) {
+  const rotation = (((run.rotation ?? 0) % 360) + 360) % 360;
+  if (rotation !== (((next.rotation ?? 0) % 360) + 360) % 360) return false;
+  const [u, v] = toFrame(run.x, run.y, rotation);
+  const [nextU, nextV] = toFrame(next.x, next.y, rotation);
+  if (Math.abs(nextV - v) > SAME_LINE) return false;
+  const dx = run.dx ?? [];
+  const last = dx.at(-1) ?? 0;
+  const end = run.extent?.inline > last ? run.extent.inline : last + glyphWidth(run);
+  return Math.abs(nextU + (next.dx?.[0] ?? 0) - u - end) <= glyphWidth(next) * WORD_GAP;
+}
+
+/**
  * Tells which items belong to a page when a sheet side holds several (N-up). The items of each
  * page follow each other (`firstItem`), so this also holds where pages overlap on the sheet. Text
  * of medium overlays belongs to the page it starts on, beside all pages to the first one.

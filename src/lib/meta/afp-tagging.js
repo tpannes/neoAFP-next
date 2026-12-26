@@ -70,6 +70,46 @@ export function fieldId(acronym) {
  */
 
 /**
+ * Name of an element without its prefix.
+ * @param {import('./xmp.js').XmlElement} el Element.
+ * @returns {string} Local name.
+ */
+const local = (el) => el.name.replace(/^.*:/, '');
+
+/**
+ * Child elements of an element.
+ * @param {import('./xmp.js').XmlElement} el Element.
+ * @param {string} name Local name of the children wanted.
+ * @returns {import('./xmp.js').XmlElement[]} Children.
+ */
+const kids = (el, name) => el.children.filter((c) => typeof c !== 'string' && local(c) === name);
+
+/**
+ * Finds the start tags that hold the numbers of AFP tagging XML, for rewriting them
+ * (edit/afp-tagging.js): the same elements parseTagging reads, in the same order (a node, its own
+ * tags, then its child nodes).
+ * @param {string} text XML text of the Metadata Object.
+ * @returns {{tags: {start: number, end: number, parts: {begin?: object, end?: object, index?: object}}[],
+ *   nodes: {start: number, end: number}[]}} Start tags of the AFPTags, with those of their
+ *   BeginIndex, EndIndex and IndexElement, and of the DOMNodes.
+ * @throws {Error} If the XML is not well formed.
+ */
+export function tagPlaces(text) {
+  const tags = [];
+  const nodes = [];
+  const place = (el) => el && { start: el.start, end: el.end };
+  const visit = (el) => {
+    nodes.push(place(el));
+    for (const t of kids(el, 'AFPTag')) {
+      tags.push({ ...place(t), parts: { begin: place(kids(t, 'BeginIndex')[0]), end: place(kids(t, 'EndIndex')[0]), index: place(kids(t, 'IndexElement')[0]) } });
+    }
+    kids(el, 'DOMNode').forEach(visit);
+  };
+  kids(parseXml(text), 'DOMNode').forEach(visit);
+  return { tags, nodes };
+}
+
+/**
  * Reads AFP tagging XML.
  * @param {string} text XML text of the Metadata Object.
  * @returns {{version: string|null, method: string|null, afpLang: string|null, xmlLang: string|null,
@@ -78,10 +118,8 @@ export function fieldId(acronym) {
  */
 export function parseTagging(text) {
   const root = parseXml(text);
-  const local = (el) => el.name.replace(/^.*:/, '');
   if (local(root) !== 'DocumentObjectModel') throw new Error(`root element ${root.name} is not DocumentObjectModel`);
   const attr = (el, name) => el.attrs.find(([n]) => n.replace(/^.*:/, '') === name)?.[1] ?? null;
-  const kids = (el, name) => el.children.filter((c) => typeof c !== 'string' && (!name || local(c) === name));
   // ActualText and Alt as they are: their spaces are content (e.g. a word space); only values of
   // the structure (NodeType, Hyperlink) are trimmed.
   const textOf = (el, level = 0) => {

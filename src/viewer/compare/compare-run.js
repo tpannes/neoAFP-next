@@ -5,7 +5,7 @@
  * without a browser.
  */
 
-import { matchPages, inkSignature, INK_DPI, SAME_SIZE } from '../../lib/compare/page-match.js';
+import { matchPages, alikePages, inkSignature, INK_DPI, SAME_SIZE } from '../../lib/compare/page-match.js';
 import { compareWords } from '../../lib/compare/text-compare.js';
 import { areasOfPage, areaPixels, firstPages, whiten, wordsOutside } from '../../lib/compare/areas.js';
 import { COMPARE_DPI, toleranceRadius } from '../../lib/compare/image-compare.js';
@@ -145,7 +145,7 @@ export class CompareRun extends EventTarget {
     this.areas = areas;
     const again = this.running;
     this.#halt();
-    if (this.left && this.left.id !== this.right.id) {
+    if (this.left && this.right && this.left.id !== this.right.id) {
       this.results = this.results.map((r, i) => {
         const compared = r.state === 'same' || r.state === 'different';
         return !compared || r.identical || before[i] === JSON.stringify(this.areasOf(this.pairs[i])) ? r : { ...this.#blank(this.pairs[i]), state: 'waiting' };
@@ -375,6 +375,15 @@ export class CompareRun extends EventTarget {
       else unread++;
     }
     this.unread = unread;
+    // Pages with the same words are told apart by their look.
+    for (const [side, positions] of Object.entries(alikePages(...signatures))) {
+      const list = signatures[side === 'left' ? 0 : 1];
+      for (const i of positions) {
+        const ink = await this.#ink(this[side].id, i + 1, areasOfPage(this.areas, this.firstPages[side].has(i + 1))).catch(() => null);
+        if (mine !== this.generation) return;
+        if (ink) list[i] = { ...list[i], ...ink };
+      }
+    }
     const before = this.pairs[this.shown];
     // Compared before the pages were paired again: what is not waiting still holds.
     const known = new Map(this.pairs.map((p, i) => [`${p.left}-${p.right}`, this.results[i]]).filter(([, r]) => r.state !== 'waiting'));
@@ -396,13 +405,22 @@ export class CompareRun extends EventTarget {
    */
   async #signature(id, page, areas) {
     try {
-      const words = await this.request('getCompareSignature', [id, page, { areas }], false);
-      if (words) return words;
-      const model = await this.request('getRenderModel', [id, page], false);
-      return { ...inkSignature(whiten(await this.raster(model, INK_DPI), areaPixels(areas, INK_DPI))), size: [model.widthUnits, model.heightUnits] };
+      return await this.request('getCompareSignature', [id, page, { areas }], false) ?? await this.#ink(id, page, areas);
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The signature of a page by its look, without the areas that do not count.
+   * @param {string} id File id.
+   * @param {number} page Page number.
+   * @param {import('../../lib/compare/areas.js').Area[]} areas Areas of this page.
+   * @returns {Promise<import('../../lib/compare/page-match.js').PageSignature>} Signature.
+   */
+  async #ink(id, page, areas) {
+    const model = await this.request('getRenderModel', [id, page], false);
+    return { ...inkSignature(whiten(await this.raster(model, INK_DPI), areaPixels(areas, INK_DPI))), size: [model.widthUnits, model.heightUnits] };
   }
 
   /**

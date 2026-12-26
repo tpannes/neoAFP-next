@@ -108,6 +108,7 @@ export function objectRendererFor(beginId) {
  * @property {number} ky Page units per Y measurement unit.
  * @property {Map<number, object>} fonts Local font id → font spec.
  * @property {object|null} ptd Text descriptor (for presentation text).
+ * @property {{fileId: string, rows: Set<number>}|null} [hidden] Fields pending changes leave out.
  */
 
 /**
@@ -340,6 +341,18 @@ export function textToPage(i, b, iDeg, bDeg, space) {
 }
 
 /**
+ * Tells whether pending changes leave a field out: it is then not read at all, so what it sets for
+ * the text after it (position, color, font) is gone as well, as in the copy (GPT 4.0.0-beta.9, 02).
+ * @param {Environment} env Environment (with `hidden`, see renderPage).
+ * @param {object} file File record.
+ * @param {number} row Row.
+ * @returns {boolean} True if it is left out.
+ */
+function isHidden(env, file, row) {
+  return env.hidden?.fileId === file.id && env.hidden.rows.has(row);
+}
+
+/**
  * Renders a presentation text object.
  * @param {object} r Render context.
  * @param {object} file File record.
@@ -382,7 +395,7 @@ async function renderText(r, file, row, env, origin) {
   // A PTX split over several fields (segmentation flag X'20', split at any byte) is one parameter
   // string: its parts are joined before the text is read (MO:DCA "Structured Field Segmentation").
   const ptxFields = [];
-  for (const child of childRows(index, row)) if (index.id[child] === ID.PTX) ptxFields.push({ row: child, id: ID.PTX, data: await fieldData(file, child) });
+  for (const child of childRows(index, row)) if (index.id[child] === ID.PTX && !isHidden(env, file, child)) ptxFields.push({ row: child, id: ID.PTX, data: await fieldData(file, child) });
   for (const m of mergeSegments(ptxFields, index)) {
     parts.push(m.data);
     partRows.push(m.row);
@@ -521,6 +534,7 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
     // A later segment of a segmented include is part of the field before it (code review on
     // 2.0.6 finding 07).
     if ((id === ID.IPS || id === ID.IPO || id === ID.IPG) && isContinuation(index, row)) continue;
+    if (isHidden(env, file, row)) continue;
     try {
       if (id === ID.BPT) {
         items.push(...await renderText(r, file, row, env, origin));
@@ -536,7 +550,7 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
           continue;
         }
         const rf = r.getFile(entry.fileId);
-        const subEnv = type === 'overlay' ? { ...await readEnvironment(rf, entry.beginRow), suppressed: env.suppressed } : env;
+        const subEnv = type === 'overlay' ? { ...await readEnvironment(rf, entry.beginRow), suppressed: env.suppressed, hidden: env.hidden } : env;
         // A page overlay may be turned about its origin (IPO OvlyOrent, T278): draw it at the
         // origin, then turn and move it. Page segments are never turned.
         const turn = id === ID.IPO ? (inc.rotation ?? 0) : 0;
@@ -554,7 +568,7 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
           items.push({ type: 'placeholder', rect: { x: origin.x, y: origin.y, width: 1440, height: 720 }, reason: 'missingResource', resourceName: ipg.name, resourceType: 'page', sourceField: row, fileId: file.id });
           continue;
         }
-        const pageEnv = { ...await readEnvironment(file, pageRow), suppressed: env.suppressed };
+        const pageEnv = { ...await readEnvironment(file, pageRow), suppressed: env.suppressed, hidden: env.hidden };
         items.push(...throughInclude(await renderContent(r, file, pageRow, pageEnv, origin, depth + 1), file, row, { type: 'page', name: ipg.name }));
       } else if (objectRenderers.has(id)) {
         const background = await areaBackground(file, row, env, origin);
@@ -592,17 +606,18 @@ export async function placeholderFor(r, file, row, env, origin, reason) {
  * @param {object} r Render context (fonts, catalog, report, getFile, lookupContext, missing).
  * @param {object} file Document file record.
  * @param {number} pageRow Row of Begin Page.
- * @param {{suppressed?: Set<number>|null, textOnly?: boolean}} [options] Active text suppression
- *   local IDs; `textOnly`: only the text matters (search index), so 2D bar codes, which have no
- *   text, are left out (env.textOnly).
+ * @param {{suppressed?: Set<number>|null, textOnly?: boolean, hidden?: {fileId: string, rows: Set<number>}|null}} [options]
+ *   Active text suppression local IDs; `textOnly`: only the text matters (search index), so 2D bar
+ *   codes, which have no text, are left out (env.textOnly); `hidden`: fields to leave out.
  * @returns {Promise<{widthUnits: number, heightUnits: number, items: object[], unitsPerInch: {x: number, y: number}}>}
  *   Render model; `unitsPerInch`: the page's own measurement units (Page Descriptor).
  */
-export async function renderPage(r, file, pageRow, { suppressed = null, textOnly = false } = {}) {
+export async function renderPage(r, file, pageRow, { suppressed = null, textOnly = false, hidden = null } = {}) {
   const env = await readEnvironment(file, pageRow);
   // Active text suppressions of the sheet-side the page is printed on (MMC X'F3', T284).
   env.suppressed = suppressed;
   env.textOnly = textOnly;
+  env.hidden = hidden;
   if (env.missingDescriptor) {
     r.report({ severity: 'warning', code: 'decodeFailed', fileId: file.id, offset: file.index.offset[pageRow], params: { file: file.path, reason: 'page descriptor missing; using 8.5 × 11 in' } });
   }

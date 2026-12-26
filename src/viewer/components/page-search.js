@@ -8,14 +8,14 @@
  * found so far are shown and the box says that indexing is running. For very large files the
  * library stops indexing at a memory limit (T230); the hit count then gets a "*" whose tooltip
  * names the pages searched.
- * The library returns one result per page; the occurrences on it (`marks`) come with the first
- * results and are fetched (resolveSearchHit) for the others when the search gets there or the page
- * is shown (marksOf); the index tells how many there are, so the count is exact. It gets a "+"
- * while indexing may still add hits. After the user scrolled elsewhere (`viewPage`), the next hit is searched from the page shown, the previous
- * one before it.
+ * The library returns the numbers of all pages with hits and how many occurrences each has, so the
+ * count is exact however many pages there are; it gets a "+" while indexing may still add hits. The
+ * occurrences themselves (`marks`) come with the first pages and are fetched (resolveSearchHit) for
+ * the others when the search gets there or the page is shown (marksOf). After the user scrolled
+ * elsewhere (`viewPage`), the next hit is searched from the page shown, the previous one before it.
  * Events: `hit` (detail: { pageNumber, itemIndex, charStart, charEnd }) for the page viewer to
- * show; `clear` when the box was emptied or the query has no hits; `marks` when the occurrences
- * of more pages are known, to draw them.
+ * show; `clear` when the box was emptied or the query has no hits; `marks` when the occurrences of
+ * more pages are known, to draw them.
  */
 
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
@@ -23,7 +23,44 @@ import { iconButton, icon } from '../icons.js';
 
 let hints = 0;
 
+/** Pages whose occurrences come with the answer to a query (the library resolves the first ones). */
+const FIRST_RESULTS = 20;
+/** The answer to an empty query. */
+const NO_HITS = { results: [], terms: [], pages: new Int32Array(0), occurrences: new Uint32Array(0) };
+
+/**
+ * Position of the first page from a page number on.
+ * @param {Int32Array} pages Page numbers, ascending.
+ * @param {number} from Page number.
+ * @returns {number} Index; the number of pages when all lie before it.
+ */
+function firstFrom(pages, from) {
+  let low = 0;
+  let high = pages.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (pages[middle] < from) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 export class PageSearch extends HTMLElement {
+  /** Starts without a query. */
+  constructor() {
+    super();
+    /** Index of the current page in `pages`, −1 for none; occurrence on it (see #placeOf). */
+    this.position = -1;
+    this.occurrence = 0;
+    /** The last hit shown, to find its place again after the text was edited. */
+    this.anchor = null;
+    /** Set while the place of `anchor` has to be found again. */
+    this.unplaced = false;
+    /** Page the viewer shows (set by the document view). */
+    this.viewPage = null;
+    this.#setResults(NO_HITS, '');
+  }
+
   /** Builds the controls. */
   connectedCallback() {
     if (this.input) return;
@@ -63,15 +100,6 @@ export class PageSearch extends HTMLElement {
     this.append(box, this.count, this.prev, this.next, this.keysHint);
     applyTranslations(this);
     onLanguageChange(() => this.#showCount());
-    this.hits = [];
-    this.position = -1;
-    this.occurrence = 0;
-    /** @type {Map<number, object[]>} page → occurrences (marks) of the current query */
-    this.marks = new Map();
-    this.byPage = new Map();
-    this.pendingPages = new Set();
-    /** Page the viewer shows (set by the document view). */
-    this.viewPage = null;
     this.#showCount();
   }
 
@@ -83,8 +111,8 @@ export class PageSearch extends HTMLElement {
    */
   marksOf(page) {
     if (this.marks.has(page)) return this.marks.get(page);
-    const position = this.byPage.get(page);
-    if (position === undefined || this.pendingPages.has(page)) return null;
+    const position = firstFrom(this.pages, page);
+    if (this.pages[position] !== page || this.pendingPages.has(page)) return null;
     this.pendingPages.add(page);
     const key = this.marksKey;
     this.#resolve(position).then(() => {
@@ -94,19 +122,26 @@ export class PageSearch extends HTMLElement {
   }
 
   /**
-   * Takes the results of a query: indexes them by page and keeps the occurrences already known.
-   * @param {object[]} results Search results.
+   * Takes the answer to a query and keeps the occurrences already known.
+   * @param {{results: object[], terms: string[], pages: Int32Array, occurrences: Uint32Array}} found
+   *   Answer (Workspace.search of one document).
    * @param {string} key Query and file.
    * @returns {void}
    */
-  #setResults(results, key) {
+  #setResults({ results, terms, pages, occurrences }, key) {
     if (key !== this.marksKey) {
       this.marksKey = key;
+      /** @type {Map<number, object[]>} page → occurrences (marks) of the current query */
       this.marks = new Map();
       this.pendingPages = new Set();
     }
-    this.hits = results;
-    this.byPage = new Map(results.map((r, i) => [r.location.pageNumber, i]));
+    this.terms = terms;
+    /** Pages with hits, ascending. */
+    this.pages = pages;
+    /** Occurrences on each of them. */
+    this.occurrences = occurrences;
+    this.total = occurrences.reduce((sum, n) => sum + n, 0);
+    for (const [page, marks] of this.marks) this.#setCount(page, marks.length);
     for (const r of results) if (r.resolved !== false) this.#remember(r);
   }
 
@@ -120,6 +155,21 @@ export class PageSearch extends HTMLElement {
     let marks = location.marks ?? [];
     if (!marks.length && location.itemIndex !== undefined && location.itemIndex !== null) marks = [{ itemIndex: location.itemIndex, charStart: location.charStart, charEnd: location.charEnd }];
     this.marks.set(location.pageNumber, marks);
+    this.#setCount(location.pageNumber, marks.length);
+  }
+
+  /**
+   * Corrects the number of occurrences of a page once they are known (at least 1 for a page with
+   * hits).
+   * @param {number} page Page number.
+   * @param {number} count Occurrences found on it.
+   * @returns {void}
+   */
+  #setCount(page, count) {
+    const i = firstFrom(this.pages, page);
+    if (this.pages[i] !== page) return;
+    this.total += Math.max(1, count) - this.occurrences[i];
+    this.occurrences[i] = Math.max(1, count);
   }
 
   /**
@@ -159,16 +209,22 @@ export class PageSearch extends HTMLElement {
   setFile(fileId) {
     this.fileId = fileId;
     this.finalFor = null;
-    this.#setResults([], '');
+    this.#setResults(NO_HITS, '');
     this.position = -1;
+    this.anchor = null;
     this.viewPage = null;
     if (this.input?.value.trim()) this.run();
     else this.#showCount();
   }
 
-  /** Builds the index again (after files were added or the text code page changed). */
+  /**
+   * Builds the index again (after files were added, the text code page changed or the text was
+   * edited): positions known so far may no longer hold.
+   */
   invalidate() {
     this.finalFor = null;
+    this.marksKey = null;
+    this.unplaced = true;
     if (this.started) this.#index();
     if (this.input?.value.trim()) this.run(true);
   }
@@ -204,8 +260,10 @@ export class PageSearch extends HTMLElement {
     const text = this.input.value.trim();
     this.lastRun = Date.now();
     const token = (this.token = (this.token ?? 0) + 1);
+    if (!keep) this.anchor = null;
+    if (!this.anchor) this.unplaced = false;
     if (!text || !this.fileId) {
-      this.#setResults([], '');
+      this.#setResults(NO_HITS, '');
       this.position = -1;
       this.#showCount();
       this.dispatchEvent(new CustomEvent('clear'));
@@ -213,46 +271,61 @@ export class PageSearch extends HTMLElement {
     }
     if (!this.started) this.#index();
     const started = Date.now();
-    const { results, indexing, limited } = await this.client.request({ method: 'search', args: [{ text, fileId: this.fileId }, 10000], priority: 'high' });
+    const found = await this.client.request({ method: 'search', args: [{ text, fileId: this.fileId }, FIRST_RESULTS], priority: 'high' });
     this.lastDuration = Date.now() - started;
     if (token !== this.token) return;
-    const current = this.hits[this.position];
-    this.#setResults(results, `${this.fileId}\n${text}`);
-    this.limited = limited;
-    this.indexing = indexing && !limited; // the shown document only (see Workspace.search)
-    if (keep && current) {
-      this.position = results.findIndex((r) => r.location.pageNumber === current.location.pageNumber);
+    this.#setResults(found, `${this.fileId}\n${text}`);
+    this.limited = found.limited;
+    this.indexing = found.indexing && !found.limited; // the shown document only (see Workspace.search)
+    if (keep && this.anchor) {
+      const at = firstFrom(this.pages, this.anchor.pageNumber);
+      this.position = this.pages[at] === this.anchor.pageNumber ? at : -1;
+      if (this.unplaced) {
+        // Its page may still wait to be indexed again; then the next run finds the place.
+        if (this.position >= 0) {
+          await this.#resolve(this.position);
+          if (token !== this.token) return;
+          this.occurrence = this.#placeOf(this.anchor);
+          this.unplaced = false;
+        }
+        this.dispatchEvent(new CustomEvent('marks'));
+      }
       this.#showCount();
     } else {
       this.position = -1;
       this.occurrence = 0;
       this.#showCount();
-      if (results.length) this.step(1);
+      if (this.pages.length) this.step(1);
       else this.dispatchEvent(new CustomEvent('clear'));
     }
   }
 
   /**
-   * The occurrences of a result: its marks once known, else the count from the index.
-   * @param {object} hit Search result.
-   * @returns {number} Count, at least 1.
+   * The occurrence a hit is now, after the text of its page was read again. When it is gone (the
+   * text was corrected), the place between the ones before and after it: the next step then goes to
+   * the one after it and not past it.
+   * @param {{pageNumber: number, itemIndex?: number, charStart?: number}} hit Hit shown before.
+   * @returns {number} Index among the marks of its page; a half between two of them.
    */
-  #occurrences(hit) {
-    return Math.max(1, this.marks.get(hit?.location.pageNumber)?.length ?? hit?.occurrences ?? 1);
+  #placeOf({ pageNumber, itemIndex = 0, charStart = 0 }) {
+    const marks = this.marks.get(pageNumber) ?? [];
+    const i = marks.findIndex((m) => m.itemIndex > itemIndex || (m.itemIndex === itemIndex && m.charStart >= charStart));
+    if (i < 0) return marks.length - 0.5;
+    return marks[i].itemIndex === itemIndex && marks[i].charStart === charStart ? i : i - 0.5;
   }
 
   /**
-   * Fetches the occurrences of a result that came without them (T230).
-   * @param {number} position Index in `hits`.
-   * @returns {Promise<object>} The resolved result.
+   * Fetches the occurrences on a page that came without them (T230).
+   * @param {number} position Index in `pages`.
+   * @returns {Promise<void>} Resolves when they are known.
    */
   async #resolve(position) {
-    const hit = this.hits[position];
-    if (this.marks.has(hit.location.pageNumber)) return hit;
+    const pageNumber = this.pages[position];
+    if (this.marks.has(pageNumber)) return;
     const key = this.marksKey;
+    const hit = { terms: this.terms, location: { fileId: this.fileId, pageNumber } };
     const full = await this.client.request({ method: 'resolveSearchHit', args: [hit], priority: 'high' });
     if (this.marksKey === key) this.#remember(full);
-    return full;
   }
 
   /**
@@ -263,53 +336,54 @@ export class PageSearch extends HTMLElement {
    * @returns {Promise<void>} Resolves when the hit is shown.
    */
   async step(delta) {
-    if (!this.hits.length) {
+    const { pages } = this;
+    if (!pages.length) {
       if (this.input.value.trim()) this.run();
       return;
     }
-    const hits = this.hits;
     const token = (this.stepToken = (this.stepToken ?? 0) + 1);
     const here = this.viewPage;
-    const at = hits[this.position]?.location.pageNumber;
-    const inPage = this.occurrence + delta;
-    if (this.position < 0 || (here && here !== at)) {
-      const from = here ?? 1;
-      let i = delta > 0 ? hits.findIndex((h) => h.location.pageNumber >= from) : hits.findLastIndex((h) => h.location.pageNumber <= from);
-      if (i < 0) i = delta > 0 ? 0 : hits.length - 1;
-      if (!(await this.#enter(i, delta < 0, token, hits))) return;
-    } else if (inPage >= 0 && inPage < this.#occurrences(hits[this.position])) {
+    const inPage = delta > 0 ? Math.floor(this.occurrence) + 1 : Math.ceil(this.occurrence) - 1;
+    if (this.position < 0 || (here && here !== pages[this.position])) {
+      const from = here ?? this.anchor?.pageNumber ?? 1;
+      let i = delta > 0 ? firstFrom(pages, from) : firstFrom(pages, from + 1) - 1;
+      if (i < 0) i = pages.length - 1;
+      if (i === pages.length) i = 0;
+      if (!(await this.#enter(i, delta < 0, token, pages))) return;
+    } else if (inPage >= 0 && inPage < this.occurrences[this.position]) {
       this.occurrence = inPage;
-    } else if (!(await this.#enter((this.position + delta + hits.length) % hits.length, delta < 0, token, hits))) {
+    } else if (!(await this.#enter((this.position + delta + pages.length) % pages.length, delta < 0, token, pages))) {
       return;
     }
     this.#showCount();
-    this.dispatchEvent(new CustomEvent('hit', { detail: this.#detail(hits[this.position], this.occurrence) }));
+    this.anchor = this.#detail(this.position, this.occurrence);
+    this.unplaced = false;
+    this.dispatchEvent(new CustomEvent('hit', { detail: this.anchor }));
   }
 
   /**
    * Makes a page with hits current: its first occurrence, or its last one (going back). Shows the
    * page at once when its occurrences must be fetched first.
-   * @param {number} position Index in `hits`.
+   * @param {number} position Index in `pages`.
    * @param {boolean} last Start at the last occurrence.
    * @param {number} token Step token (a newer step wins).
-   * @param {object[]} hits The hits the step started with.
+   * @param {Int32Array} pages The pages the step started with.
    * @returns {Promise<boolean>} False when the step was overtaken or failed.
    */
-  async #enter(position, last, token, hits) {
+  async #enter(position, last, token, pages) {
     this.position = position;
     this.occurrence = 0;
     this.#showCount();
-    const hit = hits[position];
-    if (!this.marks.has(hit.location.pageNumber)) {
-      this.dispatchEvent(new CustomEvent('hit', { detail: hit.location }));
+    if (!this.marks.has(pages[position])) {
+      this.dispatchEvent(new CustomEvent('hit', { detail: { fileId: this.fileId, pageNumber: pages[position] } }));
       try {
         await this.#resolve(position);
       } catch {
         return false;
       }
-      if (token !== this.stepToken || this.hits !== hits) return false;
+      if (token !== this.stepToken || this.pages !== pages) return false;
     }
-    if (last) this.occurrence = this.#occurrences(hit) - 1;
+    if (last) this.occurrence = this.occurrences[position] - 1;
     return true;
   }
 
@@ -331,42 +405,39 @@ export class PageSearch extends HTMLElement {
 
   /**
    * The current occurrence: its page and glyph run range.
-   * @returns {object|null} Detail as the `hit` event gives it, or null without a current hit.
+   * @returns {object|null} Detail as the `hit` event gives it (without a glyph run when the hit is
+   *   gone), or null without a current hit.
    */
   current() {
-    const hit = this.hits?.[this.position];
-    return hit ? this.#detail(hit, this.occurrence) : null;
+    return this.position >= 0 ? this.#detail(this.position, this.occurrence) : null;
   }
 
   /**
    * The event detail for one occurrence: the page and the glyph run range of the occurrence.
-   * @param {object} hit Search result.
+   * @param {number} position Index in `pages`.
    * @param {number} occurrence Index among its marks.
    * @returns {object} Detail.
    */
-  #detail(hit, occurrence) {
-    const { location } = hit;
-    const mark = this.marks.get(location.pageNumber)?.[occurrence];
-    return mark ? { ...location, itemIndex: mark.itemIndex, charStart: mark.charStart, charEnd: mark.charEnd } : location;
+  #detail(position, occurrence) {
+    const pageNumber = this.pages[position];
+    const mark = this.marks.get(pageNumber)?.[occurrence];
+    return { fileId: this.fileId, pageNumber, ...(mark && { itemIndex: mark.itemIndex, charStart: mark.charStart, charEnd: mark.charEnd }) };
   }
 
   /** Shows the hit position, "no hits" or the indexing state. */
   #showCount() {
     if (!this.count) return;
     const text = this.input.value.trim();
-    const n = this.hits.length;
+    const n = this.pages.length;
     let label = '';
     if (text && n) {
       // Occurrences before the current one, and of all pages; "+" while indexing may add more.
-      let before = 0;
-      let count = 0;
-      this.hits.forEach((hit, i) => {
-        const k = this.#occurrences(hit);
-        if (i < this.position) before += k;
-        count += k;
-      });
-      const index = this.position < 0 ? 0 : before + this.occurrence + 1;
-      label = t('search.position', { index, count: this.indexing ? `${count}+` : count });
+      let index = 0;
+      if (this.position >= 0) {
+        index = Math.floor(this.occurrence) + 1;
+        for (let i = 0; i < this.position; i++) index += this.occurrences[i];
+      }
+      label = t('search.position', { index, count: this.indexing ? `${this.total}+` : this.total });
     }
     else if (text && this.indexing) label = t('search.indexingShort');
     else if (text) label = t('search.none');

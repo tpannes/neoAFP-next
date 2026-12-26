@@ -5,6 +5,8 @@
  * before words that only contain it.
  */
 
+import { unfoldWord } from './normalize.js';
+
 /**
  * Distinct words, grouped by length: words shorter than the query are never compared.
  */
@@ -19,7 +21,7 @@ export class Vocabulary {
 
   /**
    * Adds a word (once).
-   * @param {string} word Normalized word.
+   * @param {string} word Normalized word, folded as the index keeps it (normalize.js foldWords).
    * @returns {void}
    */
   add(word) {
@@ -48,8 +50,7 @@ export class Vocabulary {
       if (len < query.length) continue;
       for (const word of list) {
         compared++;
-        if (word === query) matches.push({ word, distance: 0 });
-        else if (word.includes(query)) matches.push({ word, distance: 1 });
+        if (word.includes(query)) matches.push({ word, distance: unfoldWord(word) === query ? 0 : 1 });
       }
     }
     matches.sort((x, y) => x.distance - y.distance || this.order.get(x.word) - this.order.get(y.word));

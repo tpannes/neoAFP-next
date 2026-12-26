@@ -19,7 +19,7 @@
 
 import { fieldData, collectFields, mergeSegments } from '../modca/access.js';
 import { firstSegment } from '../modca/field-index.js';
-import { fieldId, PTOCA_CONTROLS, controlPositions, tagScope } from '../meta/afp-tagging.js';
+import { fieldId, PTOCA_CONTROLS, controlPositions, tagScope, tagPlaces } from '../meta/afp-tagging.js';
 import { readMetadataObject } from '../meta/xmp.js';
 import { MAX_FIELD_LENGTH } from './fields.js';
 
@@ -213,50 +213,6 @@ function nodePages(node, pages, ch) {
 }
 
 /**
- * Finds the AFPTag and DOMNode start tags of a tagging XML in the order parseTagging visits
- * them (a node's own tags, then its child nodes, depth first) with the places of the attributes
- * that may change.
- * @param {string} xml XML text.
- * @returns {{tags: object[], nodes: object[]}} Start tags: `{start, end, children}` where
- *   start..end is the start tag; tags also carry their BeginIndex/EndIndex/IndexElement start tags.
- */
-function scanXml(xml) {
-  const root = { tags: [], children: [] };
-  const stack = [root];
-  const re = /<(\/?)((?:[\w.-]+:)?(DOMNode|AFPTag|BeginIndex|EndIndex|IndexElement))\b([^>]*?)(\/?)>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
-  let tag = null;
-  for (let m; (m = re.exec(xml));) {
-    if (!m[3]) continue; // comment or CDATA
-    const [, closing, , local, , selfClosing] = m;
-    const place = { start: m.index, end: m.index + m[0].length };
-    if (local === 'DOMNode') {
-      if (closing) { stack.pop(); continue; }
-      const node = { ...place, tags: [], children: [] };
-      stack.at(-1).children.push(node);
-      if (!selfClosing) stack.push(node);
-    } else if (local === 'AFPTag') {
-      if (closing) { tag = null; continue; }
-      tag = { ...place, parts: {} };
-      stack.at(-1).tags.push(tag);
-      if (selfClosing) tag = null;
-    } else if (tag && !closing) {
-      tag.parts[{ BeginIndex: 'begin', EndIndex: 'end', IndexElement: 'index' }[local]] = place;
-    }
-  }
-  const tags = [];
-  const nodes = [];
-  const visit = (list) => {
-    for (const n of list) {
-      nodes.push(n);
-      tags.push(...n.tags);
-      visit(n.children);
-    }
-  };
-  visit(root.children);
-  return { tags, nodes };
-}
-
-/**
  * Sets an attribute of a start tag: its value replaced, or the attribute added.
  * @param {string} startTag Start tag text.
  * @param {string} name Attribute name (without prefix).
@@ -265,13 +221,12 @@ function scanXml(xml) {
  */
 export function setAttribute(startTag, name, value) {
   // The attribute by its name, whatever its value looks like (a character reference such as
-  // "&#51;" is a valid value; re-review on 3.0.0-beta.12, 03): never a second one.
-  const re = new RegExp(`(\\s(?:[\\w.-]+:)?${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`);
-  if (re.test(startTag)) {
-    return startTag.replace(re, (all, head) => {
-      const quote = all[head.length];
-      return `${head}${quote}${value}${quote}`;
-    });
+  // "&#51;" is a valid value; re-review on 3.0.0-beta.12, 03): never a second one. Attribute by
+  // attribute: another one's value can hold the same text.
+  for (const m of startTag.matchAll(/(\s([^\s=/>]+)\s*=\s*)("[^"]*"|'[^']*')/g)) {
+    if (m[2].replace(/^.*:/, '') !== name) continue;
+    const [all, head, , { 0: quote }] = m;
+    return `${startTag.slice(0, m.index)}${head}${quote}${value}${quote}${startTag.slice(m.index + all.length)}`;
   }
   return startTag.replace(/(\s*\/?>)$/, ` ${name}="${value}"$1`);
 }
@@ -363,7 +318,9 @@ async function rewriteObject(file, moRow, ch, tagPlans, nodePlans) {
   } catch {
     return { reason: 'encoding' };
   }
-  const scan = scanXml(xml);
+  // The start tags as the reader finds them: text in comments, CDATA sections and processing
+  // instructions is none (GPT 4.0.0-beta.9, 05).
+  const scan = tagPlaces(xml);
   if (scan.tags.length !== tagPlans.length || scan.nodes.length !== nodePlans.length) return { reason: 'unreadable' };
   // Edits of start tags, from the end so earlier places stay valid.
   const edits = [];
