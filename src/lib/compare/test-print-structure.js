@@ -379,7 +379,9 @@ export function graphicsWithoutTestPrint(bytes, marked = []) {
   let inPattern = false;
   let inArea = false;
   for (const { code, data, pos } of splitOrders(bytes)) {
-    if (inPattern && code !== GBCP) {
+    // An appended segment goes on with the one before.
+    const newSegment = code === BEGIN_SEGMENT && (data[5] & APPEND) !== APPEND;
+    if (inPattern && code !== GBCP && !newSegment) {
       keep(pos, code, data);
       inPattern = code !== GECP;
       continue;
@@ -403,10 +405,11 @@ export function graphicsWithoutTestPrint(bytes, marked = []) {
       continue;
     }
     if (code === BEGIN_SEGMENT) {
-      // A new segment starts with the drawing defaults at the origin, an appended one goes on.
-      if ((data[5] & APPEND) !== APPEND) {
+      // A new segment starts with the drawing defaults at the origin, outside areas and patterns.
+      if (newSegment) {
         [known, pending] = [new Map(), new Map()];
         at = there = [0, 0];
+        inPattern = inArea = false;
       }
       // Bytes 6 and 7 of the parameters: the length of the segment (GOCA "Begin Segment").
       keep(pos, code, data.map((v, i) => (i === 6 || i === 7 ? 0 : v)));

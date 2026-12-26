@@ -123,6 +123,11 @@ test('F-01: nothing goes over into the next segment', () => {
   const appended = [beginSegment(true), GCLINE(point(5, 5))];
   assert.deepEqual(left([beginSegment(), GSCOL(2), mark, ...appended]).length, 5, 'color and position count');
   assert.deepEqual(left([beginSegment(), GSCOL(2), mark, ...appended]), left([beginSegment(), ...[beginSegment(true), GSCP(30, 40), GSCOL(2), GCLINE(point(5, 5))]]));
+  // An area or a pattern definition that its segment leaves open ends there: what follows counts as usual.
+  for (const open of [bytes(0x68, 0), order(0xde, 0, 0, 0, 3, 4, uint(0, 8))]) {
+    const after = [beginSegment(), GSCOL(7), GCLINE(point(5, 5))];
+    assert.deepEqual(left([beginSegment(), open, beginSegment(), GSCOL(2), mark, ...after]), left([beginSegment(), open, beginSegment(), ...after]));
+  }
 });
 
 test('F-01: a custom pattern has its own settings', () => {
