@@ -481,15 +481,24 @@ export function runGoca(orders, ctx) {
       return run(x + down[0] * off, y + down[1] * off, [g], [0]);
     });
   };
-  const ellipse = (cx, cy, mult, start = 0, sweep = 360) => {
+  /**
+   * A point of the full arc (GPS): the unit circle turned into the ellipse of the arc parameters.
+   * @param {number} cx Center x.
+   * @param {number} cy Center y.
+   * @param {number} mult Multiplier.
+   * @param {number} angle Angle on the unit circle in degrees.
+   * @returns {[number, number]} Point.
+   */
+  const arcPoint = (cx, cy, mult, angle) => {
     const { p, q, r, s: ss } = st.arc;
+    const a = (angle * Math.PI) / 180;
+    return [cx + mult * (p * Math.cos(a) + r * Math.sin(a)), cy + mult * (ss * Math.cos(a) + q * Math.sin(a))];
+  };
+  const ellipse = (cx, cy, mult, start = 0, sweep = 360) => {
     const cmds = [];
     const steps = Math.max(8, Math.ceil(Math.abs(sweep) / 6));
     for (let i = 0; i <= steps; i++) {
-      const a = ((start + (sweep * i) / steps) * Math.PI) / 180;
-      const gx = cx + mult * (p * Math.cos(a) + r * Math.sin(a));
-      const gy = cy + mult * (ss * Math.cos(a) + q * Math.sin(a));
-      cmds.push([i === 0 ? 'M' : 'L', ...P(gx, gy)]);
+      cmds.push([i === 0 ? 'M' : 'L', ...P(...arcPoint(cx, cy, mult, start + (sweep * i) / steps))]);
     }
     return cmds;
   };
@@ -507,10 +516,12 @@ export function runGoca(orders, ctx) {
   for (const order of all) {
     if (order.snapshot) { dflt = { ...st }; continue; }
     const { code, data: d, field } = order;
+    // Begin Segment, FLAG2 bits 5–6 (APP): B'11' goes on with the segment before, else a new one.
+    const newSegment = code === 0x70 && (d[5] & 0x06) !== 0x06;
     if (capture) {
       // In a custom pattern definition every order belongs to the pattern; a second Begin
-      // Custom Pattern ends the first one (EC-DE00).
-      if (code !== 0x5e && code !== 0xde) { capture.orders.push(order); continue; }
+      // Custom Pattern ends the first one (EC-DE00), and so does the end of the segment (EC-DE01).
+      if (code !== 0x5e && code !== 0xde && !newSegment) { capture.orders.push(order); continue; }
       endCapture();
       if (code === 0x5e) continue;
     }
@@ -521,7 +532,14 @@ export function runGoca(orders, ctx) {
     if (given || code === 0x21) st.phase = 0;
     switch (code) {
       case 0x00: case 0x01: case 0x04: case 0x0c: case 0x0d: case 0x35: case 0x39:
-      case 0x3b: case 0x3c: case 0x3e: case 0x3f: case 0x70: case 0x71: break; // no visible effect here (GSCH is a No-Op in AFP GOCA)
+      case 0x3b: case 0x3c: case 0x3e: case 0x3f: case 0x71: break; // no visible effect here (GSCH is a No-Op in AFP GOCA)
+      case 0x70: // Begin Segment: a new one has the drawing defaults, the origin as current position
+        // and no custom patterns or gradients; an open area or image ends without effect (EC-6801, EC-D100).
+        if (newSegment) {
+          Object.assign(st, dflt, { patterns: new Map() });
+          openedIn = null;
+        }
+        break;
       case 0x34: { // GSCA: baseline direction (x, y); AFP GOCA supports 0°, 90°, 180°, 270° (closest is used)
         const x = s(d, 0, 2);
         const y = s(d, 2, 2);
@@ -678,17 +696,19 @@ export function runGoca(orders, ctx) {
         [st.x, st.y] = c;
         break;
       }
-      case 0xe3: case 0xa3: { // GPARC: [start point], center, multiplier, start angle, sweep angle
+      case 0xe3: case 0xa3: { // GPARC: [start point], center, multiplier (integer, fraction),
+        // start angle, sweep angle (4 bytes each, 65,536ths of a degree, modulo 360)
         let at = 0;
         if (code === 0xe3) { [st.x, st.y] = point(d, 0); at = 4; }
         const c = point(d, at);
-        const mult = (u(d, at + 4, 2) + (u(d, at + 6, 2) / 65536));
-        const start = s(d, at + 8, 2) + u(d, at + 10, 2) / 65536;
-        const sweep = s(d, at + 12, 2) + u(d, at + 14, 2) / 65536;
+        const mult = u(d, at + 4, 2) / 256;
+        const start = s(d, at + 6, 4) / 65536;
+        const sweep = (s(d, at + 10, 4) / 65536) % 360;
         const cmds = ellipse(c[0], c[1], mult, start, sweep);
         cmds.unshift(['M', ...P(st.x, st.y)]);
         cmds[1][0] = 'L';
         path(cmds);
+        [st.x, st.y] = arcPoint(c[0], c[1], mult, start + sweep); // the end of the arc
         break;
       }
       case 0xe5: case 0xa5: { // GCBEZ: [start], then groups of 3 points
