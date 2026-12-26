@@ -106,7 +106,10 @@ export class AppShell extends HTMLElement {
     openFolder.dataset.i18nAttr = 'title:toolbar.openFolder,aria-label:toolbar.openFolder';
     const opens = el('div', { className: 'topbar-group' });
     opens.append(open, openFolder);
-    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.settings);
+    // Everything but the settings button wraps within its own box: the button stays top right (FR-103).
+    const items = el('div', { className: 'topbar-items' });
+    items.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer);
+    bar.append(items, this.settings);
 
     const workspace = el('div', { className: 'workspace' });
     this.main = el('main', { className: 'main-area' });

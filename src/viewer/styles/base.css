@@ -177,9 +177,8 @@ neoafp-app > .workspace {
 /* Top bar (FR-093, FR-095): logo left, screen controls, open buttons, screen switch, settings right */
 .topbar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
+  align-items: flex-start;
+  gap: 12px;
   padding: 8px 16px;
   min-height: var(--toolbar-height);
   background: var(--surface);
@@ -187,6 +186,16 @@ neoafp-app > .workspace {
   box-shadow: var(--shadow-sm);
   position: relative;
   z-index: 5;
+  min-width: 0;
+}
+
+/* All but the settings button: these wrap on narrow windows, the button stays top right (FR-103). */
+.topbar-items {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   min-width: 0;
 }
 
@@ -266,18 +275,18 @@ neoafp-app > .workspace {
    gets narrower (down to 140px); everything else keeps its size. Below 1180px the bar does not
    fit on one line even then, so it wraps (see the 1180px and 900px rules). */
 @media (min-width: 1181px) {
-  .topbar,
+  .topbar-items,
   .topbar-screen,
   .viewer-bar {
     flex-wrap: nowrap;
   }
 
-  .topbar > *,
+  .topbar-items > *,
   .viewer-bar > * {
     flex-shrink: 0;
   }
 
-  .topbar > .topbar-screen,
+  .topbar-items > .topbar-screen,
   .topbar-screen > .viewer-bar {
     flex-shrink: 1;
     min-width: 0;
@@ -2405,31 +2414,11 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   }
 }
 
-/* Below 1180px the top bar wraps (it does not fit on one line); the file dropdown keeps its
-   earlier width there. */
+/* Below 1180px the top bar wraps (it does not fit on one line); the file dropdown leaves the
+   width of the settings button free, which has its own column. */
 @media (max-width: 1180px) {
   .file-select {
-    max-width: max(140px, 30vw);
-  }
-}
-
-@media (max-width: 900px) {
-  /* The settings button stays in the top right corner when the top bar wraps. */
-  .topbar > .brand {
-    order: 0;
-  }
-
-  .topbar > settings-menu {
-    order: 1;
-    margin-left: auto;
-  }
-
-  .topbar > :not(.brand):not(settings-menu) {
-    order: 2;
-  }
-
-  .topbar > .spacer {
-    display: none;
+    max-width: max(140px, calc(30vw - 100px));
   }
 }
 
@@ -2454,13 +2443,16 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
 /* Settings menu (FR-103): menu button and panel */
 settings-menu {
   position: relative;
-  display: inline-block;
+  display: flex;
+  align-items: center;
+  /* As high as the logo, so that the button lines up with the first line of the bar. */
+  min-height: 36px;
 }
 
 /* The buttons on the right of the top bar share one height: open file and folder, the screen
    switch and the settings button. */
 .topbar-group button,
-.topbar > .screen-switch,
+.topbar-items > .screen-switch,
 .settings-button {
   box-sizing: border-box;
   height: 30px;
@@ -2481,7 +2473,7 @@ button.settings-button {
 .settings-panel {
   position: absolute;
   right: 0;
-  top: calc(100% + 6px);
+  top: calc(100% + 3px);
   z-index: 20;
   display: grid;
   gap: 16px;
