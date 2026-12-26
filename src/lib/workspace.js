@@ -17,6 +17,7 @@ import { listCodePages as catalog } from './codepages/index.js';
 import { ResourceCatalog } from './resources/resolver.js';
 import { FontManager, rasterGlyphs, fontBytesOf } from './render/fonts.js';
 import { renderPage, readEnvironment, renderContent, readObjectArea } from './render/page-renderer.js';
+import { markTestPrint } from './render/test-print.js';
 import { readDocument, readPage } from './modca/document-model.js';
 import { readFormDefinition } from './formdef/formdef.js';
 import { isSystemFile } from './io/system-files.js';
@@ -53,17 +54,18 @@ import { planIndexUpdates, withIndexUpdates } from './edit/doc-index.js';
 import { findUnsatisfiedRefs } from './edit/references.js';
 import { planTaggingUpdates, withTaggingUpdates } from './edit/afp-tagging.js';
 import { checkCopy, verifyIndex } from './edit/check.js';
-import { tleEdits, cellTles, applyTleChange, restoreTles, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
+import { tleEdits, readPendingTles, columnTles, applyTleChange, restoreTles, setTleColumn, previewTleReplace, applyTleReplace, NotAllowedError } from './edit/tle-edit.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
 import { setNopText, deleteNops, addNop, editedNops, nopEditText } from './edit/nop-edit.js';
 import { removePages, removeDocuments, removedPages, removedDocuments, orphanResources, sheetLayoutChanges, emptiedResourceGroups, removableResources, allDocumentRows as allDocumentRowsOf, documentRows } from './edit/remove.js';
 import { beginDisplayName } from './modca/index-target.js';
 import { restoreRemoved, restorableAt, removableAt } from './edit/restore.js';
-import { pageContent, deleteContent, deactivateContent, activateContent, hiddenRows } from './edit/content.js';
+import { pageContent, deleteContent, deactivateContent, activateContent, contentEdits, hiddenRows } from './edit/content.js';
 import { findPiece, setText as setPieceText, textOverlay } from './edit/text-edit.js';
 import { marked as markedItem } from './render/highlight.js';
 import { itemBox } from './render/hit-test.js';
+import { touches } from './render/text-selection.js';
 import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
@@ -171,6 +173,11 @@ export class Workspace {
     this.searchIndex = new SearchIndex();
     /** @type {Map<string, number>} document file id → next page to index */
     this.searchCursor = new Map();
+    /** @type {Map<string, {state: object|null, edits: Map<number, string|Uint8Array>, stale: Set<number>}>}
+     *   document file id → pending changes the index knows and indexed pages they changed */
+    this.searchEdits = new Map();
+    /** Counts how often the index was emptied. */
+    this.searchGeneration = 0;
     /** Set when indexing stopped at the memory limit: { pages, totalPages }. */
     this.searchLimited = null;
     this.searchEntryLimit = options.searchEntryLimit ?? SEARCH_ENTRY_LIMIT;
@@ -225,6 +232,7 @@ export class Workspace {
       }
       this.documentState.clear();
       this.sheetCache?.clear();
+      this.#resetSearch();
       for (const documentId of documents) this.onPagesInvalidated({ documentId, pageNumbers: 'all' });
     }
     return added;
@@ -370,9 +378,7 @@ export class Workspace {
     this.catalog.clear();
     this.resourceCache.clear();
     this.resourceRecords.clear();
-    this.searchIndex.clear();
-    this.searchCursor.clear();
-    this.searchLimited = null;
+    this.#resetSearch();
     this.fontHandles.clear();
     this.documentState.clear();
     this.renderReported?.clear();
@@ -494,13 +500,15 @@ export class Workspace {
    * group's PMCid (X'FF' or none: all) and its PgFlgs bit 0 (X'80': no variable page data, a
    * blank page) and bit 1 (X'40': no PMC overlays). Only the first preprinted form overlay is
    * used. PMC overlays are page overlays: drawn at their offset in page units, turned about their
-   * origin by their rotation, marked `pmcOverlay` (they come from the form definition).
+   * origin by their rotation, marked `pmcOverlay` (they come from the form definition). The word
+   * "TEST" drawn from strokes is looked for in all of it and marked `testPrint`, so that the viewer
+   * can hide it.
    * @param {object} r Render context.
    * @param {object} file Document file record.
    * @param {number} pageNumber Page number.
    * @param {{textOnly?: boolean, withEdits?: boolean}} [options] `textOnly`: only the page text is
-   *   needed (see renderPage); the glyph runs are the same. `withEdits` (default): leave out
-   *   content pending changes delete or deactivate.
+   *   needed (see renderPage), a test print is not looked for; the glyph runs are the same.
+   *   `withEdits` (default): leave out content pending changes delete or deactivate.
    * @returns {Promise<object>} Render model (text code page override applied).
    */
   async #renderPageAsPrinted(r, file, pageNumber, { textOnly = false, withEdits = true } = {}) {
@@ -509,11 +517,11 @@ export class Workspace {
     const side = sheet?.back?.placements.some((p) => p.pageNumber === pageNumber) ? 'back' : 'front';
     const placed = sheet?.[side]?.placements.find((p) => p.pageNumber === pageNumber) ?? null;
     const ids = sheet?.suppressions?.[side] ?? [];
-    const page = await this.#applyTextOverride(await renderPage(r, file, this.#pageRow(file, pageNumber), { suppressed: ids.length ? new Set(ids) : null, textOnly }));
-    // Content pending changes delete or deactivate is not drawn (US5, research E9).
+    // Content pending changes delete or deactivate is left out (US5, research E9).
     const session = withEdits ? this.editSessions?.get(file.id) : null;
-    const hidden = hiddenRows(session);
-    if (hidden) page.items = page.items.filter((item) => !markedItem(item, hidden, file.id));
+    const rows = hiddenRows(session);
+    const hidden = rows && { fileId: file.id, rows };
+    const page = await this.#applyTextOverride(await renderPage(r, file, this.#pageRow(file, pageNumber), { suppressed: ids.length ? new Set(ids) : null, textOnly, hidden }));
     // Changed texts are marked until saving or undo (FR-049).
     const changedText = session ? textOverlay(session) : null;
     if (changedText?.size) {
@@ -533,9 +541,23 @@ export class Workspace {
     const nUp = (sheet?.nUp ?? 1) > 1;
     const flags = nUp ? (placed?.flags ?? 0) : 0;
     if (flags & 0x80) page.items = [];
-    if (!map?.pmcs?.length || (flags & 0x40)) return page;
+    if (map?.pmcs?.length && !(flags & 0x40)) await this.#addPmcOverlays(r, page, map.pmcs, { sheet, side, placed, nUp, flags });
+    if (!textOnly) markTestPrint(page.items);
+    return page;
+  }
+
+  /**
+   * Adds the overlays that Page Modification Controls put on a page, see #renderPageAsPrinted.
+   * @param {object} r Render context.
+   * @param {object} page Render model of the page; the items of the overlays are added.
+   * @param {object[]} pmcs Page Modification Controls of the medium map.
+   * @param {{sheet: object, side: 'front'|'back', placed: object|null, nUp: boolean, flags: number}} o
+   *   Sheet, its side and the placement of the page on it, whether N-up is used, PgFlgs.
+   * @returns {Promise<void>} Resolves when added.
+   */
+  async #addPmcOverlays(r, page, pmcs, { sheet, side, placed, nUp, flags }) {
     const pmcId = nUp ? placed?.pmcId : null;
-    const chosen = pmcId !== null && pmcId !== undefined && pmcId !== 0xff ? map.pmcs.filter((p) => p.id === pmcId) : map.pmcs;
+    const chosen = pmcId !== null && pmcId !== undefined && pmcId !== 0xff ? pmcs.filter((p) => p.id === pmcId) : pmcs;
     let formUsed = false;
     const sideMediumPfo = (side === 'back' ? sheet?.back?.mediumPfo : sheet?.mediumPfo) ?? null;
     for (const ov of chosen.flatMap((p) => p.overlays)) {
@@ -557,7 +579,6 @@ export class Workspace {
       const dy = fromPartition ? ov.y - placed.groupOffset.y : ov.y;
       for (const item of drawn) page.items.push({ ...placeItem(item, { dx, dy, rotation: ov.rotation }), pmcOverlay: ov.name, ...(ov.form ? { blend: 'multiply' } : {}) });
     }
-    return page;
   }
 
   /**
@@ -765,6 +786,8 @@ export class Workspace {
     }
     this.formdefChoice ??= new Map();
     this.formdefChoice.set(documentId, formDefResourceId);
+    // Its page modifications can put overlays with text on the pages.
+    this.#resetSearch();
     this.sheetCache?.delete(documentId);
     this.sheetCache?.delete(`${documentId}:forced`);
   }
@@ -1004,9 +1027,9 @@ export class Workspace {
       if (!entry) { r.missing('overlay', name); continue; }
       const ov = this.getFileRecord(entry.fileId);
       // Medium overlays come from the form definition, not from a field of the page.
-      for (const item of await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 })) {
-        items.push({ ...item, mediumOverlay: name });
-      }
+      const drawn = await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 });
+      markTestPrint(drawn);
+      for (const item of drawn) items.push({ ...item, mediumOverlay: name });
     }
     for (const p of placements) {
       const page = await this.#renderPageAsPrinted(r, file, p.pageNumber);
@@ -1029,9 +1052,9 @@ export class Workspace {
       if (!entry) r.missing('overlay', mediumPfo);
       else {
         const ov = this.getFileRecord(entry.fileId);
-        for (const item of await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 })) {
-          items.push({ ...item, mediumOverlay: mediumPfo, blend: 'multiply' });
-        }
+        const drawn = await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 });
+        markTestPrint(drawn);
+        for (const item of drawn) items.push({ ...item, mediumOverlay: mediumPfo, blend: 'multiply' });
       }
     }
     if (!width || !height) {
@@ -1115,11 +1138,7 @@ export class Workspace {
     this.codePageOverrides[category] = id;
     // Page text is decoded differently now: index it again (FR-037, FR-060). Only page text is
     // indexed; TLE and NOP choices do not touch the index.
-    if (category === 'text') {
-      this.searchIndex.clear();
-      this.searchCursor.clear();
-      this.searchLimited = null;
-    }
+    if (category === 'text') this.#resetSearch();
   }
 
   /**
@@ -1398,7 +1417,10 @@ export class Workspace {
           };
           // Pending edits stay visible after the table is rebuilt for another code page.
           const session = this.editSessions.get(fileId);
-          if (session) table.applyEdits(tleEdits(session), touchedTleRows(session, table));
+          if (session) {
+            await readPendingTles(file, session, () => this.codePageOverrides.tle);
+            table.applyEdits(tleEdits(session), touchedTleRows(session, table));
+          }
           return table;
         })(),
       };
@@ -1496,6 +1518,8 @@ export class Workspace {
     if (!file.tleTable) return;
     const table = await file.tleTable.table;
     const session = this.editSessions.get(fileId);
+    // A change undone while another code page was chosen comes back in the one chosen now.
+    if (session) await readPendingTles(file, session, () => this.codePageOverrides.tle);
     table.applyEdits(session ? tleEdits(session) : { values: new Map(), added: new Map() }, session ? touchedTleRows(session, table) : []);
   }
 
@@ -1664,10 +1688,17 @@ export class Workspace {
   async #tleContext(fileId) {
     const session = this.#session(fileId);
     const file = this.getFileRecord(fileId);
-    const table = await this.#tleTable(fileId);
+    const store = await this.#tleStore(file);
+    let override;
+    let table;
+    // The table shows the texts in the code page they are then written in.
+    do {
+      override = this.codePageOverrides.tle;
+      table = await this.#tleTable(fileId);
+    } while (override !== this.codePageOverrides.tle);
     // isCurrent: the session is still the file's (a change that ran while edit mode ended is not
     // applied; test report 7 finding 4).
-    return { file, store: await this.#tleStore(file), table, session, override: this.codePageOverrides.tle, isCurrent: () => this.editSessions.get(fileId) === session };
+    return { file, store, table, session, override, isCurrent: () => this.editSessions.get(fileId) === session };
   }
 
   /**
@@ -1740,7 +1771,7 @@ export class Workspace {
    * @returns {Promise<{id: string, value: string}[]>} TLEs with their current values.
    */
   async getTleCell(fileId, row, name) {
-    return cellTles(await this.#tleContext(fileId), row, name);
+    return columnTles(await this.#tleContext(fileId), [row], name)[0];
   }
 
   /**
@@ -1837,7 +1868,7 @@ export class Workspace {
   async deleteTleColumn(fileId, which, name) {
     return this.#serial(fileId, async () => {
       const ctx = await this.#tleContext(fileId);
-      const sets = this.#tleRows(ctx.table, which).flatMap((row) => cellTles(ctx, row, name).map((t) => ({ id: t.id, value: null })));
+      const sets = columnTles(ctx, this.#tleRows(ctx.table, which), name).flat().map((t) => ({ id: t.id, value: null }));
       const touched = await applyTleChange(ctx, 'tle.delete', `${name} ✕`, sets);
       await this.#syncTable(fileId, ctx);
       return { ...this.getEditState(fileId), touched };
@@ -2236,13 +2267,17 @@ export class Workspace {
   async getPageContent(fileId, pageNumber) {
     const file = this.#document(fileId);
     const elements = await pageContent(file, pageNumber, this.editSessions?.get(fileId) ?? null);
-    const model = await this.#renderPageAsPrinted(await this.#renderContext(file), file, pageNumber, { withEdits: false });
+    const r = await this.#renderContext(file);
+    const model = await this.#renderPageAsPrinted(r, file, pageNumber);
+    // Deleted and deactivated elements are shown where they were.
+    const before = elements.some((e) => e.state) ? await this.#renderPageAsPrinted(r, file, pageNumber, { withEdits: false }) : model;
     for (const e of elements) {
       const rows = new Set();
       for (let r = e.from; r <= e.to; r++) rows.add(r);
       let box = null;
       let text = '';
-      for (const item of model.items) {
+      const gone = e.state || elements.find((x) => x.id === e.parent)?.state;
+      for (const item of (gone ? before : model).items) {
         if (!markedItem(item, rows, file.id)) continue;
         const b = itemBox(item);
         if (b) {
@@ -2659,13 +2694,65 @@ export class Workspace {
     return [...this.files.values()].filter((f) => f.index && f.kind === 'document');
   }
 
+  /** Empties the search index; the pages are indexed again by buildSearchIndex. */
+  #resetSearch() {
+    this.searchGeneration++;
+    this.searchIndex.clear();
+    this.searchCursor.clear();
+    this.searchEdits.clear();
+    this.searchLimited = null;
+  }
+
   /**
-   * Whether every page of a document is in the search index.
+   * The combined pending changes of a file: another object after every change, undo or discard.
+   * @param {object} file Document file record.
+   * @returns {object|null} Folded state, or null without changes.
+   */
+  #pendingState(file) {
+    const session = this.editSessions.get(file.id);
+    return session?.changes.length ? session.fold() : null;
+  }
+
+  /**
+   * Takes the pages out of the search index whose text pending changes altered since they were
+   * indexed (deleted, deactivated or corrected text, also after undo and discard); they are indexed
+   * again by buildSearchIndex. Costs nothing while no change was made.
+   * @param {object} file Document file record.
+   * @returns {Set<number>} Pages to index again.
+   */
+  #staleSearchPages(file) {
+    const state = this.#pendingState(file);
+    let known = this.searchEdits.get(file.id);
+    if (!known) this.searchEdits.set(file.id, known = { state: null, edits: new Map(), stale: new Set() });
+    if (known.state === state) return known.stale;
+    const edits = new Map();
+    if (state) {
+      const session = this.editSessions.get(file.id);
+      for (const [row, { data }] of textOverlay(session)) edits.set(row, data);
+      for (const { from } of contentEdits(session).values()) edits.set(from, 'hidden');
+    }
+    const next = this.searchCursor.get(file.id) ?? 1;
+    const changed = new Set();
+    const same = (a, b) => a === b || (a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((v, i) => v === b[i]));
+    for (const row of new Set([...known.edits.keys(), ...edits.keys()])) {
+      if (same(known.edits.get(row), edits.get(row))) continue;
+      const page = locateField(file, row)?.pageNumber;
+      if (page && page < next) changed.add(page);
+    }
+    this.searchIndex.removePages(file.id, changed);
+    for (const page of changed) known.stale.add(page);
+    known.state = state;
+    known.edits = edits;
+    return known.stale;
+  }
+
+  /**
+   * Whether every page of a document is in the search index with its current text.
    * @param {object} file Document file record.
    * @returns {boolean} True when indexed.
    */
   #indexed(file) {
-    return (this.searchCursor.get(file.id) ?? 1) > file.index.pages.length;
+    return (this.searchCursor.get(file.id) ?? 1) > file.index.pages.length && !this.#staleSearchPages(file).size;
   }
 
   /**
@@ -2679,13 +2766,14 @@ export class Workspace {
     for (const file of this.#searchDocuments()) {
       const pages = file.index.pages.length;
       total += pages;
-      done += Math.min(pages, (this.searchCursor.get(file.id) ?? 1) - 1);
+      done += Math.min(pages, (this.searchCursor.get(file.id) ?? 1) - 1) - this.#staleSearchPages(file).size;
     }
     return { done, total };
   }
 
   /**
-   * Reads the text of a page as the index sees it: its glyph runs joined with blanks.
+   * Reads the text of a page as the index sees it: the texts of its glyph runs, with a blank between
+   * runs that do not touch (a word can be split by a color change or a new text control).
    * @param {object} file Document file record.
    * @param {number} pageNumber Page number.
    * @param {{textOnly?: boolean}} [options] `textOnly` (indexing): the same text as getRenderModel
@@ -2705,10 +2793,12 @@ export class Workspace {
       return null;
     }
     let text = '';
+    let last = null;
     const runs = [];
     model.items.forEach((item, itemIndex) => {
       if (item.type !== 'glyphRun' || !item.text) return;
-      if (text) text += ' ';
+      if (last && !touches(last, item)) text += ' ';
+      last = item;
       runs.push({ start: text.length, end: text.length + item.text.length, itemIndex, sourceField: item.sourceField });
       text += item.text;
     });
@@ -2733,19 +2823,22 @@ export class Workspace {
     if (first > 0) documents.unshift(...documents.splice(first, 1));
     for (const file of documents) {
       if (this.searchLimited) break;
-      const pages = file.index.pages.length;
-      let next = this.searchCursor.get(file.id) ?? 1;
-      while (next <= pages && Date.now() - start < budget) {
-        const page = await this.#searchText(file, next, { textOnly: true });
-        if (page) this.searchIndex.putPage(file.id, next, page.text);
-        next++;
-        this.searchCursor.set(file.id, next);
-        if (this.searchIndex.entries >= this.searchEntryLimit) {
-          this.searchLimited = { pages: this.#searchProgress().done, totalPages: this.#searchProgress().total };
-          break;
-        }
+      while (!this.#indexed(file) && !this.searchLimited && Date.now() - start < budget) {
+        // Pages that changes altered first: they could be found before.
+        const stale = this.#staleSearchPages(file);
+        const [again] = stale;
+        const number = again ?? this.searchCursor.get(file.id) ?? 1;
+        const { searchGeneration: generation } = this;
+        const state = this.#pendingState(file);
+        const page = await this.#searchText(file, number, { textOnly: true });
+        // Resources added or the file edited meanwhile: this may be the old text.
+        if (generation !== this.searchGeneration || state !== this.#pendingState(file)) continue;
+        if (page) this.searchIndex.putPage(file.id, number, page.text);
+        if (again) stale.delete(again);
+        else this.searchCursor.set(file.id, number + 1);
+        if (this.searchIndex.entries >= this.searchEntryLimit) this.searchLimited = { pages: this.#searchProgress().done, totalPages: this.#searchProgress().total };
       }
-      if (next <= pages) break;
+      if (!this.#indexed(file)) break;
     }
     const progress = this.#searchProgress();
     this.onProgress({ phase: 'search', ...progress, completeFiles: this.#searchDocuments().filter((f) => this.#indexed(f)).map((f) => f.id) });
@@ -2759,15 +2852,18 @@ export class Workspace {
    * resolveSearchHit when the viewer goes to them.
    * @param {{text: string, fileId?: string}} query Query; `fileId` limits it to one document.
    * @param {number} [limit] Largest number of results (default 200).
-   * @returns {Promise<{results: object[], indexing: boolean, limited: object|null}>} Results
-   *   (data-model "SearchResult"): best matches first, or in page order when limited to one
-   *   document; whether indexing is still in progress; and the memory limit state (see
-   *   buildSearchIndex).
+   * @returns {Promise<{results: object[], terms: string[], pages: Int32Array, occurrences: Uint32Array,
+   *   indexing: boolean, limited: object|null}>} Results (data-model "SearchResult"): best matches
+   *   first, or in page order when limited to one document; the query words; page number and
+   *   occurrences of every hit in the same order, beyond `limit` too (the details of any of them:
+   *   resolveSearchHit with its `terms` and location); whether indexing is still in progress; and
+   *   the memory limit state (see buildSearchIndex).
    */
   async search(query, limit = 200) {
-    const hits = this.searchIndex.search(query).slice(0, limit);
+    for (const file of this.#searchDocuments()) this.#staleSearchPages(file);
+    const hits = this.searchIndex.find(query);
     const results = [];
-    for (const [i, hit] of hits.entries()) {
+    for (const [i, hit] of hits.results(limit).entries()) {
       const result = {
         category: 'text', distance: hit.distance, word: hit.word, term: hit.term, terms: hit.terms, occurrences: hit.occurrences, resolved: false, excerpt: null, highlight: null, match: null,
         location: { fileId: hit.fileId, pageNumber: hit.pageNumber, tleIndex: null, nopIndex: null, resourceId: null },
@@ -2778,12 +2874,13 @@ export class Workspace {
     const file = query.fileId === undefined ? null : this.files.get(query.fileId);
     const progress = this.#searchProgress();
     const pending = file?.index ? !this.#indexed(file) : progress.done < progress.total;
-    return { results, indexing: !this.searchLimited && pending, limited: this.searchLimited };
+    return { results, terms: hits.terms, pages: hits.pages(), occurrences: hits.occurrences(), indexing: !this.searchLimited && pending, limited: this.searchLimited };
   }
 
   /**
    * Adds the excerpt and the position of the matched word to a search result (see search).
-   * @param {object} result Search result.
+   * @param {object} result Search result, or `{terms, location: {fileId, pageNumber}}` for a hit
+   *   known only from `pages`.
    * @returns {Promise<object>} The result with `excerpt`, `highlight`, `match` and the glyph run
    *   location (`itemIndex`, `sourceField`, `charStart`, `charEnd`, and `marks`: every occurrence
    *   of the query words on the page), `resolved: true`.
@@ -2792,7 +2889,7 @@ export class Workspace {
     if (result.resolved) return result;
     const file = this.files.get(result.location.fileId);
     const page = file ? await this.#searchText(file, result.location.pageNumber) : null;
-    const hit = page && describeHit(page.text, page.runs, result.word, result.term, result.terms);
+    const hit = page && describeHit(page.text, page.runs, result.word ?? null, result.terms[0], result.terms);
     if (!hit) return { ...result, resolved: true };
     const location = { ...result.location };
     if (hit.run) Object.assign(location, hit.run);

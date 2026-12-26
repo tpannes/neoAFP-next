@@ -129,6 +129,7 @@ export class AfpViewer extends HTMLElement {
     this.details.addEventListener('formdefchange', () => {
       this.pages.reload();
       this.thumbs.invalidate();
+      this.pages.search.invalidate();
     });
     this.pages.addEventListener('inspectfield', (e) => this.#inspectField(e.detail.item, e.detail.page));
     this.details.addEventListener('openlog', (e) => app.showLog(e.detail?.scope ?? null));
@@ -281,6 +282,7 @@ export class AfpViewer extends HTMLElement {
     if (!this.doc) return;
     this.pages.reload();
     this.thumbs.invalidate();
+    this.pages.search.invalidate();
     this.structure.refresh();
   }
 

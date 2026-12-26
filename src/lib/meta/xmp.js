@@ -23,30 +23,34 @@ const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 /** Deepest nesting of structures read (each level makes the names of the fields longer). */
 const MAX_DEPTH = 200;
-const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const ENTITIES = new Map([['lt', '<'], ['gt', '>'], ['amp', '&'], ['quot', '"'], ['apos', "'"]]);
 
 /**
  * @typedef {object} XmlElement
  * @property {string} name Qualified name.
  * @property {[string, string][]} attrs Attributes in order.
  * @property {(XmlElement|string)[]} children Child elements and text.
+ * @property {number} start Position of its start tag in the text.
+ * @property {number} end Position after its start tag.
  */
 
 /**
  * Replaces entity and character references.
  * @param {string} s Text with references.
  * @returns {string} Text.
+ * @throws {Error} If an "&" begins no reference this reader knows (XML 2.4, 4.1).
  */
 function unescape(s) {
-  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);?/g, (m, ref) => {
+  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[^\s&;#<]+)?;?/g, (m, ref) => {
+    if (!ref) throw new Error('"&" without a valid reference');
     if (!m.endsWith(';')) throw new Error(`unterminated reference ${m}`);
     if (ref[0] === '#') {
       const c = ref[1] === 'x' ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1));
       if (!isXmlChar(c)) throw new Error(`character ${charName(c)} not allowed`);
       return String.fromCodePoint(c);
     }
-    if (!(ref in ENTITIES)) throw new Error(`unknown entity &${ref};`);
-    return ENTITIES[ref];
+    if (!ENTITIES.has(ref)) throw new Error(`unknown entity &${ref};`);
+    return ENTITIES.get(ref);
   });
 }
 
@@ -109,7 +113,13 @@ export function parseXml(text) {
   };
   while (pos < text.length) {
     if (text.startsWith('<?', pos)) { pos += 2; until('?>', 'processing instruction'); continue; }
-    if (text.startsWith('<!--', pos)) { pos += 4; until('-->', 'comment'); continue; }
+    if (text.startsWith('<!--', pos)) {
+      const start = pos;
+      pos += 4;
+      const comment = until('-->', 'comment');
+      if (comment.includes('--') || comment.endsWith('-')) throw new Error(`"--" in the comment at ${start}`);
+      continue;
+    }
     if (text.startsWith('<![CDATA[', pos)) { pos += 9; top().children.push(until(']]>', 'CDATA section')); continue; }
     if (text.startsWith('<!', pos)) { pos += 2; until('>', 'declaration'); continue; }
     if (text.startsWith('</', pos)) {
@@ -123,8 +133,8 @@ export function parseXml(text) {
     if (text[pos] === '<') {
       const m = at(/<([^\s/>]+)/y);
       if (!m || !isName(m[1])) throw new Error(`invalid tag at ${pos}`);
+      const el = { name: m[1], attrs: [], children: [], start: pos, end: pos };
       pos += m[0].length;
-      const el = { name: m[1], attrs: [], children: [] };
       for (;;) {
         // All the white space, however long (code review F-21, test report 8 finding 21).
         const start = pos;
@@ -135,6 +145,7 @@ export function parseXml(text) {
           const scope = innerScope(el.attrs, scopes[scopes.length - 1]);
           if (el.attrs.length > 1) checkUnique(el.attrs, scope);
           pos += empty ? 2 : 1;
+          el.end = pos;
           top().children.push(el);
           if (!empty) { stack.push(el); scopes.push(scope); }
           break;
@@ -142,7 +153,9 @@ export function parseXml(text) {
         const a = at(/([^\s=/>]+)\s*=\s*(["'])/y);
         if (!a || !isName(a[1]) || ws.length === 0) throw new Error(`invalid attribute at ${pos}`);
         pos += a[0].length;
-        el.attrs.push([a[1], unescape(until(a[2], 'attribute value'))]);
+        const value = until(a[2], 'attribute value');
+        if (value.includes('<')) throw new Error(`"<" in the value of attribute ${a[1]}`);
+        el.attrs.push([a[1], unescape(value)]);
       }
       continue;
     }
@@ -152,6 +165,7 @@ export function parseXml(text) {
     if (stack.length === 1) {
       if (raw.replace(/^﻿/, '').trim()) throw new Error('text outside the root element');
     } else {
+      if (raw.includes(']]>')) throw new Error('"]]>" outside a CDATA section');
       top().children.push(unescape(raw));
     }
   }
