@@ -19,7 +19,7 @@ import { decodeExi } from './exi.js';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
-const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const ENTITIES = new Map([['lt', '<'], ['gt', '>'], ['amp', '&'], ['quot', '"'], ['apos', "'"]]);
 
 /**
  * @typedef {object} XmlElement
@@ -32,13 +32,15 @@ const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
  * Replaces entity and character references.
  * @param {string} s Text with references.
  * @returns {string} Text.
+ * @throws {Error} If an "&" begins no reference this reader knows (XML 2.4, 4.1).
  */
 function unescape(s) {
-  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);?/g, (m, ref) => {
+  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[^\s&;#<]+)?;?/g, (m, ref) => {
+    if (!ref) throw new Error('"&" without a valid reference');
     if (!m.endsWith(';')) throw new Error(`unterminated reference ${m}`);
     if (ref[0] === '#') return String.fromCodePoint(ref[1] === 'x' ? Number.parseInt(ref.slice(2), 16) : Number(ref.slice(1)));
-    if (!(ref in ENTITIES)) throw new Error(`unknown entity &${ref};`);
-    return ENTITIES[ref];
+    if (!ENTITIES.has(ref)) throw new Error(`unknown entity &${ref};`);
+    return ENTITIES.get(ref);
   });
 }
 
@@ -61,7 +63,13 @@ export function parseXml(text) {
   };
   while (pos < text.length) {
     if (text.startsWith('<?', pos)) { pos += 2; until('?>', 'processing instruction'); continue; }
-    if (text.startsWith('<!--', pos)) { pos += 4; until('-->', 'comment'); continue; }
+    if (text.startsWith('<!--', pos)) {
+      const start = pos;
+      pos += 4;
+      const comment = until('-->', 'comment');
+      if (comment.includes('--') || comment.endsWith('-')) throw new Error(`"--" in the comment at ${start}`);
+      continue;
+    }
     if (text.startsWith('<![CDATA[', pos)) { pos += 9; top().children.push(until(']]>', 'CDATA section')); continue; }
     if (text.startsWith('<!', pos)) { pos += 2; until('>', 'declaration'); continue; }
     if (text.startsWith('</', pos)) {
@@ -86,7 +94,9 @@ export function parseXml(text) {
         const a = /^([^\s=/>]+)\s*=\s*(["'])/.exec(text.slice(pos, pos + 256));
         if (!a || ws.length === 0) throw new Error(`invalid attribute at ${pos}`);
         pos += a[0].length;
-        el.attrs.push([a[1], unescape(until(a[2], 'attribute value'))]);
+        const value = until(a[2], 'attribute value');
+        if (value.includes('<')) throw new Error(`"<" in the value of attribute ${a[1]}`);
+        el.attrs.push([a[1], unescape(value)]);
       }
       continue;
     }
@@ -96,6 +106,7 @@ export function parseXml(text) {
     if (stack.length === 1) {
       if (raw.replace(/^﻿/, '').trim()) throw new Error('text outside the root element');
     } else {
+      if (raw.includes(']]>')) throw new Error('"]]>" outside a CDATA section');
       top().children.push(unescape(raw));
     }
   }

@@ -6,7 +6,9 @@
  */
 
 /** Baselines closer than this (page units, 1/1440 inch, about 0.7 mm) share a line. */
-const SAME_LINE = 40;
+export const SAME_LINE = 40;
+/** A gap wider than this part of an average glyph stands for a space. */
+export const WORD_GAP = 0.3;
 
 /**
  * Estimates the width of a run (page units): its last glyph position plus one average glyph.
@@ -25,7 +27,7 @@ function runWidth(run) {
  * @param {{dx?: number[], font?: {size?: number}}} run Glyph run.
  * @returns {number} Width (page units).
  */
-function glyphWidth(run) {
+export function glyphWidth(run) {
   const dx = run.dx ?? [];
   if (dx.length > 1 && dx[dx.length - 1] > 0) return dx[dx.length - 1] / (dx.length - 1);
   return (run.font?.size ?? 200) * 0.5;
@@ -51,7 +53,7 @@ export function pageTextLines(model) {
     let text = '';
     let end = -Infinity;
     for (const p of parts) {
-      if (text && p.x - end > p.glyph * 0.3) text += ' ';
+      if (text && p.x - end > p.glyph * WORD_GAP) text += ' ';
       text += p.text;
       end = Math.max(end, p.x + p.width);
     }

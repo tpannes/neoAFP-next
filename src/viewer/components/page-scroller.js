@@ -271,7 +271,7 @@ export class PageScroller extends HTMLElement {
 
   /**
    * Sets the search hits to mark on every page drawn.
-   * @param {{marks: (page: number) => ({itemIndex: number, charStart: number, charEnd: number}[]|null),
+   * @param {{marks: (page: number) => (import('../../lib/search/search-index.js').Mark[]|null),
    *   current: {page: number, itemIndex: number, charStart: number, charEnd: number}|null}|null} search
    *   Occurrences per page (null = not known yet) and the current hit; null for none.
    * @returns {void}
@@ -291,7 +291,8 @@ export class PageScroller extends HTMLElement {
     if (!s) return [];
     const cur = s.current?.page === page ? s.current : null;
     const isCurrent = (m) => Boolean(cur) && m.itemIndex === cur.itemIndex && m.charStart === cur.charStart;
-    const out = (s.marks(page) ?? []).map((m) => [m.itemIndex, [m.charStart, m.charEnd, isCurrent(m)]]);
+    // An occurrence can go on in the next runs (`more`): a word split by a color change.
+    const out = (s.marks(page) ?? []).flatMap((m) => [m, ...(m.more ?? [])].map((r) => [r.itemIndex, [r.charStart, r.charEnd, isCurrent(m)]]));
     if (cur && !out.some(([, r]) => r[2])) out.push([cur.itemIndex, [cur.charStart, cur.charEnd, true]]);
     return out;
   }

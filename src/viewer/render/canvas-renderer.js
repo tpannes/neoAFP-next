@@ -150,13 +150,14 @@ export class CanvasRenderer {
         const lctx = layer.getContext('2d');
         lctx.setTransform(px, 0, 0, px, 0, 0);
         lctx.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
-        for (let k = index; k <= end; k++) await this.#drawItem(lctx, items[k]);
+        const shown = Array.from({ length: end - index + 1 }, (_, n) => index + n).filter((k) => !(items[k].testPrint && this.hideTestPrint));
+        for (const k of shown) await this.#drawItem(lctx, items[k]);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalCompositeOperation = 'multiply';
         ctx.drawImage(layer, 0, 0);
         ctx.restore();
-        for (let k = index; k <= end; k++) {
+        for (const k of shown) {
           if (highlight && marked(items[k], highlight, highlightFile)) this.#highlight(ctx, items[k]);
           for (const range of highlightRuns?.get(k) ?? []) this.#highlight(ctx, items[k], range);
         }

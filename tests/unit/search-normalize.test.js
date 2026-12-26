@@ -1,12 +1,13 @@
 /**
  * Search normalization and tokenization (T143, FR-061, research R10): Unicode NFKD, diacritics
  * removed, lowercase (ß as "ss"), words of letters and digits with their position in the original
- * text, CJK text (Han, Hiragana, Katakana, Hangul) split into character bigrams.
+ * text; text without blanks between words (Chinese, Japanese) is one word per run.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeWord, tokenize } from '../../src/lib/search/normalize.js';
-import { describeHit } from '../../src/lib/search/search-index.js';
+import { SearchIndex, describeHit } from '../../src/lib/search/search-index.js';
+import { wordFilter } from '../../src/lib/search/text-filter.js';
 
 const words = (text) => tokenize(text).map((t) => t.word);
 
@@ -26,13 +27,39 @@ test('words with positions in the original text', () => {
   assert.deepEqual(words('  ·· --- '), []);
 });
 
-test('CJK text becomes character bigrams; a single character stays a token', () => {
-  assert.deepEqual(tokenize('東京都に住む'), [
-    { word: '東京', start: 0, end: 2 }, { word: '京都', start: 1, end: 3 }, { word: '都に', start: 2, end: 4 },
-    { word: 'に住', start: 3, end: 5 }, { word: '住む', start: 4, end: 6 },
-  ]);
-  assert.deepEqual(words('Tokyo東京 札'), ['tokyo', '東京', '札']);
-  assert.deepEqual(words('カタカナ'), ['カタ', 'タカ', 'カナ']);
+test('CJK text is one word per run; kana keep their voicing marks', () => {
+  assert.deepEqual(tokenize('東京都に住む。札'), [{ word: '東京都に住む', start: 0, end: 6 }, { word: '札', start: 7, end: 8 }]);
+  assert.deepEqual(words('Tokyo東京 カード'), ['tokyo東京', 'カード']);
+  assert.notEqual(normalizeWord('が'), normalizeWord('か'));
+  assert.equal(normalizeWord('か\u3099'), 'が');
+  assert.equal(normalizeWord('ｶﾞｽ'), 'ガス', 'halfwidth kana');
+  assert.equal(normalizeWord('\u1112\u1161\u11ab'), '한', 'a Hangul syllable written as single letters');
+});
+
+test('the same letter in different Unicode forms is the same word (test report, finding 04)', () => {
+  const forms = ['Müller', 'Mu\u0308ller'];
+  const rows = [...forms, 'Mu foo ller', 'Muster toller'].map((v) => words(v));
+  for (const query of forms) assert.deepEqual(rows.map(wordFilter(query)), [true, true, false, false], query);
+  assert.deepEqual(tokenize(forms[1]), [{ word: 'muller', start: 0, end: 7 }]);
+  assert.equal(normalizeWord('ΟΣ'), normalizeWord('ος'), 'final sigma');
+});
+
+test('occurrences: contiguous, each place once and in text order, counted as marked (test report, finding 13)', () => {
+  const cases = [
+    ['東京都', '京', [[1, 2]]], ['東京 ABC 京都', '東京都', null], ['あがる', 'が', [[1, 2]]], ['ΟΣ', 'ος', [[0, 2]]],
+    ['121A', 'A 12', [[0, 2], [3, 4]]], ['ß', 's', [[0, 1]]], ['Straße', 's ss', [[0, 1], [4, 5]]], ['ﬃ', 'f', [[0, 1]]],
+    ['Masse', 's', [[2, 3], [3, 4]]], ['ßaßaß', 'sas', [[0, 3]]], ['Mu\u0308ller', 'Müller', [[0, 7]]], ['한국어', '국', [[1, 2]]],
+  ];
+  for (const [text, query, expected] of cases) {
+    const index = new SearchIndex();
+    index.putPage('f', 1, text);
+    const [hit] = index.search({ text: query });
+    assert.equal(Boolean(hit), Boolean(expected), `${text} / ${query}`);
+    if (!hit) continue;
+    const { marks } = describeHit(text, [{ start: 0, end: text.length, itemIndex: 0, sourceField: 0 }], hit.word, hit.term, hit.terms);
+    assert.deepEqual(marks.map((m) => [m.charStart, m.charEnd]), expected, `${text} / ${query}`);
+    assert.equal(hit.occurrences, expected.length, `${text} / ${query}: count`);
+  }
 });
 
 test('only the matched part of a word is located, also across ß, umlauts and combining marks', async () => {
@@ -56,7 +83,7 @@ test('a hit marks only the part of the page word that matches the search term', 
 
 test('every occurrence of the query words on the page is listed for marking', async () => {
   const { locateParts } = await import('../../src/lib/search/normalize.js');
-  assert.deepEqual(locateParts('Kundekunde', 'kunde'), [{ start: 0, end: 5 }, { start: 5, end: 10 }]);
+  assert.deepEqual(locateParts('Kundekunde', ['kunde']), [{ start: 0, end: 5 }, { start: 5, end: 10 }]);
   const first = 'Kundennummer KD-1';
   const second = 'Rechnungen oder Kundenbriefe für Kunden';
   const text = `${first} ${second}`;
