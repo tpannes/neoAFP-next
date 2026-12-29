@@ -74,7 +74,7 @@ function openDocument(client, objectRef) {
  *   time to the next; drawn again from the complete page they are the same.
  * @returns {Promise<HTMLCanvasElement>} Rendered page.
  */
-function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false, read = false) {
+export function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false, read = false) {
   const bucket = Math.max(64, Math.ceil(pixelWidth / 128) * 128); // reuse renders of similar size
   const key = `${objectRef}|${pageNumber}|${bucket}|${transparent}|${read}`;
   return pages.get(key, async () => {

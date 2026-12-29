@@ -291,6 +291,17 @@ function turned(src, o) {
   return out;
 }
 
+/**
+ * Decodes the image of an image item, in the colors that the item asks for (PDF export).
+ * @param {import('../worker-client.js').WorkerClient} client Worker client.
+ * @param {object} item Image item.
+ * @returns {Promise<CanvasImageSource|null>} Image, or null if it cannot be shown.
+ */
+export async function decodedImage(client, item) {
+  const px = item.inline ?? await client.call('getImagePixels', item.imageRef);
+  return toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null, svgSize: item.svgSize ?? null });
+}
+
 /** Images whose pixels come inside the render model (e.g. GOCA images), cached per item. */
 const inlineCache = new WeakMap();
 

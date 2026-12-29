@@ -25,6 +25,9 @@ The package's QuickJS engine (`wasm/quickjs-eval.*`, JavaScript inside PDFs) is 
 neoAFP never runs JavaScript from PDFs (`enableScripting: false`, `isEvalSupported: false`)
 and pdf.js does not load it for rendering.
 
+The PDF export replaces fonts that an AFP file lacks with `LiberationSans-Regular`, `FoxitSerif` and
+`FoxitFixed`, and embeds the characters used in the exported PDF; both licenses permit this.
+
 ## Fonts embedded in the sample files (`samples/`)
 
 The demo AFP files in `samples/` contain fictitious data only. All fonts embedded in them come

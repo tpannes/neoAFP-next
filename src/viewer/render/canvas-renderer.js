@@ -11,6 +11,7 @@ import { GlyphCache, outlineOf } from './glyph-cache.js';
 import { FontLoader, SUBSTITUTE_FAMILIES } from './font-loader.js';
 import { PATTERN_TILES, PATTERN_PEL } from '../../lib/goca/patterns.js';
 import { gradientStops, linearRange, radialRange } from '../../lib/goca/gradients.js';
+import { rotatedOrigin, layOutWords } from '../../lib/render/text-layout.js';
 
 /**
  * Corners of the bounding box of path commands (control points included).
@@ -78,25 +79,6 @@ export function registerItemRenderer(type, draw) {
 /**
  * Draws render models onto canvases.
  */
-/**
- * Where a turned character's origin goes, in its own (turned) frame, so that at 90° and 270° its
- * em box follows the position along the inline direction and it is centered on the baseline
- * (MO:DCA "Simulating Vertical Metrics"), and at 180° it stands on its head.
- * @param {{size: number, charRotation: number, ascender?: number, descender?: number}} font Font
- *   descriptor (em size and metrics in page units).
- * @param {number} e Horizontal escapement of the character (page units).
- * @returns {[number, number]} Offset of the character origin.
- */
-function rotatedOrigin(font, e) {
-  const em = font.size;
-  const asc = font.ascender ?? em * 0.8;
-  const desc = font.descender ?? -em * 0.2;
-  const top = (em - (asc - desc)) / 2 + asc; // top of the em box above the baseline
-  if (font.charRotation === 270) return [-e / 2, top];
-  if (font.charRotation === 90) return [-e / 2, top - em];
-  return [-e, 0];
-}
-
 export class CanvasRenderer {
   /**
    * Creates a renderer.
@@ -305,11 +287,7 @@ export class CanvasRenderer {
   }
 
   /**
-   * Draws text in a substitute font word by word. The library knows no character widths for a
-   * missing font and lays characters out with a fixed advance; drawing each character there makes
-   * proportional system fonts look torn apart. Each word therefore starts where the document puts
-   * its first character, with the system font's own spacing, and is narrowed only when it would
-   * run into the next word (or past the end of the run).
+   * Draws text in a substitute font word by word (see layOutWords).
    * @param {CanvasRenderingContext2D} ctx Context.
    * @param {object} run Glyph run.
    * @param {string[]} chars Characters.
@@ -317,30 +295,14 @@ export class CanvasRenderer {
    * @returns {void}
    */
   #substituteWords(ctx, run, chars, size) {
-    const words = [];
-    let start = -1;
-    chars.forEach((ch, i) => {
-      const blank = !ch || ch === ' ';
-      if (!blank && start < 0) start = i;
-      if (blank && start >= 0) { words.push([start, i]); start = -1; }
-    });
-    if (start >= 0) words.push([start, chars.length]);
-    const end = (run.dx[chars.length - 1] ?? 0) + size * 0.5;
-    words.forEach(([from, to], w) => {
-      const text = chars.slice(from, to).join('');
-      const x = run.dx[from];
-      const room = (w + 1 < words.length ? run.dx[words[w + 1][0]] - size * 0.25 : end) - x;
-      const width = ctx.measureText(text).width;
-      if (width > room && room > 0) {
-        ctx.save();
-        ctx.translate(x, 0);
-        ctx.scale(room / width, 1);
-        ctx.fillText(text, 0, 0);
-        ctx.restore();
-      } else {
-        ctx.fillText(text, x, 0);
-      }
-    });
+    const text = (from, to) => chars.slice(from, to).join('');
+    for (const { from, to, x, scale } of layOutWords(chars, run.dx, size, (a, b) => ctx.measureText(text(a, b)).width)) {
+      ctx.save();
+      ctx.translate(x, 0);
+      if (scale !== 1) ctx.scale(scale, 1);
+      ctx.fillText(text(from, to), 0, 0);
+      ctx.restore();
+    }
   }
 
   /**

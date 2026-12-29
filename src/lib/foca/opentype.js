@@ -86,6 +86,20 @@ function nameString(d, platform) {
 }
 
 /**
+ * Tells whether a font may be embedded with only some of its glyphs, as outlines (OpenType "OS/2",
+ * fsType).
+ * @param {Uint8Array} d Font file bytes.
+ * @param {number} [fontIndex] Font in a collection.
+ * @returns {boolean} False for a restricted license, or if subsets or outlines are forbidden.
+ */
+export function embeddingAllowed(d, fontIndex = 0) {
+  const table = tableDirectory(d, fontOffsets(d)[fontIndex] ?? 0).get('OS/2');
+  if (!table || table.length < 10) return true;
+  const type = u(d, table.offset + 8, 2);
+  return (type & 0x0f) !== 2 && !(type & 0x0300);
+}
+
+/**
  * Reads the names of every font in a font file.
  * @param {Uint8Array} d Font file bytes.
  * @returns {{index: number, fullName: string, family: string, subfamily: string, postScriptName: string}[]}

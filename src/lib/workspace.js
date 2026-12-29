@@ -153,6 +153,18 @@ function countIds(index, id) {
  */
 
 /**
+ * Describes a JPEG 2000 image for a PDF.
+ * @param {Uint8Array} data JPEG 2000 data.
+ * @param {string} objectRef Reference, for the message.
+ * @returns {{data: Uint8Array, width: number, height: number, filter: 'JPXDecode'}} Image.
+ */
+function jpeg2000Image(data, objectRef) {
+  const hdr = jpeg2000Header(data);
+  if (!hdr) throw new RangeError(`JPEG 2000 image could not be read: ${objectRef}`);
+  return { data, width: hdr.width, height: hdr.height, filter: 'JPXDecode' };
+}
+
+/**
  * Creates an empty workspace.
  * @param {{onProgress?: (event: object) => void, onDiagnostic?: (d: object) => void}} [options]
  *   Callbacks for progress events and new diagnostics.
@@ -691,24 +703,43 @@ export class Workspace {
    * and CID-keyed fonts.
    * @param {string} fontRef Font reference from a glyph run.
    * @param {(string|number)[]} ids Glyph ids (GCGIDs, glyph names or CIDs).
-   * @returns {{resolution?: number|null, unitsPerEm?: number, glyphs: object[]}} Bitmaps in pels, or
-   *   outlines (path commands, y up) in font units.
+   * @returns {{resolution?: number|null, unitsPerEm?: number, design?: string, glyphs: object[]}} Bitmaps
+   *   in pels, or outlines (path commands, y up) in font units, with their advances; `design` is the same
+   *   for fonts with the same shapes, whatever their size (PDF export).
    */
   getGlyphs(fontRef, ids) {
     const handle = this.fontHandles.get(fontRef);
     if (!handle) throw new RangeError(`unknown font: ${fontRef}`);
+    const design = this.#designOf(handle, fontRef);
     if (handle.kind === 'outline') {
       handle.reader ??= outlineReader(handle.fcs);
-      if (!handle.reader) return { unitsPerEm: 1000, glyphs: [] };
+      if (!handle.reader) return { unitsPerEm: 1000, design, glyphs: [] };
       const glyphs = [];
       for (const id of ids) {
         const o = handle.reader.outline(id);
-        if (o) glyphs.push({ id, path: o.path });
+        if (!o) continue;
+        // Glyph runs of TrueType fonts: the outline brings no advance, the font handle knows it.
+        const advance = o.advance ?? (handle.widthOf ? (handle.widthOf(id) * handle.reader.unitsPerEm) / handle.descriptor.size : 0);
+        glyphs.push({ id, path: o.path, advance });
       }
-      return { unitsPerEm: handle.reader.unitsPerEm, glyphs };
+      return { unitsPerEm: handle.reader.unitsPerEm, design, glyphs };
     }
     if (handle.kind !== 'raster') return { resolution: null, glyphs: [] };
-    return { resolution: handle.fcs.unitsPerInch, glyphs: rasterGlyphs(handle, ids) };
+    return { resolution: handle.fcs.unitsPerInch, design, glyphs: rasterGlyphs(handle, ids) };
+  }
+
+  /**
+   * Key of the shapes of an AFP font: the same for all sizes of one character set and rotation. Fonts
+   * put together from several character sets, and glyph runs of TrueType fonts, stand for themselves.
+   * @param {object} handle Font handle.
+   * @param {string} fontRef Its reference.
+   * @returns {string} Key.
+   */
+  #designOf(handle, fontRef) {
+    if (!handle.fcs || handle.descriptor.sections) return fontRef;
+    this.fontDesigns ??= new WeakMap();
+    if (!this.fontDesigns.has(handle.fcs)) this.fontDesigns.set(handle.fcs, fontRef);
+    return `${this.fontDesigns.get(handle.fcs)} ${handle.descriptor.charRotation ?? 0}`;
   }
 
   /**
@@ -1206,18 +1237,35 @@ export class Workspace {
     }
     if (file.index?.id[row] !== BEGIN_OBJECT_CONTAINER) throw new RangeError(`not an object container: ${objectRef}`);
     const { format, bytes } = await readContainer(file, row);
-    if (format === 'jpeg2000') {
-      const hdr = jpeg2000Header(bytes);
-      if (!hdr) throw new RangeError(`JPEG 2000 image could not be read: ${objectRef}`);
-      return { format: 'pdf', bytes: imagePdf({ data: bytes, width: hdr.width, height: hdr.height, filter: 'JPXDecode' }) };
-    }
+    if (format === 'jpeg2000') return { format: 'pdf', bytes: imagePdf(jpeg2000Image(bytes, objectRef)) };
     return { format, bytes };
+  }
+
+  /**
+   * Returns the original data of an image that a PDF can hold as it is (PDF export): JBIG2 of an IOCA
+   * image, JPEG 2000 of an object container.
+   * @param {string} objectRef Reference from a render item ("<fileId>:<row>").
+   * @returns {Promise<{data: Uint8Array, width: number, height: number, filter: 'JPXDecode'|'JBIG2Decode',
+   *   imageMask?: boolean}|null>} Data, or null for other objects.
+   */
+  async getEncodedImage(objectRef) {
+    const [fileId, rowText] = String(objectRef).split(':');
+    const file = this.getFileRecord(fileId);
+    const row = Number(rowText);
+    if (file.index?.id[row] === BEGIN_IMAGE_OBJECT) {
+      const jbig2 = await readJbig2Image(file, row);
+      return jbig2.error ? null : { ...jbig2, filter: 'JBIG2Decode', imageMask: true };
+    }
+    if (file.index?.id[row] !== BEGIN_OBJECT_CONTAINER) return null;
+    const { format, bytes } = await readContainer(file, row);
+    return format === 'jpeg2000' ? jpeg2000Image(bytes, objectRef) : null;
   }
 
   /**
    * Returns the bytes of a TrueType/OpenType font for the viewer's FontFace.
    * @param {string} ref Font reference from a glyph run, or a resource catalog id.
-   * @returns {Promise<{fullName: string, bytes: Uint8Array}>} Font name and bytes.
+   * @returns {Promise<{fullName: string, bytes: Uint8Array, design: string, fontIndex: number}>} Font
+   *   name, bytes, key of the font (the same for all sizes) and its number in a font collection.
    */
   async getFontBytes(ref) {
     const handle = this.fontHandles.get(ref);
@@ -1225,7 +1273,8 @@ export class Workspace {
     const entry = handle?.entry ?? this.catalog.entries.find((e) => e.id === ref || `${e.id}:${e.fontIndex}` === ref);
     if (!entry || entry.type !== 'truetypeFont') throw new RangeError(`not a TrueType/OpenType font: ${ref}`);
     if (!this.resourceCache.has(entry.id)) this.resourceCache.set(entry.id, fontBytesOf(this.getFileRecord(entry.fileId), entry));
-    return { fullName: entry.displayName ?? entry.name, bytes: await this.resourceCache.get(entry.id) };
+    return { fullName: entry.displayName ?? entry.name, bytes: await this.resourceCache.get(entry.id),
+      design: `${entry.id}:${entry.fontIndex ?? 0}`, fontIndex: entry.fontIndex ?? 0 };
   }
 
   /**
