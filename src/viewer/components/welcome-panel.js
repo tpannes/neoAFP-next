@@ -3,11 +3,11 @@
  * document in the page area, drawn like a page of the viewer (a sheet with a page shadow on the
  * viewer's background), not as a dialog: the large neoAFP logo as letterhead, a one-line purpose
  * and a short summary, a drop area with the hint to drop files or a folder or use the Open
- * buttons in the top bar, the fourteen main features (title and one sentence each), and the note that files are processed on the
- * device and never uploaded. It has no buttons of its own (the top bar has them), dims nothing
- * and blocks nothing: every control of the app stays usable. After an update to a new major
- * version (from 2.0.0 on) a What's New card shows that version's notes until it is closed
- * (whats-new.js).
+ * buttons in the top bar, the main features (title and one sentence each), and the note that
+ * files are processed on the device and never uploaded. It has no buttons of its own (the top bar
+ * has them), dims nothing and blocks nothing: every control of the app stays usable. After an
+ * update to a new major version (from 2.0.0 on) a What's New card shows that version's notes until
+ * it is closed (whats-new.js).
  *
  * Dropped files are handled by the application frame, which accepts drops anywhere in the
  * window; this panel only highlights its drop area while files are dragged over the window.
@@ -20,10 +20,10 @@ import { loadPrefs, savePrefs } from '../prefs.js';
 import { pendingNotes } from '../whats-new.js';
 import { notesList } from './release-notes.js';
 
-/** The fourteen features shown, each with a short title (`start.feature.<key>`) and a sentence (`.text`). */
-// The sheet holds two columns, filled row by row: the second entry stands at the top right,
-// the thirteenth ("Pages to go") at the bottom left.
-const FEATURES = ['view', 'performance', 'sheets', 'inspect', 'structure', 'resources', 'missing', 'indexes', 'search', 'large', 'barcodes', 'content', 'export', 'languages'];
+/** The features shown, each with a short title (`start.feature.<key>`) and a sentence (`.text`). */
+// The sheet holds two columns, filled row by row, so their number is even: the second entry stands
+// at the top right, the last but one ("Pages to go") at the bottom left.
+const FEATURES = ['view', 'performance', 'edit', 'remove', 'compare', 'pdf', 'sheets', 'inspect', 'structure', 'resources', 'missing', 'indexes', 'search', 'large', 'barcodes', 'content', 'export', 'languages'];
 
 /**
  * Creates an element with an optional class and text key.
