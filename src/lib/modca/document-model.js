@@ -40,6 +40,12 @@ const IOB_TYPES = {
   0xbb: ['graphics', 'graphics'], 0xeb: ['barcode', 'barcode'], 0xfb: ['image', 'image'],
 };
 
+/** Content object kind → kind of its node in the structure tree (tree.js), which names it for the user. */
+export const OBJECT_NODE_KINDS = Object.freeze({
+  text: 'text', image: 'image', imImage: 'imImage', graphics: 'graphics', barcode: 'barcode',
+  container: 'objectContainer', unsupported: 'includeObject',
+});
+
 /** Default page size when the Page Descriptor is missing or invalid: 8.5 × 11 in. */
 export const DEFAULT_PAGE = Object.freeze({ widthUnits: 12240, heightUnits: 15840, resolution: 1440 });
 

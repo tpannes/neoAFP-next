@@ -15,7 +15,7 @@ import { ZOOM_STEPS } from '../components/compare-pages.js';
 import { CompareRun } from '../compare/compare-run.js';
 import { StructureRun } from '../compare/structure-run.js';
 import { TemplateStore, STORAGE_KEY } from '../compare/template-store.js';
-import { rasterPage } from '../compare/page-raster.js';
+import { rasterPage, readbackNoise } from '../compare/page-raster.js';
 import { CanvasRenderer } from '../render/canvas-renderer.js';
 import { WorkerClient } from '../worker-client.js';
 import { loadPrefs, savePrefs } from '../prefs.js';
@@ -95,7 +95,7 @@ export class CompareView extends HTMLElement {
       compare: (left, right, options) => {
         // Started with the first comparison, so that the viewer alone does not need it.
         this.worker ??= new WorkerClient(new URL('../worker/compare-worker.js', import.meta.url));
-        return this.worker.request({ method: 'compareImages', args: [left, right, options], transfer: [left, right].filter(Boolean).map((p) => p.pixels.buffer) });
+        return this.worker.request({ method: 'compareImages', args: [left, right, { ...options, noise: readbackNoise() }], transfer: [left, right].filter(Boolean).map((p) => p.pixels.buffer) });
       },
     });
     this.structureRun = new StructureRun((method, args) => client.request({ method, args, priority: 'low' }));

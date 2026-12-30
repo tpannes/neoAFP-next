@@ -352,3 +352,14 @@ test('chaining at other places names the control sequences (second reports on be
   const [d] = await compare(file(true), file(false), [[1, 1]]);
   assert.deepEqual([d.kind, d.parts], ['encoding', [{ key: 'chainedAt', left: '1 AMI', right: '2 AMB' }]]);
 });
+
+test('text of a TrueType font (UTF-16BE) is readable with "€", dashes and other scripts too', async () => {
+  const utf16 = (words) => Uint8Array.from([...words].flatMap((c) => [c.charCodeAt(0) >> 8, c.charCodeAt(0) & 0xff]));
+  const file = (data) => documentOf('DOC', page('P1', text(ptx(SCFL(1), AMI(1000), AMB(1000), bytes([0x2b, 0xd3, data.length + 2, TRN('')[3]], data)))));
+  const values = async (a, b) => (await compare(file(a), file(b), [[1, 1]])).flatMap((d) => d.parts ?? []).filter((p) => p.name.includes('TRN')).map((p) => [p.left, p.right]);
+  for (const pair of [['€2,624.05', '€2,570.39'], ['– €1,044.00', '– €1,045.00'], ['Total 5', 'Total 6'], ['Łódź 1', 'Łódź 2'], ['Привет, мир', 'Привет, Мир']]) {
+    assert.deepEqual(await values(...pair.map(utf16)), [pair]);
+  }
+  // EBCDIC stays EBCDIC, also with an even number of bytes.
+  assert.deepEqual(await values(ebcdic('Logo 1'), ebcdic('Logo 2')), [['Logo 1', 'Logo 2']]);
+});
