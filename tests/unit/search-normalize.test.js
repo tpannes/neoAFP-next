@@ -36,7 +36,7 @@ test('CJK text is one word per run; kana keep their voicing marks', () => {
   assert.equal(normalizeWord('\u1112\u1161\u11ab'), '한', 'a Hangul syllable written as single letters');
 });
 
-test('the same letter in different Unicode forms is the same word (GPT 4.0.0-beta.9, 04)', () => {
+test('the same letter in different Unicode forms is the same word (test report, finding 04)', () => {
   const forms = ['Müller', 'Mu\u0308ller'];
   const rows = [...forms, 'Mu foo ller', 'Muster toller'].map((v) => words(v));
   for (const query of forms) assert.deepEqual(rows.map(wordFilter(query)), [true, true, false, false], query);
@@ -44,7 +44,7 @@ test('the same letter in different Unicode forms is the same word (GPT 4.0.0-bet
   assert.equal(normalizeWord('ΟΣ'), normalizeWord('ος'), 'final sigma');
 });
 
-test('occurrences: contiguous, each place once and in text order, counted as marked (GPT 4.0.0-beta.9, 13)', () => {
+test('occurrences: contiguous, each place once and in text order, counted as marked (test report, finding 13)', () => {
   const cases = [
     ['東京都', '京', [[1, 2]]], ['東京 ABC 京都', '東京都', null], ['あがる', 'が', [[1, 2]]], ['ΟΣ', 'ος', [[0, 2]]],
     ['121A', 'A 12', [[0, 2], [3, 4]]], ['ß', 's', [[0, 1]]], ['Straße', 's ss', [[0, 1], [4, 5]]], ['ﬃ', 'f', [[0, 1]]],

@@ -342,7 +342,7 @@ export function textToPage(i, b, iDeg, bDeg, space) {
 
 /**
  * Tells whether pending changes leave a field out: it is then not read at all, so what it sets for
- * the text after it (position, color, font) is gone as well, as in the copy (GPT 4.0.0-beta.9, 02).
+ * the text after it (position, color, font) is gone as well, as in the copy (test report, finding 02).
  * @param {Environment} env Environment (with `hidden`, see renderPage).
  * @param {object} file File record.
  * @param {number} row Row.

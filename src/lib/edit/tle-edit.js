@@ -96,7 +96,7 @@ export function tleEdits(session) {
 /**
  * Reads the values and names of pending TLE changes from their new bytes in the code page chosen
  * now, like those of the file: the copy holds these bytes, and the table shows them in the code
- * page chosen, else in the one the file declares (GPT 4.0.0-beta.9, 03: after a switch the table
+ * page chosen, else in the one the file declares (test report, finding 03: after a switch the table
  * went on showing the text as entered, and a name could be added twice).
  * @param {object} file File record.
  * @param {import('./session.js').EditSession} session Session; the texts in its changes are renewed.
@@ -151,8 +151,8 @@ function currentValue(ctx, edits, i) {
 }
 
 /**
- * The TLEs of table rows with their current values. The edits are folded once for all rows (GPT
- * 4.0.0-beta.9, 17: an action on many rows took four times as long for twice the rows).
+ * The TLEs of table rows with their current values. The edits are folded once for all rows (test
+ * report, finding 17: an action on many rows took four times as long for twice the rows).
  * @param {object} ctx Context.
  * @returns {(row: number) => {id: string, name: string, value: string}[]} Reader: the TLEs of a row
  *   ("t<number>" for TLEs of the file, the key of added ones) in order; deleted ones are left out.

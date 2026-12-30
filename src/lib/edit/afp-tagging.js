@@ -319,7 +319,7 @@ async function rewriteObject(file, moRow, ch, tagPlans, nodePlans) {
     return { reason: 'encoding' };
   }
   // The start tags as the reader finds them: text in comments, CDATA sections and processing
-  // instructions is none (GPT 4.0.0-beta.9, 05).
+  // instructions is none (test report, finding 05).
   const scan = tagPlaces(xml);
   if (scan.tags.length !== tagPlans.length || scan.nodes.length !== nodePlans.length) return { reason: 'unreadable' };
   // Edits of start tags, from the end so earlier places stay valid.

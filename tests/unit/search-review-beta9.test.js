@@ -1,5 +1,5 @@
 /**
- * Page text search, findings of the test reports on 4.0.0-beta.9 (GPT 11, 12, 16; FR-060–FR-063):
+ * Page text search, findings of a test report (11, 12, 16; FR-060–FR-063):
  * the index follows resources and pending changes, words that text controls split are found and
  * marked, and every page with hits can be reached however many there are.
  */

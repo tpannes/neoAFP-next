@@ -151,7 +151,7 @@ function solid(word, { dx = 0, dy = 0, flat = 150, upright = 150 } = {}) {
   }));
 }
 
-test('a longer word is left alone also when a letter has another width (GPT 4.0.0-beta.9, 07)', () => {
+test('a longer word is left alone also when a letter has another width (test report, finding 07)', () => {
   const place = { dx: 2000, dy: 2000 };
   assert.deepEqual(found(solid('TEST', place)), range(0, 13));
   for (const flat of [145, 100, 60]) {
@@ -173,7 +173,7 @@ test('lines of another width beside the word are no letters', () => {
   assert.deepEqual(found([...word, ...solid('E', { dx: 2000 + 4 * 800, dy: 3500, flat: 145, upright: 145 })]), range(0, 13), 'a letter in another line');
 });
 
-test('a second word with several widths is found beside a first one with one width (Gemini 4.0.0-beta.9, F-07)', () => {
+test('a second word with several widths is found beside a first one with one width (test report, finding F-07)', () => {
   const one = solid('TEST', { dx: 1000, dy: 1000, flat: 160, upright: 160 });
   const mixed = solid('TEST', { dx: 5000, dy: 8000, flat: 120, upright: 200 });
   assert.deepEqual(found(mixed), range(0, 13));
