@@ -25,6 +25,7 @@
  * Events: `formdefchange`, `openlog`.
  */
 
+import { OBJECT_NODE_KINDS } from '../../lib/modca/document-model.js';
 import { t, onLanguageChange, applyTranslations } from '../i18n/i18n.js';
 import { enableTabKeys, markSelectedTab } from './tablist.js';
 import { fileSizeText } from '../render/resource-thumbs.js';
@@ -407,7 +408,7 @@ export class DetailsPanel extends HTMLElement {
       listSection('details.fonts', p.fonts),
       listSection('details.overlays', p.includedOverlays.map((o) => o.name)),
       listSection('details.segments', p.includedSegments.map((s) => s.name)),
-      listSection('details.objects', Object.entries(counts).map(([kind, n]) => `${t(`node.${kind}`)}: ${n}`)),
+      listSection('details.objects', Object.entries(counts).map(([kind, n]) => `${t(`node.${OBJECT_NODE_KINDS[kind]}`)}: ${n}`)),
     ];
     if (p.missingResources.length) {
       const missing = listSection('details.missing', p.missingResources.map((m) => `${m.name} (${t(`resource.type.${m.type}`)})`));

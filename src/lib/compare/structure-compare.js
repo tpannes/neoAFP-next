@@ -849,13 +849,31 @@ async function controlValue({ type, data, textAt }) {
 }
 
 /**
- * Decodes text whose font is not looked at: UTF-16BE if every other byte is zero (Latin text in a
- * TrueType font), else the code page under which it reads best.
+ * Tells whether bytes read as UTF-16BE: at least one character below U+0100 (its first byte is
+ * zero, which text of a single-byte code page never contains), and all others assigned characters
+ * up to the symbols below U+2200, such as "€", dashes, quotation marks, Greek and Cyrillic. Higher
+ * ones do not count, because two EBCDIC letters read as one of them.
+ * @param {Uint8Array} bytes Text.
+ * @returns {boolean} True for UTF-16BE.
+ */
+function isUtf16Text(bytes) {
+  if (!bytes.length || bytes.length % 2) return false;
+  let low = false;
+  for (let i = 0; i < bytes.length; i += 2) {
+    if (!bytes[i]) low = true;
+    else if (bytes[i] > 0x21 || !/[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}]/u.test(String.fromCharCode((bytes[i] << 8) | bytes[i + 1]))) return false;
+  }
+  return low;
+}
+
+/**
+ * Decodes text whose font is not looked at: UTF-16BE if it reads as such (text in a TrueType font),
+ * else the code page under which it reads best.
  * @param {Uint8Array} bytes Text.
  * @returns {Promise<string>} Text.
  */
 async function readable(bytes) {
-  if (bytes.length >= 2 && bytes.length % 2 === 0 && bytes.every((v, i) => i % 2 === 1 || v === 0)) return decodePrintable('utf-16be', bytes);
+  if (isUtf16Text(bytes)) return decodePrintable('utf-16be', bytes);
   for (const id of ['ebcdic-273', 'windows-1252', 'utf-8']) await loadCodePage(id);
   return decodePrintable(detectNopCodePage(bytes), bytes);
 }

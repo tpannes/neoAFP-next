@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ROOT } from '../conformance/fixtures.js';
+import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
+import { OBJECT_NODE_KINDS } from '../../src/lib/modca/document-model.js';
+import { bytes, documentOf, ebcdic, field, group, page, uint } from '../helpers/afp-builder.js';
 
 const DIR = join(ROOT, 'src/viewer/locales');
 
@@ -59,4 +62,14 @@ test('German and Dutch address the reader in one form each: "du" and "u"', async
   const found = async (name, pattern) => Object.entries((await json(name)).messages).filter(([, text]) => pattern.test(text)).map(([key]) => key);
   assert.deepEqual(await found('de.json', formal), []);
   assert.deepEqual(await found('nl.json', informal), []);
+});
+
+test('every kind of object on a page has a name (Details panel, tab "Page")', async () => {
+  const include = (type) => field('D3AFC3', bytes(ebcdic('OBJ00001', 8), 0, type, uint(0, 3), uint(0, 3), uint(0, 2), uint(0x2d00, 2), uint(0, 3), uint(0, 3), 1));
+  const objects = ['D3A89B', 'D3A8FB', 'D3A87B', 'D3A8BB', 'D3A8EB', 'D3A892'].map((id, i) => group(id, `OBJ${i}`));
+  const ws = createWorkspace();
+  const [file] = await ws.addFiles([createBufferSource(documentOf('DOC', page('PAGE0001', ...objects, include(0x5f), include(0x92))), 'a.afp')], 'file');
+  const kinds = (await ws.getPageInfo(file.id, 1)).objects.map((o) => o.kind);
+  assert.deepEqual([...new Set(kinds)].sort(), Object.keys(OBJECT_NODE_KINDS).sort());
+  for (const kind of kinds) assert.ok(en.messages[`node.${OBJECT_NODE_KINDS[kind]}`], `no name for ${kind}`);
 });

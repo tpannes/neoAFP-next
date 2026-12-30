@@ -122,3 +122,49 @@ test('exact: every step of a color counts, with a tolerance pale noise does not 
     }
   }
 });
+
+test('pixels the browser changes against fingerprinting are no difference, a real change is', () => {
+  // Like Brave: the lowest bit of some channels is flipped, elsewhere on each page.
+  const noisy = (page, seed) => {
+    for (let i = seed; i < page.pixels.length; i += 1777) if (i % 4 !== 3) page.pixels[i] ^= 1;
+    return page;
+  };
+  const a = noisy(draw(MARKS), 5);
+  assert.ok(compareImages(a, noisy(draw(MARKS), 90)).changed > 50, 'without the measured noise');
+  assert.deepEqual(compareImages(a, noisy(draw(MARKS), 90), { noise: 2 }), { width: W, height: H, identical: true, changed: 0, boxes: [] });
+  const changed = noisy(draw([...MARKS, [100, 160, 10, 10, [252, 255, 255]]]), 90);
+  const r = compareImages(a, changed, { noise: 2 });
+  assert.deepEqual([r.identical, r.changed >= 98 && r.changed <= 100, r.boxes.length], [false, true, 1]);
+});
+
+test('the noise of the browser is measured once; made-up pixels are refused', async (t) => {
+  // A canvas that only knows filled rectangles and gives its pixels back through `change`.
+  const canvasClass = (change) => class {
+    width = 1;
+    height = 1;
+    getContext() {
+      const fills = [];
+      return {
+        fillStyle: '',
+        fillRect(x, y, w, h) { fills.push([x, y, w, h, this.fillStyle.match(/\d+/g).map(Number)]); },
+        getImageData(x0, y0, width, height) {
+          const data = new Uint8ClampedArray(width * height * 4).fill(255);
+          for (const [x, y, w, h, color] of fills) for (let r = y; r < y + h; r++) for (let c = x; c < x + w; c++) data.set(color, (r * width + c) * 4);
+          return { width, height, data: change(data) };
+        },
+      };
+    }
+  };
+  const load = (change, name) => {
+    globalThis.OffscreenCanvas = canvasClass(change);
+    return import(`../../src/viewer/compare/page-raster.js?${name}`);
+  };
+  t.after(() => { delete globalThis.OffscreenCanvas; });
+  const page = { widthUnits: 1440, heightUnits: 1440, items: [] };
+  const renderer = { draw: async () => {} };
+  assert.equal((await load((d) => d, 'plain')).readbackNoise(), 0);
+  const brave = await load((d) => { d[4 * 1000] ^= 1; return d; }, 'brave');
+  assert.equal(brave.readbackNoise(), 2);
+  assert.equal((await brave.rasterPage(renderer, page, 150)).width, 1);
+  await assert.rejects((await load((d) => d.map((_, i) => (i * 97) % 256), 'made-up')).rasterPage(renderer, page, 150), /does not let/);
+});

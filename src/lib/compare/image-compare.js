@@ -11,6 +11,9 @@
  * the pixel grid), and a pixel may miss the values found by half of the contrast around it. A
  * mark that is missing on one page differs by its whole contrast, so pale marks are found too.
  *
+ * Some browsers change the pixels a page reads back a little, against fingerprinting (Brave, and
+ * Firefox and Safari in private windows). What they add (`noise`) is no difference.
+ *
  * Boxes and overlay are taken over from neoPCL (same author and license).
  */
 
@@ -43,15 +46,16 @@ export function toleranceRadius(mm) {
  * Compares two drawn pages.
  * @param {Image|null} a Left page, or null when there is none (white).
  * @param {Image|null} b Right page, or null.
- * @param {{radius?: number, overlay?: boolean, skip?: {x0: number, y0: number, x1: number, y1: number}[]}} [o]
- *   Largest shift in pixels that is no change; whether to draw the overlay image too; pixel
- *   rectangles that do not count (x1 and y1 excluded).
+ * @param {{radius?: number, overlay?: boolean, noise?: number, skip?: {x0: number, y0: number, x1: number, y1: number}[]}} [o]
+ *   Largest shift in pixels that is no change; whether to draw the overlay image too; steps of a
+ *   color channel by which the browser itself can make two equal pixels differ; pixel rectangles
+ *   that do not count (x1 and y1 excluded).
  * @returns {{width: number, height: number, identical: boolean, changed: number,
  *   boxes: {x: number, y: number, w: number, h: number}[], overlay?: Uint8ClampedArray}} Frame
- *   size, whether not a single pixel differs (`skip` does not matter here), number of pixels that count as changed, changed
+ *   size, whether not a single pixel differs by more than the noise (`skip` does not matter here), number of pixels that count as changed, changed
  *   areas (fractions of the frame) and the overlay.
  */
-export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } = {}) {
+export function compareImages(a, b, { radius = 0, overlay = false, noise = 0, skip = [] } = {}) {
   const width = Math.max(a?.width ?? 0, b?.width ?? 0, 1);
   const height = Math.max(a?.height ?? 0, b?.height ?? 0, 1);
   const pa = framed(a, width, height);
@@ -64,13 +68,14 @@ export function compareImages(a, b, { radius = 0, overlay = false, skip = [] } =
   let y1 = -1;
   let changed = 0;
   let identical = true;
-  const limit = radius > 0 ? TOLERANCE : 0;
+  const limit = Math.max(noise, radius > 0 ? TOLERANCE : 0);
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i++) {
       const p = i * 4;
       if (pa[p] === pb[p] && pa[p + 1] === pb[p + 1] && pa[p + 2] === pb[p + 2]) continue;
-      identical = false;
-      if (Math.abs(pa[p] - pb[p]) <= limit && Math.abs(pa[p + 1] - pb[p + 1]) <= limit && Math.abs(pa[p + 2] - pb[p + 2]) <= limit) continue;
+      const step = Math.max(Math.abs(pa[p] - pb[p]), Math.abs(pa[p + 1] - pb[p + 1]), Math.abs(pa[p + 2] - pb[p + 2]));
+      if (step > noise) identical = false;
+      if (step <= limit) continue;
       mask[i] = 1;
       changed++;
       if (x < x0) x0 = x;
