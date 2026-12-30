@@ -1,5 +1,5 @@
 /**
- * Editor and metadata findings of the review of 4.0.0-beta.9 (GPT 01, 05, 08, 09, 14, 15): fields
+ * Editor and metadata findings of a test report (01, 05, 08, 09, 14, 15): fields
  * split into segments are read as one when the use of resources, Include Pages and links is
  * checked; resource names are compared as the lookup does; AFP tagging is rewritten where its
  * reader finds it; XML that is not well formed and bytes that are not UTF-8 are not accepted.

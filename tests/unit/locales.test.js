@@ -50,3 +50,13 @@ for (const tag of index.languages) {
     }
   });
 }
+
+test('German and Dutch address the reader in one form each: "du" and "u"', async () => {
+  // In German a capital "Sie" or "Ihr" within a sentence is always the formal address; at the start
+  // of a sentence or after a colon it can be the pronoun of a thing ("die Kopie … Sie würde").
+  const formal = /(?<![.:!?] |^)\b(Sie|Ihr(e[nmrs]?)?|Ihnen)\b|(?<=^|[.:!?] )Sie (dürfen|können|müssen|sollten)\b/;
+  const informal = /\b(je|jij|jou|jouw)\b/;
+  const found = async (name, pattern) => Object.entries((await json(name)).messages).filter(([, text]) => pattern.test(text)).map(([key]) => key);
+  assert.deepEqual(await found('de.json', formal), []);
+  assert.deepEqual(await found('nl.json', informal), []);
+});

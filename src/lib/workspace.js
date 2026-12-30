@@ -2984,7 +2984,6 @@ export class Workspace {
     if (first > 0) documents.unshift(...documents.splice(first, 1));
     for (const file of documents) {
       if (this.searchLimited) break;
-      const pages = file.index.pages.length;
       while (!this.#indexed(file) && !this.searchLimited && Date.now() - start < budget) {
         // Pages that changes altered first: they could be found before.
         const stale = this.#staleSearchPages(file);

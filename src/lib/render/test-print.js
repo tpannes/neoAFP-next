@@ -376,7 +376,7 @@ function wordItems(list, all) {
     const beside = (l) => inLine(l) && [first.b.minX - l.b.maxX, l.b.minX - word.at(-1).b.maxX].some((d) => d >= -0.1 * first.h && d <= near);
     if (fit.some(beside)) continue;
     // Drawn with another, but similar width it counts as a letter unless it is a plain box (a table
-    // cell; GPT 4.0.0-beta.9, 07).
+    // cell; test report, finding 07).
     if (all.length > list.length) {
       const own = new Set(word.flatMap((l) => l.g));
       const widths = [...own].map((s) => s.hw).sort((p, q) => p - q);

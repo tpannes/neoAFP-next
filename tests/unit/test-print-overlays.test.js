@@ -32,7 +32,7 @@ test('an overlay of a Page Modification Control', async () => {
   assert.equal(items.filter((i) => i.pmcOverlay && i.testPrint).length, WORD.length);
 });
 
-test('a medium overlay (Gemini 4.0.0-beta.9, F-08)', async () => {
+test('a medium overlay (test report, finding F-08)', async () => {
   const units = bytes(0, 0, uint(14400, 2), uint(14400, 2));
   const environment = environmentGroup(11906, 16838, mapCodedFont());
   const overlay = resource('O1TEST', 0xfc, group(ID.BMO, 'O1TEST', environment, field(ID.BPT), word, field(ID.EPT)));
