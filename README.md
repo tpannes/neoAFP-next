@@ -85,17 +85,18 @@ How much code was written, how many tokens it took and what it cost up to versio
   - *Index values:* change, delete or add TLEs in the TLE browser, for single page groups or
     thousands at once, also with a plain-text search and replace with preview.
   - *Comments:* change, delete or add NOPs in the NOP browser.
-  - *Pages and documents:* tick pages in the thumbnails or use the document list in the
-    Details panel to remove them; resources only they used can be left out of the copy.
-  - *Page content:* the Content tab of the Details panel lists what prints on the page; delete
+  - *Pages and documents:* tick pages in the thumbnails, or open *Documents and pages* in the
+    edit bar to remove whole documents and page ranges; resources only they used can be left out
+    of the copy.
+  - *Page content:* open *Page content* in the edit bar to see what prints on the page; delete
     an element, or deactivate it, which turns its fields into NOPs of the same length.
   - *Text on the page:* double-click text to correct it in place. The new text keeps its
     position, font and color; characters the font lacks are refused, and overlapping other text
     or leaving the page is pointed out.
 
-  A document index in the file is adjusted to the copy. Before saving, neoAFP lists the
-  references it cannot adjust: AFP Tagging pointers, links to removed or deleted elements, and
-  an index kept in a separate file.
+  A document index in the file and the pointers of AFP Tagging are adjusted to the copy. Before
+  saving, neoAFP lists the references it cannot adjust, such as links and tagging pointers to
+  removed or deleted elements, and an index kept in a separate file.
 - **Compare two AFP files.** AFP Compare pairs the pages of two open files by their content, so
   that an added or missing page does not shift all the others, and compares them in the
   background while you already look at the results.
