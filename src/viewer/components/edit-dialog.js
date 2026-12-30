@@ -166,6 +166,8 @@ export function formDialog(spec) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       ok.disabled = true;
+      // The message of the last try does not stand beside the progress of this one.
+      if (out.classList.contains('error')) out.textContent = '';
       out.classList.remove('error');
       out.setAttribute('role', 'status');
       try {

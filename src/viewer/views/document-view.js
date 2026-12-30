@@ -1,7 +1,7 @@
 /**
  * Page viewer, the middle of the AFP-Viewer (user story 1, FR-015–FR-018, FR-098, FR-099): a
  * toolbar with page navigation, zoom, the simplex switch, the test print switch, the page text
- * search and the export of the current page (PNG, TIFF, text); and the pages in one continuous scroll area (FR-017): page after page (simplex) or
+ * search and the export of pages (PDF) and of the current page (PNG, TIFF, text); and the pages in one continuous scroll area (FR-017): page after page (simplex) or
  * sheet after sheet with front and back as the medium maps define (default). The current page is
  * the one in the middle of the window; navigation scrolls to a page instead of replacing it.
  * While no AFP file is open, the welcome panel takes the place of the pages.
@@ -40,6 +40,7 @@ import { CanvasRenderer } from '../render/canvas-renderer.js';
 import '../render/image-renderer.js';
 import '../render/pdf-bridge.js';
 import { saveBlob, downloadPng } from '../download.js';
+import { openPdfDialog } from '../components/pdf-dialog.js';
 import { encodeTiff } from '../../lib/export/tiff.js';
 import { t, currentLanguage } from '../i18n/i18n.js';
 import { iconButton } from '../icons.js';
@@ -122,6 +123,7 @@ export class DocumentView extends HTMLElement {
     this.search.addEventListener('clear', () => this.scroller.setSearch(null));
     this.exportMenu = document.createElement('menu-button');
     this.exportMenu.setup('download', 'export.label', [
+      { labelKey: 'export.pdf', run: () => this.#exportPdf() },
       { labelKey: 'export.png', run: () => this.#export('png') },
       { labelKey: 'export.tiff', run: () => this.#export('tiff') },
       { labelKey: 'export.text', run: () => this.#export('text') },
@@ -550,6 +552,19 @@ export class DocumentView extends HTMLElement {
   #endMarking() {
     this.scroller.clearMarkedFields();
     if (this.scroller.inspecting) this.setInspecting(false);
+  }
+
+  /**
+   * Exports pages as PDF: opens the dialog and tells in the status bar what came out.
+   * @returns {Promise<void>} Resolves when saved or cancelled.
+   */
+  async #exportPdf() {
+    if (!this.documentId) return;
+    const text = await openPdfDialog({
+      client: this.client, documentId: this.documentId, name: this.documentName, page: this.page,
+      pageCount: this.pageCount, hideTestPrint: this.renderer.hideTestPrint,
+    });
+    if (text) this.app?.setStatus?.(text);
   }
 
   /**

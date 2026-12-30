@@ -11,7 +11,7 @@ never leave your device — there is no server component, no upload and no reque
 
 **Open neoAFP in your browser: [neoafp.com](https://neoafp.com)**
 
-![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](docs/screenshots/neoAFP%20Startscreen.jpeg)
+![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](docs/screenshots/startscreen.jpg)
 
 ## How neoAFP was built
 
@@ -85,17 +85,30 @@ How much code was written, how many tokens it took and what it cost up to versio
   - *Index values:* change, delete or add TLEs in the TLE browser, for single page groups or
     thousands at once, also with a plain-text search and replace with preview.
   - *Comments:* change, delete or add NOPs in the NOP browser.
-  - *Pages and documents:* tick pages in the thumbnails or use the document list in the
-    Details panel to remove them; resources only they used can be left out of the copy.
-  - *Page content:* the Content tab of the Details panel lists what prints on the page; delete
+  - *Pages and documents:* tick pages in the thumbnails, or open *Documents and pages* in the
+    edit bar to remove whole documents and page ranges; resources only they used can be left out
+    of the copy.
+  - *Page content:* open *Page content* in the edit bar to see what prints on the page; delete
     an element, or deactivate it, which turns its fields into NOPs of the same length.
   - *Text on the page:* double-click text to correct it in place. The new text keeps its
     position, font and color; characters the font lacks are refused, and overlapping other text
     or leaving the page is pointed out.
 
-  A document index in the file is adjusted to the copy. Before saving, neoAFP lists the
-  references it cannot adjust: AFP Tagging pointers, links to removed or deleted elements, and
-  an index kept in a separate file.
+  A document index in the file and the pointers of AFP Tagging are adjusted to the copy. Before
+  saving, neoAFP lists the references it cannot adjust, such as links and tagging pointers to
+  removed or deleted elements, and an index kept in a separate file.
+- **Compare two AFP files.** AFP Compare pairs the pages of two open files by their content, so
+  that an added or missing page does not shift all the others, and compares them in the
+  background while you already look at the results.
+  - *Pages:* side by side or laid over each other, with the differences marked and the changed
+    words listed. A slider sets the shift that is no difference, from exact to 2 mm.
+  - *Areas left out:* draw rectangles over print dates or page counters; their content does not
+    count, on all pages, only on the first or only on the following pages of a document. Areas
+    are kept in named templates in your browser.
+  - *Structure:* added, removed and changed structured fields, with both values of every changed
+    parameter, triplet and text control sequence; one click opens the field in the structure view.
+  - *Report:* save the result as HTML, with images of the differing pages if you like, or as
+    Markdown.
 - **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
   EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
   (headings, paragraphs, tables, figures with their alternate text), with each tagged element
@@ -105,8 +118,9 @@ How much code was written, how many tokens it took and what it cost up to versio
   content, size, resolution, font or encoding, look at character sets and code page tables, see
   each medium map of a form definition as a diagram, and download any resource with its exact
   original bytes, a preview as PNG or TIFF, or the whole list as CSV.
-- **Take pages with you.** Save the current page as a PNG or TIFF image, or as plain text in
-  reading order.
+- **Take pages with you.** Export the whole file or a page range as PDF, with searchable text,
+  embedded fonts and sharp graphics, on request as PDF/A-2b for archiving. Or save the current
+  page as a PNG or TIFF image, or as plain text in reading order.
 - **Use it in your language.** The interface speaks English, German, French, Spanish, Italian,
   Dutch, Simplified Chinese and Japanese, follows your browser's language, and has a light and
   a dark theme; the settings menu changes both.

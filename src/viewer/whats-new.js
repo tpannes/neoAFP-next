@@ -13,6 +13,7 @@
 export const RELEASE_NOTES = {
   2: ['tleEditor', 'installApp', 'columnWidths', 'mmGrid', 'thumbZoom', 'structureSearch'],
   3: ['textSelection', 'settingsMenu', 'openCopy', 'nopEditing', 'removePages', 'contentEditing', 'textEditing'],
+  4: ['compareFiles', 'compareAccuracy', 'compareAreas', 'compareStructure', 'compareReport', 'pdfExport'],
 };
 
 /** The main features of version 1, only listed in the release notes. */

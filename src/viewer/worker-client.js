@@ -61,14 +61,15 @@ export class WorkerClient {
 
   /**
    * Sends a request with options.
-   * @param {{method: string, args?: any[], priority?: 'high'|'normal'|'low'}} request Request.
+   * @param {{method: string, args?: any[], priority?: 'high'|'normal'|'low', transfer?: Transferable[]}} request
+   *   Request; `transfer`: buffers in the arguments that are handed over instead of copied.
    * @returns {Promise<any> & {requestId: number}} The result; `requestId` can be passed to cancel().
    */
-  request({ method, args = [], priority = 'normal' }) {
+  request({ method, args = [], priority = 'normal', transfer = [] }) {
     const id = this.nextId++;
     const promise = new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ id, method, args, priority });
+      this.worker.postMessage({ id, method, args, priority }, transfer);
     });
     promise.requestId = id;
     return promise;

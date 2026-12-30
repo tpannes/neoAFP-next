@@ -144,7 +144,7 @@ export class EditBar extends HTMLElement {
   render() {
     const { count, redoCount } = this.state;
     const target = this.#target();
-    this.hidden = !this.on || !this.fileId || this.app.activeScreen === 'resources';
+    this.hidden = !this.on || !this.fileId || this.app.activeScreen !== 'viewer';
     this.classList.toggle('blocked', Boolean(this.other));
     this.label.textContent = this.other ? t('edit.otherFile', { name: this.other.name, count: this.other.count })
       : t('edit.editing', { name: this.fileName });

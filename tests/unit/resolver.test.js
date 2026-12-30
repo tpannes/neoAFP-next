@@ -88,7 +88,7 @@ test('a resource file is found by its file name, and by a different internal nam
   assert.ok(await ws.catalog.lookup('fontCharacterSet', 'C0OTHER1'), 'internal name still found');
 });
 
-test('one damaged resource does not keep the others from being listed', async () => {
+test('one damaged resource does not keep the others from being listed (check of 4.0.0-beta.8)', async () => {
   const cut = resource('C0BROKEN', 0x40, group(ID.BFN, 'C0BROKEN', field('D3A789', [0x01])));
   const image = resource('S1BROKEN', 0xfb, group(ID.BPS, 'S1BROKEN', group(ID.BIM, 'IMAGE001', field('D3EEFB', [0x70, 0x00, 0x91, 0x01, 0xff, 0x95, 0x00]))));
   const ws = createWorkspace({});

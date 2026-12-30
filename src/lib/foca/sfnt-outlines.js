@@ -10,6 +10,7 @@
  */
 
 import { fontOffsets, tableDirectory } from './opentype.js';
+import { STANDARD_ENCODING } from './type1.js';
 
 /**
  * Reads an unsigned 16-bit big-endian number.
@@ -298,14 +299,73 @@ function cffReader(d, cff) {
   return (gid) => (charStrings[gid] ? type2(charStrings[gid], subrsFor(gid), gsubrs) : null);
 }
 
+/** Names of the standard strings after those of StandardEncoding, from 150 on (#5176, appendix A). */
+const MORE_STRINGS = ('onesuperior logicalnot mu trademark Eth onehalf plusminus Thorn onequarter divide brokenbar degree thorn threequarters '
+  + 'twosuperior registered minus eth multiply threesuperior copyright Aacute Acircumflex Adieresis Agrave Aring Atilde Ccedilla Eacute '
+  + 'Ecircumflex Edieresis Egrave Iacute Icircumflex Idieresis Igrave Ntilde Oacute Ocircumflex Odieresis Ograve Otilde Scaron Uacute '
+  + 'Ucircumflex Udieresis Ugrave Yacute Ydieresis Zcaron aacute acircumflex adieresis agrave aring atilde ccedilla eacute ecircumflex '
+  + 'edieresis egrave iacute icircumflex idieresis igrave ntilde oacute ocircumflex odieresis ograve otilde scaron uacute ucircumflex '
+  + 'udieresis ugrave yacute ydieresis zcaron').split(' ');
+
+/** Number of standard strings; higher string numbers are in the font. */
+const STANDARD_STRINGS = 391;
+
+/**
+ * Reads a bare CFF font whose glyphs have names (not CID-keyed), such as the Foxit fonts of pdf.js.
+ * @param {Uint8Array} d CFF data.
+ * @returns {{unitsPerEm: number, glyphs: Map<string, number>, outline: (gid: number) =>
+ *   {path: Array<Array<string|number>>, advance: number}|null}|null} Glyph numbers by name and the outlines, or
+ *   null if it is not such a font.
+ */
+export function cffFont(d) {
+  if (d[0] !== 1 || d.length < 8) return null;
+  const topIdx = cffIndex(d, cffIndex(d, d[2]).end);
+  const strings = cffIndex(d, topIdx.end);
+  const gsubrs = cffIndex(d, strings.end).items;
+  const top = cffDict(topIdx.items[0] ?? new Uint8Array(0));
+  if (!top.has(17) || top.has(1230)) return null;
+  const charStrings = cffIndex(d, top.get(17)[0]).items;
+  const [size, off] = top.get(18) ?? [0, 0];
+  const priv = cffDict(d.subarray(off, off + size));
+  const subrs = priv.has(19) ? cffIndex(d, off + priv.get(19)[0]).items : [];
+
+  const standard = [null, ...Object.values(STANDARD_ENCODING), ...MORE_STRINGS];
+  const nameOf = (sid) => (sid < STANDARD_STRINGS ? standard[sid] : String.fromCharCode(...(strings.items[sid - STANDARD_STRINGS] ?? [])));
+  const glyphs = new Map();
+  const charset = top.get(15)?.[0] ?? 0;
+  if (charset <= 2) {
+    // Predefined: ISOAdobe has the standard strings in their order.
+    if (charset === 0) for (let gid = 1; gid < charStrings.length; gid++) if (nameOf(gid)) glyphs.set(nameOf(gid), gid);
+  } else {
+    const format = d[charset];
+    for (let gid = 1, at = charset + 1; gid < charStrings.length && at + 1 < d.length;) {
+      const first = u16(d, at);
+      const left = format === 0 ? 0 : format === 1 ? d[at + 2] : u16(d, at + 2);
+      for (let i = 0; i <= left && gid < charStrings.length; i++, gid++) if (nameOf(first + i)) glyphs.set(nameOf(first + i), gid);
+      at += 2 + format;
+    }
+  }
+  return {
+    unitsPerEm: Math.round(1 / (top.get(1207)?.[0] || 0.001)),
+    glyphs,
+    outline: (gid) => {
+      if (!charStrings[gid]) return null;
+      const metrics = {};
+      const path = type2(charStrings[gid], subrs, gsubrs, metrics);
+      return { path, advance: metrics.width === undefined ? priv.get(20)?.[0] ?? 0 : (priv.get(21)?.[0] ?? 0) + metrics.width };
+    },
+  };
+}
+
 /**
  * Runs a Type 2 charstring.
  * @param {Uint8Array} code Charstring.
  * @param {Uint8Array[]} subrs Local subroutines.
  * @param {Uint8Array[]} gsubrs Global subroutines.
+ * @param {{width?: number}} [metrics] Gets the width that the charstring gives, relative to nominalWidthX.
  * @returns {Array<Array<string|number>>} Path.
  */
-function type2(code, subrs, gsubrs) {
+function type2(code, subrs, gsubrs, metrics = {}) {
   const path = [];
   const stack = [];
   let x = 0;
@@ -327,7 +387,7 @@ function type2(code, subrs, gsubrs) {
   };
   // The first stack-clearing operator may carry the advance width first (an extra operand).
   const width = (expectEven) => {
-    if (!widthDone) { widthDone = true; if ((stack.length % 2 === 1) === expectEven) stack.shift(); }
+    if (!widthDone) { widthDone = true; if (stack.length && (stack.length % 2 === 1) === expectEven) metrics.width = stack.shift(); }
   };
   let depth = 0;
   const run = (cs) => {

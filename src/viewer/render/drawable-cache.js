@@ -1,7 +1,7 @@
 /**
- * Keeps drawn or decoded images for the next use, up to a number of pixels. Without a limit,
- * paging through a file with a scan on each page would fill the memory (an A4 page at 300 dpi
- * takes 35 MB).
+ * Keeps drawn or decoded images for the next use, up to a number of pixels. The comparison goes
+ * through every page of two files: without a limit, files with a scan on each page would fill the
+ * memory (an A4 page at 300 dpi takes 35 MB).
  */
 
 /** Pixels kept at most: 400 MB at four bytes each. */

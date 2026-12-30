@@ -23,6 +23,11 @@ import { readFormDefinition } from './formdef/formdef.js';
 import { isSystemFile } from './io/system-files.js';
 import { createBlobSource } from './io/byte-source.js';
 import { buildSheetModel, printInfoOf } from './formdef/sheets.js';
+import { pageWords } from './compare/text-compare.js';
+import { wordsOutside } from './compare/areas.js';
+import { testPrintMarks } from './compare/test-print-structure.js';
+import { compareStructureStep } from './compare/structure-compare.js';
+import { wordSignature } from './compare/page-match.js';
 import { pageOverflow, placementOverflow } from './render/content-bounds.js';
 import { placeItem } from './render/transform.js';
 import { decodeIncludePage } from './render/include-page.js';
@@ -39,7 +44,7 @@ import './bcoca/bcoca.js';
 import { containerPixels, readContainer, BEGIN_OBJECT_CONTAINER } from './objcontainer/object-container.js';
 import { fieldData, childRows } from './modca/access.js';
 import { isContinuation } from './meta/owner.js';
-import { decodePGD } from './modca/structures.js';
+import { decodePGD, decodeInclude } from './modca/structures.js';
 import { getTree as treeOf, treePath } from './modca/tree.js';
 import { locate as locateField } from './modca/locate.js';
 import { getFields as fieldsOf, findFieldAtOffset as fieldAtOffset, getField as fieldOf } from './modca/fields.js';
@@ -110,6 +115,12 @@ function touchedTleRows(session, table) {
 const BDT_ID = 0xd3a8a8;
 const BNG_ID = 0xd3a8ad;
 const TLE_ID = 0xd3a090;
+const BEGIN_PAGE = 0xd3a8af;
+const BEGIN_OVERLAY = 0xd3a8df;
+const BEGIN_PAGE_SEGMENT = 0xd3a85f;
+const INCLUDE_PAGE_SEGMENT = 0xd3af5f;
+/** Include Page Segment fields looked at to find the first page that includes a segment. */
+const MAX_INCLUDES = 5000;
 
 /**
  * Counts the fields with an identifier.
@@ -140,6 +151,18 @@ function countIds(index, id) {
  * @property {number|null} truncatedAt Offset where reading stopped early.
  * @property {object[]} fontNames TrueType/OpenType font names (filled in user story 1).
  */
+
+/**
+ * Describes a JPEG 2000 image for a PDF.
+ * @param {Uint8Array} data JPEG 2000 data.
+ * @param {string} objectRef Reference, for the message.
+ * @returns {{data: Uint8Array, width: number, height: number, filter: 'JPXDecode'}} Image.
+ */
+function jpeg2000Image(data, objectRef) {
+  const hdr = jpeg2000Header(data);
+  if (!hdr) throw new RangeError(`JPEG 2000 image could not be read: ${objectRef}`);
+  return { data, width: hdr.width, height: hdr.height, filter: 'JPXDecode' };
+}
 
 /**
  * Creates an empty workspace.
@@ -390,12 +413,13 @@ export class Workspace {
 
   /**
    * Lists the AFP documents among the open files.
-   * @returns {{id: string, name: string, path: string, pageCount: number, documentCount: number}[]}
-   *   AFP files with their number of pages and of documents (Begin Document fields).
+   * @returns {{id: string, name: string, path: string, pageCount: number, documentCount: number, truncatedAt: number|null}[]}
+   *   AFP files with their number of pages and of documents (Begin Document fields), and the byte
+   *   at which reading stopped early.
    */
   listDocuments() {
     return [...this.files.values()].filter((f) => f.kind === 'document')
-      .map((f) => ({ id: f.id, name: f.name, path: f.path, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID) }));
+      .map((f) => ({ id: f.id, name: f.name, path: f.path, size: f.byteSource.size, pageCount: f.pageCount, documentCount: countIds(f.index, BDT_ID), truncatedAt: f.truncatedAt }));
   }
 
   /**
@@ -679,24 +703,43 @@ export class Workspace {
    * and CID-keyed fonts.
    * @param {string} fontRef Font reference from a glyph run.
    * @param {(string|number)[]} ids Glyph ids (GCGIDs, glyph names or CIDs).
-   * @returns {{resolution?: number|null, unitsPerEm?: number, glyphs: object[]}} Bitmaps in pels, or
-   *   outlines (path commands, y up) in font units.
+   * @returns {{resolution?: number|null, unitsPerEm?: number, design?: string, glyphs: object[]}} Bitmaps
+   *   in pels, or outlines (path commands, y up) in font units, with their advances; `design` is the same
+   *   for fonts with the same shapes, whatever their size (PDF export).
    */
   getGlyphs(fontRef, ids) {
     const handle = this.fontHandles.get(fontRef);
     if (!handle) throw new RangeError(`unknown font: ${fontRef}`);
+    const design = this.#designOf(handle, fontRef);
     if (handle.kind === 'outline') {
       handle.reader ??= outlineReader(handle.fcs);
-      if (!handle.reader) return { unitsPerEm: 1000, glyphs: [] };
+      if (!handle.reader) return { unitsPerEm: 1000, design, glyphs: [] };
       const glyphs = [];
       for (const id of ids) {
         const o = handle.reader.outline(id);
-        if (o) glyphs.push({ id, path: o.path });
+        if (!o) continue;
+        // Glyph runs of TrueType fonts: the outline brings no advance, the font handle knows it.
+        const advance = o.advance ?? (handle.widthOf ? (handle.widthOf(id) * handle.reader.unitsPerEm) / handle.descriptor.size : 0);
+        glyphs.push({ id, path: o.path, advance });
       }
-      return { unitsPerEm: handle.reader.unitsPerEm, glyphs };
+      return { unitsPerEm: handle.reader.unitsPerEm, design, glyphs };
     }
     if (handle.kind !== 'raster') return { resolution: null, glyphs: [] };
-    return { resolution: handle.fcs.unitsPerInch, glyphs: rasterGlyphs(handle, ids) };
+    return { resolution: handle.fcs.unitsPerInch, design, glyphs: rasterGlyphs(handle, ids) };
+  }
+
+  /**
+   * Key of the shapes of an AFP font: the same for all sizes of one character set and rotation. Fonts
+   * put together from several character sets, and glyph runs of TrueType fonts, stand for themselves.
+   * @param {object} handle Font handle.
+   * @param {string} fontRef Its reference.
+   * @returns {string} Key.
+   */
+  #designOf(handle, fontRef) {
+    if (!handle.fcs || handle.descriptor.sections) return fontRef;
+    this.fontDesigns ??= new WeakMap();
+    if (!this.fontDesigns.has(handle.fcs)) this.fontDesigns.set(handle.fcs, fontRef);
+    return `${this.fontDesigns.get(handle.fcs)} ${handle.descriptor.charRotation ?? 0}`;
   }
 
   /**
@@ -1077,6 +1120,106 @@ export class Workspace {
   }
 
   /**
+   * Returns what the comparison of two files needs of a page (specs/003-afp-compare): how it
+   * looks and its words.
+   * @param {string} documentId Document file id.
+   * @param {number} pageNumber Page number starting at 1.
+   * @returns {Promise<{model: object, words: import('./compare/text-compare.js').Word[]}>} Render
+   *   model and words in reading order.
+   */
+  async getComparePage(documentId, pageNumber) {
+    const model = await this.getRenderModel(documentId, pageNumber);
+    return { model, words: pageWords(model) };
+  }
+
+  /**
+   * Returns the signature by which the comparison pairs pages with text (FR-010).
+   * @param {string} documentId Document file id.
+   * @param {number} pageNumber Page number starting at 1.
+   * @param {{areas?: import('./compare/areas.js').Area[]}} [options] Areas of this page whose words
+   *   do not count.
+   * @returns {Promise<import('./compare/page-match.js').PageSignature|null>} Signature, or null for
+   *   a page without text that counts (its signature is made from the drawn page).
+   */
+  async getCompareSignature(documentId, pageNumber, options = {}) {
+    const model = await this.getRenderModel(documentId, pageNumber);
+    const words = wordsOutside(pageWords(model), options.areas ?? []);
+    return words.length ? { ...wordSignature(words.map((w) => w.text)), size: [model.widthUnits, model.heightUnits] } : null;
+  }
+
+  /**
+   * Compares one step of the structure of two files (specs/003-afp-compare, FR-040–FR-044), see
+   * compare/structure-compare.js. Files with pending changes are refused: their fields are those of
+   * the original.
+   * @param {string} leftId Left file.
+   * @param {string} rightId Right file.
+   * @param {{resources: true}|{from: {left: number, right: number}, to: {left: number, right: number}, open?: object[]}} what
+   *   The inline resources, or what follows one page pair up to and including the next one, with
+   *   `open` of the step before.
+   * @returns {Promise<{differences: import('./compare/structure-compare.js').Difference[], more: number,
+   *   page: {differences: object[], more: number}|null, open?: object[]}>} Differences.
+   */
+  async compareStructure(leftId, rightId, what) {
+    const { tle = null, nop = null } = this.codePageOverrides;
+    const sides = [leftId, rightId].map((id) => {
+      if (this.editSessions?.get(id)?.active.length) throw Object.assign(new Error('pending changes'), { code: 'pendingChanges' });
+      const file = this.#document(id);
+      // A page that cannot be drawn is compared with all its fields.
+      const testPrint = (page) => this.getRenderModel(id, page).then((m) => testPrintMarks(file, m.items), () => null);
+      const resourceTestPrint = async (row) => {
+        try {
+          const { items, within } = await this.#drawResource(file, row);
+          const marks = testPrintMarks(file, items);
+          return marks && within !== null ? { ...marks, within } : marks;
+        } catch {
+          return null;
+        }
+      };
+      return { file, tle, nop, testPrint, resourceTestPrint };
+    });
+    return compareStructureStep(...sides, what);
+  }
+
+  /**
+   * Draws an overlay or page segment of a file on its own, with its test print marked. A page
+   * segment has no environment of its own: it is drawn in the one of the first page or overlay
+   * that includes it, else of the first page (MO:DCA "Page Segment").
+   * @param {object} file File record.
+   * @param {number} row Row of its Begin field (BMO, BPS).
+   * @returns {Promise<{items: object[], within: number|null}>} Render items, and the Begin field of
+   *   the page or overlay a page segment is drawn in.
+   */
+  async #drawResource(file, row) {
+    const within = file.index.id[row] === BEGIN_PAGE_SEGMENT ? await this.#includerOf(file, row) : null;
+    const around = within === null ? null : await readEnvironment(file, within);
+    const items = await renderContent(await this.#renderContext(file), file, row, await readEnvironment(file, row, around), { x: 0, y: 0 });
+    markTestPrint(items);
+    return { items, within };
+  }
+
+  /**
+   * The page or overlay of a file that includes one of its page segments first.
+   * @param {object} file File record.
+   * @param {number} row Row of the Begin Page Segment.
+   * @returns {Promise<number|null>} Row of its Begin field; the first page if none of the first
+   *   includes has the name; null without pages.
+   */
+  async #includerOf(file, row) {
+    const { index } = file;
+    const name = this.catalog.entries.find((e) => e.fileId === file.id && e.beginRow === row)?.name;
+    for (let r = 0, looked = 0; name && r < index.count && looked < MAX_INCLUDES; r++) {
+      if (index.id[r] !== INCLUDE_PAGE_SEGMENT) continue;
+      looked++;
+      const include = decodeInclude(await fieldData(file, r), 14);
+      if ((include.fullName ?? include.name) !== name) continue;
+      let around = index.parent[r];
+      while (around >= 0 && ![BEGIN_PAGE, BEGIN_OVERLAY].includes(index.id[around])) around = index.parent[around];
+      if (around >= 0) return around;
+    }
+    return index.pages[0] ?? null;
+  }
+
+  /**
    * Returns the content of an object container (e.g. an embedded PDF for pdf.js); for a JPEG 2000
    * container or a JBIG2 IOCA image, a one-page PDF that shows the image (T311).
    * @param {string} objectRef Reference from a render item ("<fileId>:<row>").
@@ -1094,18 +1237,35 @@ export class Workspace {
     }
     if (file.index?.id[row] !== BEGIN_OBJECT_CONTAINER) throw new RangeError(`not an object container: ${objectRef}`);
     const { format, bytes } = await readContainer(file, row);
-    if (format === 'jpeg2000') {
-      const hdr = jpeg2000Header(bytes);
-      if (!hdr) throw new RangeError(`JPEG 2000 image could not be read: ${objectRef}`);
-      return { format: 'pdf', bytes: imagePdf({ data: bytes, width: hdr.width, height: hdr.height, filter: 'JPXDecode' }) };
-    }
+    if (format === 'jpeg2000') return { format: 'pdf', bytes: imagePdf(jpeg2000Image(bytes, objectRef)) };
     return { format, bytes };
+  }
+
+  /**
+   * Returns the original data of an image that a PDF can hold as it is (PDF export): JBIG2 of an IOCA
+   * image, JPEG 2000 of an object container.
+   * @param {string} objectRef Reference from a render item ("<fileId>:<row>").
+   * @returns {Promise<{data: Uint8Array, width: number, height: number, filter: 'JPXDecode'|'JBIG2Decode',
+   *   imageMask?: boolean}|null>} Data, or null for other objects.
+   */
+  async getEncodedImage(objectRef) {
+    const [fileId, rowText] = String(objectRef).split(':');
+    const file = this.getFileRecord(fileId);
+    const row = Number(rowText);
+    if (file.index?.id[row] === BEGIN_IMAGE_OBJECT) {
+      const jbig2 = await readJbig2Image(file, row);
+      return jbig2.error ? null : { ...jbig2, filter: 'JBIG2Decode', imageMask: true };
+    }
+    if (file.index?.id[row] !== BEGIN_OBJECT_CONTAINER) return null;
+    const { format, bytes } = await readContainer(file, row);
+    return format === 'jpeg2000' ? jpeg2000Image(bytes, objectRef) : null;
   }
 
   /**
    * Returns the bytes of a TrueType/OpenType font for the viewer's FontFace.
    * @param {string} ref Font reference from a glyph run, or a resource catalog id.
-   * @returns {Promise<{fullName: string, bytes: Uint8Array}>} Font name and bytes.
+   * @returns {Promise<{fullName: string, bytes: Uint8Array, design: string, fontIndex: number}>} Font
+   *   name, bytes, key of the font (the same for all sizes) and its number in a font collection.
    */
   async getFontBytes(ref) {
     const handle = this.fontHandles.get(ref);
@@ -1113,7 +1273,8 @@ export class Workspace {
     const entry = handle?.entry ?? this.catalog.entries.find((e) => e.id === ref || `${e.id}:${e.fontIndex}` === ref);
     if (!entry || entry.type !== 'truetypeFont') throw new RangeError(`not a TrueType/OpenType font: ${ref}`);
     if (!this.resourceCache.has(entry.id)) this.resourceCache.set(entry.id, fontBytesOf(this.getFileRecord(entry.fileId), entry));
-    return { fullName: entry.displayName ?? entry.name, bytes: await this.resourceCache.get(entry.id) };
+    return { fullName: entry.displayName ?? entry.name, bytes: await this.resourceCache.get(entry.id),
+      design: `${entry.id}:${entry.fontIndex ?? 0}`, fontIndex: entry.fontIndex ?? 0 };
   }
 
   /**
@@ -2823,6 +2984,7 @@ export class Workspace {
     if (first > 0) documents.unshift(...documents.splice(first, 1));
     for (const file of documents) {
       if (this.searchLimited) break;
+      const pages = file.index.pages.length;
       while (!this.#indexed(file) && !this.searchLimited && Date.now() - start < budget) {
         // Pages that changes altered first: they could be found before.
         const stale = this.#staleSearchPages(file);

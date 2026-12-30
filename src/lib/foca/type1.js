@@ -266,8 +266,8 @@ export function readCMap(fng) {
   return map.size ? map : null;
 }
 
-/** Adobe StandardEncoding names needed by `seac` (accented characters). */
-const STANDARD_ENCODING = (() => {
+/** Adobe StandardEncoding names, needed by `seac` (accented characters) and by CFF fonts. */
+export const STANDARD_ENCODING = (() => {
   const names = [];
   const ascii = ['space', 'exclam', 'quotedbl', 'numbersign', 'dollar', 'percent', 'ampersand', 'quoteright',
     'parenleft', 'parenright', 'asterisk', 'plus', 'comma', 'hyphen', 'period', 'slash',
@@ -291,6 +291,36 @@ const STANDARD_ENCODING = (() => {
     250: 'oe', 251: 'germandbls' });
   return names;
 })();
+
+/** Glyph names of characters that are neither in StandardEncoding nor a letter with an accent. */
+const MORE_NAMES = { ' ': 'space', '\u00a0': 'space', "'": 'quotesingle', '`': 'grave', '\u00b4': 'acute', '\u00a8': 'dieresis',
+  '\u00af': 'macron', '\u00b8': 'cedilla', '\u00ad': 'hyphen', '\u2010': 'hyphen', '\u2011': 'hyphen', '€': 'Euro', '©': 'copyright', '®': 'registered', '™': 'trademark',
+  '°': 'degree', '±': 'plusminus', '×': 'multiply', '÷': 'divide', '¬': 'logicalnot', '−': 'minus', 'µ': 'mu', '¦': 'brokenbar',
+  '¹': 'onesuperior', '²': 'twosuperior', '³': 'threesuperior', '¼': 'onequarter', '½': 'onehalf', '¾': 'threequarters',
+  'Ð': 'Eth', 'ð': 'eth', 'Þ': 'Thorn', 'þ': 'thorn',
+  // StandardEncoding by character, where the code is not that of the character
+  '¡': 'exclamdown', '¢': 'cent', '£': 'sterling', '⁄': 'fraction', '¥': 'yen', 'ƒ': 'florin', '§': 'section', '¤': 'currency',
+  '“': 'quotedblleft', '”': 'quotedblright', '«': 'guillemotleft', '»': 'guillemotright', '‹': 'guilsinglleft', '›': 'guilsinglright',
+  '‘': 'quoteleft', '’': 'quoteright', 'ﬁ': 'fi', 'ﬂ': 'fl', '–': 'endash', '—': 'emdash', '†': 'dagger', '‡': 'daggerdbl', '·': 'periodcentered',
+  '¶': 'paragraph', '•': 'bullet', '‚': 'quotesinglbase', '„': 'quotedblbase', '…': 'ellipsis', '‰': 'perthousand', '¿': 'questiondown',
+  'Æ': 'AE', 'æ': 'ae', 'Ø': 'Oslash', 'ø': 'oslash', 'Œ': 'OE', 'œ': 'oe', 'Ł': 'Lslash', 'ł': 'lslash', 'ª': 'ordfeminine', 'º': 'ordmasculine',
+  'ß': 'germandbls', 'ı': 'dotlessi' };
+
+/** Accents of decomposed letters → end of the glyph name. */
+const ACCENTS = { '\u0300': 'grave', '\u0301': 'acute', '\u0302': 'circumflex', '\u0303': 'tilde', '\u0308': 'dieresis', '\u030a': 'ring', '\u030c': 'caron', '\u0327': 'cedilla' };
+
+/**
+ * Glyph name of a character of a Latin text font (Adobe Glyph List).
+ * @param {string} char Character.
+ * @returns {string|null} E.g. "Adieresis", or null if it is not known.
+ */
+export function glyphNameOf(char) {
+  if (Object.hasOwn(MORE_NAMES, char)) return MORE_NAMES[char];
+  const code = char.codePointAt(0);
+  if (code > 32 && code < 127) return STANDARD_ENCODING[code] ?? null;
+  const [letter, accent, more] = [...char.normalize('NFD')];
+  return more === undefined && /^[A-Za-z]$/.test(letter) && ACCENTS[accent] ? letter + ACCENTS[accent] : null;
+}
 
 /**
  * @typedef {['M', number, number] | ['L', number, number] | ['C', number, number, number, number, number, number] | ['Z']} PathCommand

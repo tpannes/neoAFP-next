@@ -16,7 +16,7 @@ const VENDOR = new URL('../../../vendor/pdfjs/', import.meta.url);
 let pdfjs = null;
 /** objectRef → Promise of a PDF document. */
 const documents = new Map();
-/** "objectRef|page|width|transparent" → rendered canvas. */
+/** "objectRef|page|width|transparent|read" → rendered canvas. */
 const pages = new DrawableCache();
 
 /**
@@ -69,11 +69,14 @@ function openDocument(client, objectRef) {
  * @param {number} pageNumber Page (1-based).
  * @param {number} pixelWidth Target width in device pixels.
  * @param {boolean} [transparent] Leave the page background transparent (image masks: JBIG2, T311).
+ * @param {boolean} [read] The pixels are read afterwards (AFP compare): the same page must always
+ *   give the same pixels. While pdf.js is still reading a page, edges differ slightly from one
+ *   time to the next; drawn again from the complete page they are the same.
  * @returns {Promise<HTMLCanvasElement>} Rendered page.
  */
-function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false) {
+export function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false, read = false) {
   const bucket = Math.max(64, Math.ceil(pixelWidth / 128) * 128); // reuse renders of similar size
-  const key = `${objectRef}|${pageNumber}|${bucket}|${transparent}`;
+  const key = `${objectRef}|${pageNumber}|${bucket}|${transparent}|${read}`;
   return pages.get(key, async () => {
     const doc = await openDocument(client, objectRef);
     const page = await doc.getPage(Math.min(Math.max(1, pageNumber), doc.numPages));
@@ -82,7 +85,13 @@ function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = fal
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, ...(transparent ? { background: 'rgba(0,0,0,0)' } : {}) }).promise;
+    const canvasContext = canvas.getContext('2d', { willReadFrequently: read });
+    const draw = () => page.render({ canvas, canvasContext, viewport, ...(transparent ? { background: 'rgba(0,0,0,0)' } : {}) }).promise;
+    await draw();
+    if (read) {
+      canvasContext.clearRect(0, 0, canvas.width, canvas.height);
+      await draw();
+    }
     return canvas;
   });
 }
@@ -92,7 +101,7 @@ registerItemRenderer('pdf', async (ctx, item, renderer) => {
   const scale = ctx.getTransform().a; // device pixels per page unit
   let canvas;
   try {
-    canvas = await renderPage(renderer.client, item.objectRef, item.pageNumber ?? 1, width * scale, item.transparent);
+    canvas = await renderPage(renderer.client, item.objectRef, item.pageNumber ?? 1, width * scale, item.transparent, Boolean(ctx.getContextAttributes?.().willReadFrequently));
   } catch {
     ctx.save();
     ctx.strokeStyle = '#b91c1c';

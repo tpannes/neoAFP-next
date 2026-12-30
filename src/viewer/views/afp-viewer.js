@@ -520,6 +520,19 @@ export class AfpViewer extends HTMLElement {
   }
 
   /**
+   * Opens a file in the structure view with a field selected (from AFP compare).
+   * @param {string} fileId File.
+   * @param {number} row Field row.
+   * @returns {Promise<void>} Resolves when the field is selected.
+   */
+  async showField(fileId, row) {
+    if (this.doc?.id !== fileId) await this.openDocument(fileId);
+    if (this.doc?.id !== fileId) return;
+    await this.setMode('structure');
+    await this.structure.selectField(row);
+  }
+
+  /**
    * Follows a thumbnail click in the active view.
    * @param {number} page Page number.
    * @returns {void}

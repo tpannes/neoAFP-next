@@ -683,7 +683,8 @@ export async function fontBytesOf(file, entry) {
  * @param {object} handle Raster font handle.
  * @param {string[]} gcgids Glyphs.
  * @returns {{id: string, width: number, height: number, rowBytes: number, bits: Uint8Array,
- *   a: number, baseOffset: number}[]} Bitmaps (font units; scale by 1440 / resolution).
+ *   a: number, baseOffset: number, advance: number}[]} Bitmaps and character increments (font units;
+ *   scale by 1440 / resolution).
  */
 export function rasterGlyphs(handle, gcgids) {
   const out = [];
@@ -691,7 +692,7 @@ export function rasterGlyphs(handle, gcgids) {
     const m = handle.metrics.get(id);
     // A glyph of another section of a double-byte font brings its character set.
     const bm = m ? glyphBitmap(m.fcs ?? handle.fcs, m.pattern) : null;
-    if (bm) out.push({ id, ...bm, bits: bm.bits.slice(), a: m.a, baseOffset: m.baseOffset });
+    if (bm) out.push({ id, ...bm, bits: bm.bits.slice(), a: m.a, baseOffset: m.baseOffset, advance: m.inc });
   }
   return out;
 }

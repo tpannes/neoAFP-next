@@ -26,6 +26,7 @@ export const DEFAULT_PREFS = Object.freeze({
   showGrid: false, // millimetre grid over the pages
   thumbMode: 'pages',
   whatsNewSeen: null, // major version whose What's New notes were closed (whats-new.js)
+  compareTolerance: 0, // AFP compare: shift in millimeters that is no difference (0 = exact)
   theme: null, // 'light' or 'dark'; null = follow the system setting (theme.js)
 });
 
@@ -35,14 +36,14 @@ export const DEFAULT_PREFS = Object.freeze({
  *   hideTestPrint: boolean, showThumbnails: boolean, showDetails: boolean, tleHiddenColumns: string[], tleColumnWidths: Record<string, number>,
  *   hideIsisTags: boolean, resourceFilter: object|null, logSeverities: ('error'|'warning'|'info')[],
  *   groupStructure: boolean, previewZoom: 'fit'|'actual', thumbWidth: number,
- *   thumbMode: 'pages'|'sheets', showGrid: boolean, whatsNewSeen: string|null, theme: 'light'|'dark'|null}}
+ *   thumbMode: 'pages'|'sheets', showGrid: boolean, whatsNewSeen: string|null, compareTolerance: number, theme: 'light'|'dark'|null}}
  *   Preferences, with defaults for anything missing or invalid (`resourceFilter`: the Resource
  *   Explorer's filter settings, FR-053; `logSeverities`: the message types the Log Viewer shows;
  *   `groupStructure`: like items grouped in the structure tree; `previewZoom`: the last of "Fit to
  *   screen" and "Actual size" chosen in the resource preview; `thumbWidth`, `thumbMode`: thumbnail
  *   width in CSS pixels (64 to 320, stepless; an older stored thumbSize is taken over) and
  *   one row per page or per sheet; `whatsNewSeen`: the major version whose What's New notes the
- *   viewer closed; `theme`: light or dark chosen in the settings menu, null to follow the
+ *   viewer closed; `compareTolerance`: 0 to 2 mm in steps of 0.1; `theme`: light or dark chosen in the settings menu, null to follow the
  *   system setting).
  */
 export function loadPrefs() {
@@ -76,6 +77,8 @@ export function loadPrefs() {
     thumbMode: stored.thumbMode === 'sheets' ? 'sheets' : 'pages',
     showGrid: stored.showGrid === true,
     whatsNewSeen: typeof stored.whatsNewSeen === 'string' ? stored.whatsNewSeen : null,
+    compareTolerance: Number.isFinite(stored.compareTolerance) && stored.compareTolerance >= 0 && stored.compareTolerance <= 2
+      ? Math.round(stored.compareTolerance * 10) / 10 : 0,
     theme: stored.theme === 'light' || stored.theme === 'dark' ? stored.theme : null,
   };
 }
