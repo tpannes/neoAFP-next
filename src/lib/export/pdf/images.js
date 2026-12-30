@@ -10,8 +10,9 @@
  */
 
 import { jpegSegments, isFrameMarker } from '../../objcontainer/jpeg-markers.js';
+import { isJp2File } from '../../objcontainer/image-pdf.js';
 import { packedRows } from './fonts.js';
-import { jpxFitsArchive } from './archive.js';
+import { jpxFitsArchive, usableProfile } from './archive.js';
 
 /**
  * @typedef {object} PdfImage
@@ -40,20 +41,6 @@ function exifOrientation(d) {
 }
 
 /**
- * Tells whether an ICC profile may describe image samples in a PDF (8.6.5.5; ISO 19005-2, 6.2.4.2).
- * @param {Uint8Array} icc Profile.
- * @param {1|3} components Colors of the image.
- * @returns {boolean} True for a complete profile up to version 4 of a suitable class and color space.
- */
-function usableProfile(icc, components) {
-  if (icc.length < 132) return false;
-  const tag = (at) => String.fromCharCode(...icc.subarray(at, at + 4));
-  const size = new DataView(icc.buffer, icc.byteOffset).getUint32(0);
-  return size === icc.length && icc[8] >= 2 && icc[8] <= 4 && tag(36) === 'acsp' && ['scnr', 'mntr', 'prtr', 'spac'].includes(tag(12))
-    && tag(16) === (components === 1 ? 'GRAY' : 'RGB ');
-}
-
-/**
  * Tells how a JPEG can go into the PDF unchanged (DCTDecode, 7.4.8): gray or three colors with 8 bits,
  * complete, not turned, and clearly YCbCr or RGB, because programs guess differently otherwise.
  * @param {Uint8Array} d JPEG data.
@@ -73,7 +60,11 @@ export function plainJpeg(d) {
     } else if (marker === 0xe0 && tag.startsWith('JFIF')) named = true;
     else if (marker === 0xee && tag.startsWith('Adobe')) named = true;
     else if (marker === 0xe1 && exifOrientation(data) !== 1) return null;
-    else if (marker === 0xe2 && tag === 'ICC_PROFILE') profile[data[12] - 1] = data.subarray(14);
+    else if (marker === 0xe2 && tag === 'ICC_PROFILE') {
+      // The parts are numbered from 1 (ICC.1, annex B.4); without a number the profile is damaged.
+      if (!(data[12] > 0)) return null;
+      profile[data[12] - 1] = data.subarray(14);
+    }
   }
   if (!frame?.width || !frame.height || !(frame.components === 1 || (frame.components === 3 && named))) return null;
   let complete = false;
@@ -132,10 +123,10 @@ export class PdfImages {
    */
   async image(item) {
     if (item.inline) return this.#pixels(item.inline, item, item.inline.color ?? null);
-    // What is drawn for the export depends on its size on the page.
+    // What is drawn for the export depends on its size on the page, and on whether it gets white paper.
     const drawn = item.rect ? `${Math.round(item.rect.width)}x${Math.round(item.rect.height)}` : '';
     const size = item.svgSize ? `${item.svgSize.width}x${item.svgSize.height}|${drawn}` : '';
-    const key = item.type === 'pdf' ? `${item.objectRef}|${item.pageNumber ?? 1}|${drawn}`
+    const key = item.type === 'pdf' ? `${item.objectRef}|${item.pageNumber ?? 1}|${drawn}|${Boolean(item.transparent)}`
       : `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}|${size}`;
     if (!this.known.has(key)) {
       this.known.set(key, item.type === 'pdf' ? this.#document(item)
@@ -152,7 +143,9 @@ export class PdfImages {
    */
   async #document(item) {
     const own = await this.source.call('getEncodedImage', item.objectRef);
-    if (!own || (this.file.archive && own.filter === 'JPXDecode' && !jpxFitsArchive(own.data))) return this.#decoded(item);
+    // JPXDecode takes JP2 files, which name their colors (7.4.9); a bare codestream is decoded.
+    const fits = own?.filter !== 'JPXDecode' || (this.file.archive ? jpxFitsArchive : isJp2File)(own.data);
+    if (!own || !fits) return this.#decoded(item);
     const kind = own.imageMask ? '/ImageMask true/BitsPerComponent 1' : '';
     const ref = this.file.shared(`/Type/XObject/Subtype/Image/Width ${own.width}/Height ${own.height}${kind}/Filter/${own.filter}`, own.data);
     return { ref, color: own.imageMask ? '#000000' : null };

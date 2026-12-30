@@ -260,7 +260,8 @@ export class PdfFile {
     const size = this.offsets.length;
     const lines = [`xref\n0 ${size}\n0000000000 65535 f \n`];
     for (let n = 1; n < size; n++) {
-      // A number that was never used is a free entry.
+      // A number that was never used is a free entry; outside the linked list it leads to object 0 with
+      // generation 65535 (7.5.4, second mechanism).
       lines.push(this.offsets[n] ? `${String(this.offsets[n]).padStart(10, '0')} 00000 n \n` : '0000000000 65535 f \n');
     }
     this.#write(ascii(lines.join('')));

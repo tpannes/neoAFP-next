@@ -103,6 +103,8 @@ test('F-01: after a line of the test print the position is its last point', () =
   assert.deepEqual(left([{ mark: box(100, 100, 50, 60) }, end]), left([GSCP(100, 4900), end]), 'box');
   const area = [bytes(0x68, 0), GLINE(point(1, 1), point(9, 1), point(9, 9)), order(0x60)].map((mark) => ({ mark }));
   assert.deepEqual(left([...area, end]), left([GSCP(9, 9), end]), 'area');
+  const arc = order(0xe3, point(10, 10), point(20, 20), 1, 0, 0, 0, 0, 0, 0, 90, 0, 0);
+  assert.deepEqual(left([{ mark: arc }, end]), left([end]), 'partial arc: its end is not known, so nothing is set');
   assert.deepEqual(left([GLINE(point(0, 0), point(20, 20)), { mark: GLINE(point(1, 1), point(9, 9)) }, GSCP(20, 20), end]), left([GLINE(point(0, 0), point(20, 20)), end]), 'moved back');
 });
 

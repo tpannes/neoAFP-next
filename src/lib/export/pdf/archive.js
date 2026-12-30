@@ -129,16 +129,34 @@ export function xmpPacket() {
 }
 
 /**
+ * Tells whether an ICC profile may describe image samples in a PDF (ISO 32000-1, 8.6.5.5; here 6.2.4.2).
+ * @param {Uint8Array} icc Profile.
+ * @param {1|3} components Colors of the image.
+ * @returns {boolean} True for a complete profile up to version 4 of a suitable class and color space.
+ */
+export function usableProfile(icc, components) {
+  if (icc.length < 132) return false;
+  const tag = (at) => String.fromCharCode(...icc.subarray(at, at + 4));
+  const size = new DataView(icc.buffer, icc.byteOffset).getUint32(0);
+  return size === icc.length && icc[8] >= 2 && icc[8] <= 4 && tag(36) === 'acsp' && ['scnr', 'mntr', 'prtr', 'spac'].includes(tag(12))
+    && tag(16) === (components === 1 ? 'GRAY' : 'RGB ');
+}
+
+/** Enumerated color spaces of a JP2 file (ISO/IEC 15444-1, I.5.3.3) → channels: sRGB, gray, sYCC. */
+const JP2_CHANNELS = new Map([[16, 3], [17, 1], [18, 3]]);
+
+/**
  * Tells whether JPEG 2000 data may be in a PDF/A file as it is (6.2.8.3): a JP2 file with one color
- * description, gray or RGB (also as YCC) without further channels, up to 38 bits. The standard allows
- * somewhat more; such images are decoded instead.
+ * description that suits its channels, gray or RGB (also as YCC) without further channels, up to 38 bits
+ * without sign. The standard allows somewhat more; such images are decoded instead.
  * @param {Uint8Array} d JPEG 2000 data.
  * @returns {boolean} True if it may.
  */
 export function jpxFitsArchive(d) {
   const view = new DataView(d.buffer, d.byteOffset, d.length);
   let header = null;
-  let colors = 0;
+  /** Color descriptions: which number of channels each suits. */
+  const colors = [];
   let fits = true;
   const walk = (from, to) => {
     for (let at = from; at + 8 <= to;) {
@@ -150,9 +168,10 @@ export function jpxFitsArchive(d) {
       if (type === 'jp2h') walk(body, at + length);
       else if (type === 'ihdr' && length >= 22) header = { channels: view.getUint16(body + 8), bits: d[body + 10] };
       else if (type === 'colr' && length >= 11) {
-        colors++;
-        // Method 1: enumerated (16 sRGB, 17 gray, 18 sYCC); 2: a restricted ICC profile
-        if (!(d[body] === 2 || (d[body] === 1 && length >= 15 && [16, 17, 18].includes(view.getUint32(body + 3))))) fits = false;
+        // Method 1: enumerated; 2: a restricted ICC profile
+        const profile = d.subarray(body + 3, at + length);
+        if (d[body] === 1 && length >= 15) colors.push((channels) => JP2_CHANNELS.get(view.getUint32(body + 3)) === channels);
+        else colors.push((channels) => d[body] === 2 && usableProfile(profile, channels));
       } else if (type === 'pclr' || type === 'cdef' || type === 'bpcc') fits = false;
       at += length;
     }
@@ -160,5 +179,6 @@ export function jpxFitsArchive(d) {
   // A bare codestream says nothing about its colors.
   if (d.length < 12 || view.getUint32(4) !== 0x6a502020) return false;
   walk(0, d.length);
-  return fits && colors === 1 && (header?.channels === 1 || header?.channels === 3) && (header.bits & 127) < 38;
+  // The depth is given less 1; bit 7 stands for values with sign (I.5.3.1).
+  return fits && colors.length === 1 && (header?.channels === 1 || header?.channels === 3) && header.bits < 38 && colors[0](header.channels);
 }

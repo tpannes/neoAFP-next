@@ -51,14 +51,25 @@ export function imagePdf({ data, width, height, filter, imageMask = false, color
   return out;
 }
 
+/** Signature box at the start of a JP2 file (ISO/IEC 15444-1, I.5.1). */
+const JP2_SIGNATURE = [0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a];
+
+/**
+ * Tells whether data is a JP2 file, not a bare codestream.
+ * @param {Uint8Array} d Data.
+ * @returns {boolean} True for a JP2 file.
+ */
+export function isJp2File(d) {
+  return JP2_SIGNATURE.every((b, i) => d[i] === b);
+}
+
 /**
  * Tells whether data is JPEG 2000: a JP2 file (signature box) or a bare codestream (SOC, SIZ).
  * @param {Uint8Array} d Data.
  * @returns {boolean} True for JPEG 2000.
  */
 export function isJpeg2000(d) {
-  const jp2 = [0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a];
-  return jp2.every((b, i) => d[i] === b) || (d[0] === 0xff && d[1] === 0x4f && d[2] === 0xff && d[3] === 0x51);
+  return isJp2File(d) || (d[0] === 0xff && d[1] === 0x4f && d[2] === 0xff && d[3] === 0x51);
 }
 
 /**

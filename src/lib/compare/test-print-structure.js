@@ -361,7 +361,8 @@ export function graphicsWithoutTestPrint(bytes, marked = []) {
   let at = [0, 0];
   let there = at;
   const moveThere = (pos) => {
-    if (at === there || (at.length && at.join() === there.join())) return;
+    // A position that cannot be told (after a partial arc) cannot be set either.
+    if (!at.length || at.join() === there.join()) return;
     keep(pos, GSCP, at.flatMap((v) => [(v >> 8) & 0xff, v & 0xff]), true);
     there = at;
   };

@@ -233,6 +233,13 @@ test('JPEG data goes unchanged into the PDF only when every program shows it ali
   assert.equal(plainJpeg(file(jfif, frame(0xc0, 3)).subarray(0, -2)), null, 'cut off');
   const exif = segment(0xe1, [...Buffer.from('Exif\0\0MM\0*'), 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]);
   assert.equal(plainJpeg(file(jfif, exif, frame(0xc0, 3))), null, 'turned by EXIF');
+  const profile = (number, icc) => file(jfif, segment(0xe2, [...Buffer.from('ICC_PROFILE\0'), ...(number === null ? [] : [number, 1]), ...icc]), frame(0xc0, 3));
+  const icc = (major, minor) => { const p = srgbProfile(); p.set([major, minor], 8); return p; };
+  assert.deepEqual(plainJpeg(profile(1, icc(2, 0x40))).profile, srgbProfile());
+  assert.ok(plainJpeg(profile(1, icc(4, 0x40))).profile, 'version 4.4: PDF/A-2 allows all up to version 4');
+  assert.equal(plainJpeg(profile(1, icc(5, 0))), null, 'version 5');
+  assert.equal(plainJpeg(profile(0, icc(2, 0x40))), null, 'part 0');
+  assert.equal(plainJpeg(profile(null, [])), null, 'part without number');
 });
 
 test('paths: patterns, gradients and opacity', async () => {
@@ -244,6 +251,12 @@ test('paths: patterns, gradients and opacity', async () => {
   assert.ok(pdf.all.some((o) => o.dict.includes('/ShadingType 2') && o.dict.includes('/Extend[false true]') && o.dict.includes('/FunctionType 3')));
   assert.equal(pdf.all.filter((o) => o.dict.includes('/PatternType 1')).length, 2);
   assert.match(pdf.pages[0].dict, /\/ca 0\.5/);
+});
+
+test('an overlay does not take over the opacity of what was drawn before it', async () => {
+  const path = (more) => ({ type: 'path', commands: box(0, 0, 200, 100), fill: '#ff0000', stroke: null, lineWidth: 0, ...more });
+  const { pdf } = await exported([[path({ opacity: 0.25 }), path({ via: [{ type: 'overlay', fileId: 'f1', row: 5, name: 'O1' }] })]]);
+  assert.match(pdf.contents[0], /\/A250 gs[\s\S]*\/A1000 gs[\s\S]*\/X\d+ Do/);
 });
 
 test('an overlay is one form on all pages; a preprinted form is multiplied with the page', async () => {
@@ -336,6 +349,43 @@ test('JPEG 2000 goes unchanged into PDF/A only with one plain color description'
   assert.equal(jpxFitsArchive(file(3, color(16), color(16))), false, 'two descriptions');
   assert.equal(jpxFitsArchive(file(3)), false, 'no description');
   assert.equal(jpxFitsArchive(new Uint8Array([0xff, 0x4f, 0xff, 0x51, ...Array(30).fill(0)])), false, 'bare codestream');
+});
+
+test('JPEG 2000 for PDF/A: color description and channels agree, the profile is complete, no sign', () => {
+  const long = (v) => [v >>> 24, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+  const part = (type, data) => [...long(data.length + 8), ...Buffer.from(type), ...data];
+  const file = (channels, bits, ...colr) => new Uint8Array([...part('jP  ', [13, 10, 135, 10]),
+    ...part('jp2h', [...part('ihdr', [...long(4), ...long(6), 0, channels, bits, 7, 0, 0]), ...part('colr', colr)]), ...part('jp2c', [0xff, 0x4f])]);
+  const icc = (space) => { const p = srgbProfile(); p.set(Buffer.from(space), 16); return p; };
+  assert.equal(jpxFitsArchive(file(3, 7, 2, 0, 0, ...icc('RGB '))), true);
+  assert.equal(jpxFitsArchive(file(3, 7, 2, 0, 0, ...icc('CMYK'))), false, 'CMYK profile');
+  assert.equal(jpxFitsArchive(file(1, 7, 2, 0, 0, ...icc('RGB '))), false, 'RGB profile for gray');
+  assert.equal(jpxFitsArchive(file(3, 7, 2, 0, 0, 1, 2, 3)), false, 'damaged profile');
+  assert.equal(jpxFitsArchive(file(3, 7, 1, 0, 0, ...long(17))), false, 'gray for three channels');
+  assert.equal(jpxFitsArchive(file(1, 7, 1, 0, 0, ...long(16))), false, 'sRGB for one channel');
+  assert.equal(jpxFitsArchive(file(3, 0x87, 1, 0, 0, ...long(16))), false, 'values with sign');
+});
+
+test('a JP2 file goes unchanged into a plain PDF, a bare codestream is decoded', async () => {
+  const jp2 = new Uint8Array([0, 0, 0, 12, 0x6a, 0x50, 0x20, 0x20, 13, 10, 135, 10, 1, 2, 3]);
+  const item = { type: 'pdf', objectRef: 'f:1', rect: { x: 0, y: 0, width: 90, height: 20 } };
+  const pixelsOf = async () => ({ width: 1, height: 1, rgba: new Uint8ClampedArray([9, 9, 9, 255]) });
+  for (const [data, kept] of [[jp2, true], [new Uint8Array([0xff, 0x4f, 0xff, 0x51, 0, 41]), false]]) {
+    const { pdf } = await exported([[item]], { source: { ...source, pixelsOf, call: async () => ({ data, width: 4, height: 4, filter: 'JPXDecode' }) } });
+    assert.equal(pdf.all.some((o) => o.dict.includes('/JPXDecode')), kept);
+    assert.equal(pdf.all.filter((o) => o.dict.includes('/Subtype/Image')).length, 1);
+  }
+});
+
+test('the same page of an embedded PDF with and without white paper gives two images', async () => {
+  const item = { type: 'pdf', objectRef: 'f:1', rect: { x: 0, y: 0, width: 90, height: 20 } };
+  const pixelsOf = async ({ transparent }) => ({ width: 1, height: 1, rgba: new Uint8ClampedArray([9, 9, 9, transparent ? 0 : 255]) });
+  const { pdf } = await exported([[item, { ...item, transparent: true }, item]], { source: { ...source, pixelsOf, call: async () => null } });
+  const names = [...pdf.contents[0].matchAll(/\/(\w+) Do/g)].map(([, name]) => name);
+  assert.equal(names.length, 3);
+  assert.equal(names[0], names[2]);
+  assert.notEqual(names[0], names[1]);
+  assert.equal(pdf.all.filter((o) => o.dict.includes('/SMask')).length, 1);
 });
 
 test('the embedding rights of a font are read from its OS/2 table', async () => {

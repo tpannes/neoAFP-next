@@ -237,6 +237,7 @@ export class ContentWriter {
       s.ops.push('/Multiply gs');
     }
     // A form begins with the state it is painted in; its operators rely on the initial one.
+    s.opacity(1);
     s.ops.push('0 g 0 G 1 w 0 J 0 j []0 d', `${name} Do`);
     s.restore();
   }
