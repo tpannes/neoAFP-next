@@ -1,5 +1,5 @@
 /**
- * Small PDF documents for tests (specs/004-pdf-export, FR-012). All content is invented.
+ * Small PDF documents for tests. All content is invented.
  */
 
 import { readFile } from 'node:fs/promises';

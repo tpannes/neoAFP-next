@@ -94,7 +94,7 @@ export function pdfSource(client) {
       const [w, h] = [item.rect.width, item.rect.height].map((v) => Math.max(1, Math.round((v * DRAWN_DPI) / 1440)));
       const shrink = Math.min(1, Math.sqrt(MOST_PIXELS / (w * h)));
       if (item.type === 'pdf') {
-        const page = await renderPage(client, item.objectRef, item.pageNumber ?? 1, w * shrink, item.transparent, true);
+        const page = await renderPage(client, item, w * shrink, true);
         return pixels(page, page.width, page.height);
       }
       const image = await decodedImage(client, item);
