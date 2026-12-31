@@ -118,14 +118,17 @@ test('the shown area, turned pages, and pages beyond the last one', async () => 
   const doc = (page) => onePage({ page });
   const turned = [[0, [1, 0, 0, 1, -20, -10]], [90, [0, -1, 1, 0, -10, 120]], [-180, [-1, 0, 0, -1, 120, 60]], [270, [0, 1, -1, 0, 60, -20]], [45, [1, 0, 0, 1, -20, -10]]];
   for (const [rotate, matrix] of turned) {
-    const { forms, file } = await exported([[[doc(`/CropBox[120 60 20 10]/Rotate ${rotate}`), { pageNumber: 7 }]]]);
+    const { forms, file } = await exported([[[doc(`/CropBox[0 0 9 9]/Rotate ${rotate}`), { pageNumber: 7, box: [20, 10, 120, 60] }]]]);
     assert.deepEqual(forms[0].dict.get('BBox'), [20, 10, 120, 60]);
     assert.deepEqual(forms[0].dict.get('Matrix'), matrix);
     const page = latin1(await file.unpacked(file.get(file.pages[0].dict.get('Contents')), 1e6));
     const [w, h] = rotate % 180 === 0 || rotate === 45 ? [100, 50] : [50, 100];
     assert.ok(page.includes(`${4000 / w} 0 0 ${-2000 / h} 0 2000 cm`), `${rotate}`);
   }
-  assert.match(await refusal(doc('/CropBox[0 0 0 9]')), /smaller than a point/);
+  // Without a box the media box counts; two boxes of a page are two forms.
+  const { forms } = await exported([[[doc('/CropBox[0 0 9 9]')], [doc('/CropBox[0 0 9 9]'), { box: [0, 0, 9, 9] }]]]);
+  assert.deepEqual(forms.map((f) => f.dict.get('BBox')), [[0, 0, 200, 100], [0, 0, 9, 9]]);
+  assert.match(await refusal(doc('/MediaBox[0 0 0 9]')), /smaller than a point/);
   assert.match(await refusal(doc('/MediaBox[0 0 9]')), /damaged size/);
 });
 

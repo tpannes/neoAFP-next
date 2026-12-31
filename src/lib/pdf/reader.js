@@ -1,7 +1,6 @@
 /**
  * Reads PDF files (ISO 32000-1, 7.5): cross-reference tables and streams, object streams, and the pages
- * with what they inherit. Used by the PDF export to copy pages of embedded PDFs. Files that are damaged
- * or encrypted are refused (see syntax.js).
+ * with what they inherit. Files that are damaged or encrypted are refused (see syntax.js).
  */
 
 import { END, PdfReader, PdfRef, PdfStream, PdfWord, TWICE, latin1 } from './syntax.js';
@@ -15,6 +14,8 @@ const MAX_OBJECTS = 2_000_000;
 const MAX_DEPTH = 64;
 /** Entries that pages take from the nodes above them (7.7.3.4). */
 const INHERITED = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
+/** Boxes of a page (14.11.2) by the numbers that AFP files choose them with (MO:DCA, triplet X'9C'). */
+const BOXES = { 1: 'MediaBox', 2: 'CropBox', 3: 'BleedBox', 4: 'TrimBox', 5: 'ArtBox' };
 
 /**
  * Makes the error for files with a damaged structure.
@@ -256,6 +257,39 @@ export class PdfDocument {
     };
     walk(this.catalog.get('Pages'), new Map(), 0);
     if (!this.pages.length) throw damaged('page tree');
+  }
+
+  /**
+   * Finds what is shown of a page. A box that the page does not have counts as its crop box, a missing crop
+   * box as the media box, which limits the others (14.11.2).
+   * @param {number} number Page, from 1 on; others mean the nearest one, as on the screen (pdf.js).
+   * @param {number} [choice] Box as AFP files choose it; others mean the media box.
+   * @returns {{box: number[], rotation: number, width: number, height: number}} Left, bottom, right and top;
+   *   clockwise rotation in degrees; size of the turned page in points.
+   * @throws {RangeError} If the page has no usable size.
+   */
+  view(number, choice = 1) {
+    const { dict, inherited } = this.pages[Math.min(Math.max(1, number), this.pages.length) - 1];
+    const read = (key) => {
+      const value = this.get((INHERITED.includes(key) ? inherited : dict).get(key)) ?? null;
+      if (value === null) return null;
+      const box = Array.isArray(value) ? value.map((v) => this.get(v)) : [];
+      if (box.length !== 4 || !box.every((v) => typeof v === 'number')) throw new RangeError('it has a damaged size');
+      return [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+    };
+    const media = read('MediaBox');
+    if (!media) throw new RangeError('it has no size');
+    const name = BOXES[choice] ?? 'MediaBox';
+    const chosen = read(name) ?? read('CropBox') ?? media;
+    let box = media.map((v, i) => Math[i < 2 ? 'max' : 'min'](v, chosen[i]));
+    if (!(box[2] > box[0] && box[3] > box[1])) box = media;
+    if (!(box[2] - box[0] >= 1 && box[3] - box[1] >= 1)) throw new RangeError('it is smaller than a point');
+    const turn = this.get(inherited.get('Rotate'));
+    const rotation = Number.isInteger(turn) && turn % 90 === 0 ? ((turn % 360) + 360) % 360 : 0;
+    const unit = this.get(dict.get('UserUnit'));
+    const size = [box[2] - box[0], box[3] - box[1]].map((v) => v * (unit > 0 ? unit : 1));
+    if (rotation % 180) size.reverse();
+    return { box, rotation, width: size[0], height: size[1] };
   }
 
   /**

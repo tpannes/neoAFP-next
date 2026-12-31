@@ -131,7 +131,7 @@ export class PdfImages {
     // What is drawn for the export depends on its size on the page, and on whether it gets white paper.
     const drawn = item.rect ? `${Math.round(item.rect.width)}x${Math.round(item.rect.height)}` : '';
     const size = item.svgSize ? `${item.svgSize.width}x${item.svgSize.height}|${drawn}` : '';
-    const key = item.type === 'pdf' ? `${item.objectRef}|${item.pageNumber ?? 1}|${drawn}|${Boolean(item.transparent)}`
+    const key = item.type === 'pdf' ? `${item.objectRef}|${item.pageNumber ?? 1}|${item.box}|${drawn}|${Boolean(item.transparent)}`
       : `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}|${size}`;
     if (!this.known.has(key)) {
       this.known.set(key, item.type === 'pdf' ? this.#document(item)

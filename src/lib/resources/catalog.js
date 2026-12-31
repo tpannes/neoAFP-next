@@ -35,7 +35,7 @@ import { fieldData, childRows, innerRange } from '../modca/access.js';
 import { u, s, toPageUnits, ebcdicName } from '../modca/bytes.js';
 import { decodeBeginName } from '../modca/structures.js';
 import { readEnvironment, readObjectArea } from '../render/page-renderer.js';
-import { readContainer, containerFormat, imageHeader, pdfPageSize } from '../objcontainer/object-container.js';
+import { readContainer, containerFormat, imageHeader, pdfPageView } from '../objcontainer/object-container.js';
 import { COMPRESSIONS, selfDefiningFields } from '../ioca/ioca.js';
 import { parseIccProfile, embeddedProfile } from '../meta/icc.js';
 import { parseCmr } from '../meta/cmr.js';
@@ -373,7 +373,7 @@ async function describeContent(r, file, row) {
     const data = PREVIEW_FORMATS.has(format) ? (await readContainer(file, row)).bytes : null;
     if (area?.width && area?.height) setSize(area.width, area.height);
     if (data && format === 'pdf') {
-      const page = pdfPageSize(data);
+      const page = await pdfPageView(file, row, data, 1);
       if (page && !r.widthMm) setSize(page.width * 20, page.height * 20);
     } else if (data && format === 'svg') {
       const size = svgSize((await svgText(data)) ?? '');

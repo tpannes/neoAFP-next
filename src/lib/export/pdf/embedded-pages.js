@@ -37,7 +37,7 @@ export class EmbeddedPages {
     this.check = new ArchiveCheck();
     /** @type {Map<string, {key: string, copier: PageCopier|null, reason?: string}>} Open documents by reference. */
     this.open = new Map();
-    /** @type {Map<string, {ref?: number, size?: number[], reason?: string}>} Pages by document, number and paper. */
+    /** @type {Map<string, {ref?: number, size?: number[], reason?: string}>} Pages by document, number, box and paper. */
     this.known = new Map();
   }
 
@@ -49,12 +49,12 @@ export class EmbeddedPages {
    */
   async form(item) {
     const { key, copier, reason } = await this.#document(item.objectRef);
-    const page = `${key}|${item.pageNumber ?? 1}|${Boolean(item.transparent)}`;
+    const page = `${key}|${item.pageNumber ?? 1}|${item.box}|${Boolean(item.transparent)}`;
     if (!this.known.has(page)) {
       let form;
       try {
         if (!copier) throw new RangeError(reason);
-        const copy = await copier.page(item.pageNumber ?? 1);
+        const copy = await copier.page(item.pageNumber ?? 1, item.box);
         if (this.file.archive) this.check.check(copy);
         form = this.#write(copy, !item.transparent);
       } catch (error) {

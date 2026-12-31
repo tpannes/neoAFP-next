@@ -1,7 +1,7 @@
 /**
  * Reads the syntax of PDF files (ISO 32000-1, 7.2, 7.3): objects of a file and operands of content
- * streams. It is strict on purpose: whoever uses it has another way for damaged files (the PDF export
- * draws such pages as images), so nothing is guessed.
+ * streams. It is strict on purpose: whoever uses it has another way for damaged files, so nothing is
+ * guessed.
  *
  * Objects become these values:
  * - null, booleans and numbers: themselves;

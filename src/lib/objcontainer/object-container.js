@@ -20,6 +20,7 @@ import { isDib, isPcx, readDib, readPcx, rasterHeader } from './raster-formats.j
 import { svgText, svgSize, svgFontFamilies, withSvgFonts, withoutSystemLanguage } from './svg.js';
 import { readFontNames } from '../foca/opentype.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
+import { PdfDocument } from '../pdf/reader.js';
 import { logicalData } from '../meta/owner.js';
 import { jpegSegments, isFrameMarker } from './jpeg-markers.js';
 import { imagePixelSpace } from '../resources/color-model.js';
@@ -126,12 +127,60 @@ function indexOfAscii(d, text) {
   return -1;
 }
 
+/** What is shown of the pages of PDFs, by file record and then by container and chosen box. */
+const pdfViews = new WeakMap();
+
 /**
- * Reads the media box (page size in points) of the first page of a PDF.
- * @param {Uint8Array} d PDF bytes.
- * @returns {{width: number, height: number}|null} Page size in points, or null.
+ * Finds what is shown of a page of an embedded PDF, and its size (MO:DCA, triplet X'9C'). A document that
+ * cannot be read here has the size of the first media box in it.
+ * @param {object} file File record containing the container.
+ * @param {number} row Row of Begin Object Container.
+ * @param {Uint8Array} bytes PDF.
+ * @param {number} number Page (1-based).
+ * @param {number} [choice] Box that the including field chooses; without it, the container's own choice.
+ * @returns {Promise<{width: number, height: number, box?: number[]}|null>} Size in points and the shown box
+ *   (left, bottom, right, top), or null.
  */
-export function pdfPageSize(d) {
+export async function pdfPageView(file, row, bytes, number, choice = undefined) {
+  const wanted = choice ?? (await cddTriplets(file, row))?.presentationSpace?.pdfSize ?? 1;
+  const known = pdfViews.get(file) ?? new Map();
+  pdfViews.set(file, known);
+  const key = `${row}|${wanted}`;
+  if (!known.has(key)) known.set(key, readPdfViews(bytes, wanted));
+  const views = await known.get(key);
+  return views[Math.min(Math.max(1, number), views.length) - 1] ?? firstMediaBox(bytes);
+}
+
+/**
+ * Finds what is shown of all pages of a PDF.
+ * @param {Uint8Array} bytes PDF.
+ * @param {number} choice Box (MO:DCA, triplet X'9C').
+ * @returns {Promise<({width: number, height: number, box: number[]}|null)[]>} Pages; empty if the document
+ *   cannot be read, null for pages without a usable size.
+ */
+async function readPdfViews(bytes, choice) {
+  let doc;
+  try {
+    doc = await PdfDocument.open(bytes);
+  } catch {
+    return [];
+  }
+  return doc.pages.map((_, i) => {
+    try {
+      const { width, height, box } = doc.view(i + 1, choice);
+      return { width, height, box };
+    } catch {
+      return null;
+    }
+  });
+}
+
+/**
+ * Finds the first media box in a PDF as text.
+ * @param {Uint8Array} d PDF bytes.
+ * @returns {{width: number, height: number}|null} Its size in points, or null.
+ */
+function firstMediaBox(d) {
   const text = new TextDecoder('latin1').decode(d.subarray(0, Math.min(d.length, 4 << 20)));
   const m = text.match(/\/MediaBox\s*\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]/);
   if (!m) return null;
@@ -152,8 +201,8 @@ export function pdfPageSize(d) {
  * @param {{color: string, spec: object|null}|null} [defaultColor] Color Specification (X'4E') of the
  *   including IOB.
  * @param {{presentationSpace?: object|null, pageWidth?: number, pageHeight?: number}} [space]
- *   SVG presentation space: Object Container Presentation Space Size (X'9C') of the IOB, and the
- *   size of the including page or overlay in page units.
+ *   Presentation space of PDF and SVG: Object Container Presentation Space Size (X'9C') of the IOB, and
+ *   for SVG the size of the including page or overlay in page units.
  * @returns {Promise<object[]>} Render items.
  */
 async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null, defaultColor = null, space = {}) {
@@ -166,14 +215,14 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     return [{ type: 'placeholder', rect: { x: area.x, y: area.y, width: area.width ?? 1440, height: area.height ?? 1440 }, reason, ...base }];
   };
   if (c.format === 'pdf') {
-    const size = pdfPageSize(c.bytes);
+    const size = await pdfPageView(file, row, c.bytes, pdfPage, space.presentationSpace?.pdfSize);
     const w = size ? size.width * 20 : (area.width ?? 12240);
     const h = size ? size.height * 20 : (area.height ?? 15840);
     const place = placeInArea(area, w, h);
     // "PDF with Transparency" types: only what the page draws is foreground, the page itself is
     // transparent (MO:DCA registry); other PDF objects are drawn on an opaque white page.
     const transparent = c.oid === OID_PDF_TRANSPARENT || c.oid === OID_PDF_MULTIPAGE_TRANSPARENT;
-    return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: pdfPage, ...(transparent ? { transparent } : {}), ...base }];
+    return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: pdfPage, ...(size?.box ? { box: size.box } : {}), ...(transparent ? { transparent } : {}), ...base }];
   }
   if (c.format === 'jpeg' || c.format === 'png' || c.format === 'gif' || c.format === 'tiff' || c.format === 'dib' || c.format === 'pcx') {
     // Multi-page TIFF: the Object Offset triplet X'5A' on the IOB selects the image (as for PDF).

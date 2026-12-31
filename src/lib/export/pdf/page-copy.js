@@ -124,39 +124,21 @@ export class PageCopier {
   /**
    * Copies a page.
    * @param {number} number Page, from 1 on; others mean the nearest one, as on the screen (pdf.js).
+   * @param {number[]} [box] Left, bottom, right and top of what is shown; without it, the media box.
    * @returns {Promise<PageCopy>} Copy.
    * @throws {RangeError} With the reason why the page is not suitable.
    */
-  async page(number) {
+  async page(number, box) {
     const { doc } = this;
     this.values = 0;
     this.bytes = 0;
     const { dict, inherited } = doc.pages[Math.min(Math.max(1, number), doc.pages.length) - 1];
     this.#checkAnnotations(dict);
-    const area = this.#area(inherited);
-    const rotate = doc.get(inherited.get('Rotate')) ?? 0;
+    const { box: media, rotation } = doc.view(number);
     const resources = doc.get(inherited.get('Resources')) ?? new Map();
     const { content, scene, named } = await this.#scene(await this.#contents(doc.get(dict.get('Contents'))), resources, 0);
     const group = doc.get(dict.get('Group'));
-    return { content, scene, resources: named, area, group: group instanceof Map ? await this.#dictionary(group, 'group', 0) : null, mixes: this.mixes,
-      rotation: rotate % 90 ? 0 : ((rotate % 360) + 360) % 360 };
-  }
-
-  /**
-   * The area of a page that is shown, as pdf.js takes it: the crop box as far as it is in the media box.
-   * @param {Map<string, any>} inherited Entries of the page.
-   * @returns {number[]} Left, bottom, right, top.
-   */
-  #area(inherited) {
-    const boxes = ['MediaBox', 'CropBox'].filter((key) => inherited.has(key)).map((key) => {
-      const box = this.#plain(inherited.get(key), 0);
-      if (!Array.isArray(box) || box.length !== 4 || !box.every((v) => typeof v === 'number')) throw new RangeError('it has a damaged size');
-      return [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
-    });
-    if (!inherited.has('MediaBox')) throw new RangeError('it has no size');
-    const area = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'max' : 'min'](...boxes.map((b) => b[i])));
-    if (!(area[2] - area[0] >= 1 && area[3] - area[1] >= 1)) throw new RangeError('it is smaller than a point');
-    return area;
+    return { content, scene, resources: named, area: box ?? media, rotation, group: group instanceof Map ? await this.#dictionary(group, 'group', 0) : null, mixes: this.mixes };
   }
 
   /**
