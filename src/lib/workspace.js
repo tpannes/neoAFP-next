@@ -1063,7 +1063,9 @@ export class Workspace {
     const firstItem = {};
     const pageAreas = [];
     // Medium overlays are merged into the medium presentation space before any page (IPDS
-    // "Merging Presentation Spaces", Figure 14): they lie below the pages.
+    // "Merging Presentation Spaces", Figure 14): they lie below the pages. Their axes are those of
+    // the medium presentation space, which is turned with 2-up and 3-up.
+    const { x: dx, y: dy, rotation } = sheet.mediumFrame;
     const overlays = (side === 'back' && sheet.back?.mediumOverlays) || sheet.mediumOverlays;
     for (const name of overlays) {
       const entry = await this.catalog.lookup('overlay', name, r.lookupContext);
@@ -1072,7 +1074,7 @@ export class Workspace {
       // Medium overlays come from the form definition, not from a field of the page.
       const drawn = await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 });
       markTestPrint(drawn);
-      for (const item of drawn) items.push({ ...item, mediumOverlay: name });
+      for (const item of drawn) items.push({ ...placeItem(item, { dx, dy, rotation }), mediumOverlay: name });
     }
     for (const p of placements) {
       const page = await this.#renderPageAsPrinted(r, file, p.pageNumber);
@@ -1097,7 +1099,7 @@ export class Workspace {
         const ov = this.getFileRecord(entry.fileId);
         const drawn = await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 });
         markTestPrint(drawn);
-        for (const item of drawn) items.push({ ...item, mediumOverlay: mediumPfo, blend: 'multiply' });
+        for (const item of drawn) items.push({ ...placeItem(item, { dx, dy, rotation }), mediumOverlay: mediumPfo, blend: 'multiply' });
       }
     }
     if (!width || !height) {
@@ -2815,7 +2817,7 @@ export class Workspace {
     const r = await this.#resource(resourceId);
     if (r.type !== 'formDefinition' || r._entry.beginRow < 0) return null;
     const file = this.getFileRecord(r.source.fileId);
-    return formDefinitionDiagram(await this.#renderContext(file), file, r._entry.beginRow, mapName ?? null, translateItem);
+    return formDefinitionDiagram(await this.#renderContext(file), file, r._entry.beginRow, mapName ?? null);
   }
 
   /**

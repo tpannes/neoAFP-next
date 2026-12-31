@@ -379,7 +379,14 @@ export function graphicsWithoutTestPrint(bytes, marked = []) {
   };
   let inPattern = false;
   let inArea = false;
+  let unchained = false;
   for (const { code, data, pos } of splitOrders(bytes)) {
+    // An unchained segment draws nothing and changes nothing (GOCA "Begin Segment Command").
+    if (code === BEGIN_SEGMENT) unchained = (data[5] & 0x80) !== 0;
+    if (unchained) {
+      keep(pos, code, data);
+      continue;
+    }
     // An appended segment goes on with the one before.
     const newSegment = code === BEGIN_SEGMENT && (data[5] & APPEND) !== APPEND;
     if (inPattern && code !== GBCP && !newSegment) {

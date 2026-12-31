@@ -514,9 +514,13 @@ export function runGoca(orders, ctx) {
   let dflt = null;
   const all = prelude.length ? [...prelude, { snapshot: true }, ...orders] : orders;
   if (!prelude.length) dflt = { ...st };
+  let unchained = false;
   for (const order of all) {
     if (order.snapshot) { dflt = { ...st }; continue; }
     const { code, data: d, field } = order;
+    // Begin Segment, FLAG2 bit 0 (CHAIN) B'1': unchained segments are ignored in AFP GOCA.
+    if (code === 0x70) unchained = (d[5] & 0x80) !== 0;
+    if (unchained) continue;
     // Begin Segment, FLAG2 bits 5–6 (APP): B'11' goes on with the segment before, else a new one.
     const newSegment = code === 0x70 && (d[5] & 0x06) !== 0x06;
     if (capture) {

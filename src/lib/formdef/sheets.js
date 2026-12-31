@@ -41,6 +41,8 @@ import { DEFAULT_MEDIUM_MAP } from './formdef.js';
  * @property {number} copies Copies printed of the sheet (medium map copy groups).
  * @property {{operation: string, edge: string|null, count: number}[]} finishing Finishing operations.
  * @property {number} nUp Pages per side.
+ * @property {{x: number, y: number, rotation: 0|90|270}} mediumFrame Origin and turn of the medium
+ *   presentation space on each side; the medium overlays lie in it (see mediumFrame).
  * @property {boolean} forced True when a simplex sheet was given a back side by forced duplex; its
  *   back side then carries the medium overlays of its own page's map (`back.mediumOverlays`).
  */
@@ -92,7 +94,7 @@ export class SheetModel {
       } : null,
       mediumMap: map.name, duplex: map.duplex, inputBin: map.inputBin, outputBin: map.outputBin, mediaType: map.mediaType,
       mediumOverlays: [...map.mediumOverlays], mediumPfo: map.mediumPfo ?? null, mediumSize: map.mediumSize, forced,
-      copies: map.copies ?? 1, finishing: [...(map.finishing ?? [])], nUp: perSide,
+      copies: map.copies ?? 1, finishing: [...(map.finishing ?? [])], nUp: perSide, mediumFrame: mediumFrame(map, perSide),
       constantForms: { ...(map.constantForms ?? { front: false, back: false }) },
       suppressions: { front: [...(map.suppressions?.front ?? [])], back: [...(map.suppressions?.back ?? [])] },
       controls: { ...(map.controls ?? {}) },
@@ -194,12 +196,27 @@ function isExplicit(map) {
 }
 
 /**
+ * Where the medium presentation space lies on a sheet side: its origin and the direction of its Xm
+ * axis. With 2-up and 3-up it is turned by 90° (MO:DCA Figures 62 and 63: counterclockwise for
+ * Portrait, Reverse Portrait and Portrait 90, clockwise for Landscape, Reverse Landscape and
+ * Landscape 90), else it is the side as it is. Medium overlays start at this origin and are
+ * parallel to its axes (IPDS "Overlay Command-Set Commands").
+ * @param {{mediumSize: {width: number, height: number}|null, mediumOrientation?: number}} map Medium map.
+ * @param {number} n Partitions per side.
+ * @returns {{x: number, y: number, rotation: 0|90|270}} Origin and clockwise turn on the sheet side.
+ */
+export function mediumFrame(map, n) {
+  const { width = 0, height = 0 } = map.mediumSize ?? {};
+  if ((n !== 2 && n !== 3) || !width || !height) return { x: 0, y: 0, rotation: 0 };
+  return [0x00, 0x02, 0x04].includes(map.mediumOrientation ?? 0) ? { x: 0, y: height, rotation: 270 } : { x: width, y: 0, rotation: 90 };
+}
+
+/**
  * Places a page in its N-up partition (MO:DCA "N-up Presentation", Figure 21, Figures 61–64).
  * The medium is divided into N equal partitions. With 1-up and 4-up the partitions use the
  * medium presentation space as it is (4-up: two by two, numbered along Xm first); with 2-up and
- * 3-up the medium presentation space is turned by 90° (counterclockwise for Portrait, Reverse
- * Portrait and Portrait 90, clockwise for Landscape, Reverse Landscape and Landscape 90) and its
- * longer axis is divided, numbered from the origin. The PGP offset is measured from the partition
+ * 3-up the medium presentation space is turned by 90° (see mediumFrame) and its longer axis is
+ * divided, numbered from the origin. The PGP offset is measured from the partition
  * origin, the page orientation from the (turned) Xm axis. Cut-sheet media; continuous forms are
  * partitioned the same way here.
  * @param {{mediumSize: {width: number, height: number}|null, mediumOrientation?: number}} map Medium map.
@@ -215,7 +232,8 @@ export function partitionPlacement(map, n, partition, group) {
   if (n <= 1 || !W || !H) {
     return { x: group.x, y: group.y, rotation: group.rotation ?? 0, partitionOrigin: { x: 0, y: 0 } };
   }
-  const turned = n === 2 || n === 3;
+  const frame = mediumFrame(map, n);
+  const turned = frame.rotation !== 0;
   // Frame of the partitions: the medium presentation space, or for 2-up and 3-up the space
   // turned by 90° (its Xm extent is then the medium's height).
   const fw = turned ? H : W;
@@ -230,12 +248,10 @@ export function partitionPlacement(map, n, partition, group) {
   } else {
     py = (partition - 1) * (fh / n);
   }
-  const ccw = [0x00, 0x02, 0x04].includes(map.mediumOrientation ?? 0);
-  const toSheet = (xm, ym) => (!turned ? [xm, ym] : ccw ? [ym, H - xm] : [W - ym, xm]);
+  const toSheet = (xm, ym) => (!turned ? [xm, ym] : frame.rotation === 270 ? [ym, H - xm] : [W - ym, xm]);
   const [x, y] = toSheet(px + group.x, py + group.y);
   const [ox, oy] = toSheet(px, py);
-  const frameTurn = !turned ? 0 : ccw ? 270 : 90;
-  return { x, y, rotation: (frameTurn + (group.rotation ?? 0)) % 360, partitionOrigin: { x: ox, y: oy } };
+  return { x, y, rotation: (frame.rotation + (group.rotation ?? 0)) % 360, partitionOrigin: { x: ox, y: oy } };
 }
 
 /**

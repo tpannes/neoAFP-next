@@ -132,6 +132,13 @@ test('F-01: nothing goes over into the next segment', () => {
   }
 });
 
+test('an unchained segment changes no position and no setting of what is drawn', () => {
+  const unchained = [bytes(0x70, 12, uint(0, 4), 0, 0x80, uint(0, 2), uint(0, 4)), GSCOL(7), GCLINE(point(900, 900))];
+  const mark = { mark: GLINE(point(10, 20), point(30, 40)) };
+  const appended = [beginSegment(true), GCLINE(point(5, 5))];
+  assert.deepEqual(left([beginSegment(), GSCOL(2), mark, ...unchained, ...appended]), left([beginSegment(), ...unchained, beginSegment(true), GSCP(30, 40), GSCOL(2), GCLINE(point(5, 5))]));
+});
+
 test('F-01: a custom pattern has its own settings', () => {
   const pattern = [order(0xde, 0, 0, 0, 1, 1, uint(0, 2), uint(10, 2), uint(0, 2), uint(10, 2)), GSCOL(4), GCLINE(point(5, 5)), order(0x5e)];
   const end = GCLINE(point(9, 9));

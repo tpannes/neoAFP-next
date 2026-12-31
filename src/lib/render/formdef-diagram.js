@@ -1,18 +1,20 @@
 /**
  * Form definition diagrams for the resource viewer: one medium map drawn as a sheet of paper
  * (front, and back next to it for duplex), with
- * - the page areas of the map, numbered in the order pages fill the sheet (front 1…n, back
- *   n+1…2n, as in the sheet model, formdef/sheets.js): for N-up the equal partitions of the
- *   sheet (2 and 3 across the long side, 4 as 2 × 2; page positions are offsets inside a
- *   partition), otherwise the area from the page position to the sheet edge; each number is
- *   turned by the page's orientation, and upside down on the back of a tumble duplex sheet;
+ * - the page areas of the map, numbered in the order pages fill the sheet (as in the sheet model,
+ *   formdef/sheets.js): for N-up the equal partitions of the sheet (page positions are offsets
+ *   inside a partition), otherwise the area from the page position to the sheet edge; each number
+ *   is turned like its page;
  * - the medium overlays of the map, drawn in place on every side.
+ * The back of a tumble duplex sheet is upside down, as in the sheet view.
  * Words are left to the viewer (translated captions and settings table); the drawing has only
  * numbers. Without a medium size, the sheet is A4 portrait.
  */
 
 import { readFormDefinition } from '../formdef/formdef.js';
+import { mediumFrame, partitionPlacement } from '../formdef/sheets.js';
 import { readEnvironment, renderContent } from './page-renderer.js';
+import { placeItem } from './transform.js';
 
 const A4 = { width: 11906, height: 16838 };
 const ACCENT = '#2563eb';
@@ -31,25 +33,35 @@ export async function formDefinitionSummary(file, row) {
 
 /**
  * Page areas on one side of a sheet.
- * @param {number} nUp Pages per side (1–4).
- * @param {{x: number, y: number, rotation: number}[]} positions Page positions of the map.
- * @param {{width: number, height: number}} sheet Sheet size.
- * @returns {{x: number, y: number, width: number, height: number, rotation: number}[]} One area
- *   per page, in page order.
+ * @param {{nUp: number, pagePositions: object[], mediumSize: {width: number, height: number},
+ *   mediumOrientation?: number}} map Medium map with a sheet size.
+ * @param {boolean} [back] The back side.
+ * @returns {{number: number, x: number, y: number, width: number, height: number, rotation: number}[]}
+ *   One area per page of the side, with the page's number on the sheet and its turn.
  */
-export function pageAreas(nUp, positions, sheet) {
-  const rotationOf = (i) => (positions[i] ?? positions[0])?.rotation ?? 0;
-  if (nUp <= 1) {
-    const p = positions[0] ?? { x: 0, y: 0 };
-    const x = Math.min(Math.max(0, p.x), sheet.width - 1);
-    const y = Math.min(Math.max(0, p.y), sheet.height - 1);
-    return [{ x, y, width: sheet.width - x, height: sheet.height - y, rotation: rotationOf(0) }];
+export function pageAreas(map, back = false) {
+  const { width, height } = map.mediumSize;
+  const n = Math.max(1, map.nUp);
+  const onSide = map.pagePositions.map((group, i) => ({ group, number: i + 1 })).filter(({ group }) => (group.side === 'back') === back);
+  const group = onSide[0]?.group ?? map.pagePositions[0] ?? { x: 0, y: 0, rotation: 0 };
+  if (n === 1) {
+    const x = Math.min(Math.max(0, group.x), width - 1);
+    const y = Math.min(Math.max(0, group.y), height - 1);
+    return [{ number: back ? 2 : 1, x, y, width: width - x, height: height - y, rotation: group.rotation }];
   }
-  const portrait = sheet.height >= sheet.width;
-  const [cols, rows] = nUp === 4 ? [2, 2] : portrait ? [1, nUp] : [nUp, 1];
-  const w = sheet.width / cols;
-  const h = sheet.height / rows;
-  return Array.from({ length: nUp }, (_, i) => ({ x: (i % cols) * w, y: Math.floor(i / cols) * h, width: w, height: h, rotation: rotationOf(i) }));
+  // Explicit placement: every repeating group names its partition; default: the partitions in order.
+  const pages = map.pagePositions.some((g) => g.partition > 0)
+    ? onSide.map((p) => ({ number: p.number, partition: Math.min(n, Math.max(1, p.group.partition)), turn: p.group.rotation }))
+    : Array.from({ length: n }, (_, i) => ({ number: (back ? n : 0) + i + 1, partition: i + 1, turn: group.rotation }));
+  // Partitions divide the longer side of the sheet, or both sides with 4-up.
+  const across = n === 4 ? 2 : width > height ? n : 1;
+  const w = width / across;
+  const h = height / (n === 4 ? 2 : n / across);
+  return pages.map(({ number, partition, turn }) => {
+    const { partitionOrigin: o, rotation } = partitionPlacement(map, n, partition, { x: 0, y: 0, rotation: turn });
+    const frame = mediumFrame(map, n).rotation;
+    return { number, x: frame === 90 ? o.x - w : o.x, y: frame === 270 ? o.y - h : o.y, width: w, height: h, rotation };
+  });
 }
 
 /**
@@ -97,42 +109,37 @@ function rect(x, y, w, h, fill, stroke, lineWidth) {
  * @param {object} file File record.
  * @param {number} row Row of Begin Form Map.
  * @param {string|null} mapName Medium map name; null for the first one.
- * @param {(item: object, dx: number, dy: number) => object} translate Moves a render item.
  * @returns {Promise<{widthUnits: number, heightUnits: number, items: object[]}>} Render model.
  */
-export async function formDefinitionDiagram(ctx, file, row, mapName, translate) {
+export async function formDefinitionDiagram(ctx, file, row, mapName) {
   const fd = await readFormDefinition(file, row);
-  const map = (mapName && fd.mediumMaps.get(mapName)) || fd.first;
-  const sheet = map?.mediumSize ?? A4;
+  const found = (mapName && fd.mediumMaps.get(mapName)) || fd.first;
+  const sheet = found?.mediumSize ?? A4;
   const src = { sourceField: row, fileId: file.id };
-  if (!map) return { widthUnits: sheet.width, heightUnits: sheet.height, items: [{ ...rect(0, 0, sheet.width, sheet.height, '#ffffff', '#5b6470', sheet.width * 0.006), ...src }] };
+  if (!found) return { widthUnits: sheet.width, heightUnits: sheet.height, items: [{ ...rect(0, 0, sheet.width, sheet.height, '#ffffff', '#5b6470', sheet.width * 0.006), ...src }] };
+  const map = { ...found, mediumSize: sheet };
   const sides = map.duplex === 'simplex' ? 1 : 2;
   const gap = sheet.width * 0.08;
-  const perSide = Math.max(1, map.nUp);
-  const areas = pageAreas(perSide, map.pagePositions, sheet);
-  const overlays = [];
-  for (const name of map.mediumOverlays) {
-    const entry = await ctx.catalog.lookup('overlay', name, ctx.lookupContext);
-    if (!entry) continue;
-    const ov = ctx.getFile(entry.fileId);
-    overlays.push(await renderContent(ctx, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 }));
-  }
+  const { x: dx, y: dy, rotation } = mediumFrame(map, map.nUp);
   const items = [];
   for (let side = 0; side < sides; side++) {
     const ox = side * (sheet.width + gap);
     const back = side === 1;
-    const tumble = back && map.duplex === 'tumble';
+    const place = back && map.duplex === 'tumble' ? { dx: ox + sheet.width, dy: sheet.height, rotation: 180 } : { dx: ox };
     items.push({ ...rect(ox, 0, sheet.width, sheet.height, back ? '#f4f6f9' : '#ffffff', null, 0), ...src });
-    for (const ov of overlays) for (const it of ov) items.push(translate(it, ox, 0));
-    areas.forEach((a, i) => {
-      // Tumble: the back is turned upside down, so its areas and numbers are too.
-      const x = tumble ? sheet.width - a.x - a.width : a.x;
-      const y = tumble ? sheet.height - a.y - a.height : a.y;
+    for (const name of (back && map.backMediumOverlays) || map.mediumOverlays) {
+      const entry = await ctx.catalog.lookup('overlay', name, ctx.lookupContext);
+      if (!entry) continue;
+      const ov = ctx.getFile(entry.fileId);
+      const drawn = await renderContent(ctx, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 });
+      for (const it of drawn) items.push(placeItem(placeItem(it, { dx, dy, rotation }), place));
+    }
+    for (const a of pageAreas(map, back)) {
       const inset = Math.min(a.width, a.height) * 0.03;
-      items.push({ ...rect(ox + x + inset, y + inset, a.width - 2 * inset, a.height - 2 * inset, 'rgba(37, 99, 235, 0.07)', ACCENT, sheet.width * 0.004), ...src });
       const size = Math.min(a.width, a.height) * 0.3;
-      items.push({ ...label(String(side * perSide + i + 1), ox + x + a.width / 2, y + a.height / 2, size, (a.rotation + (tumble ? 180 : 0)) % 360), ...src });
-    });
+      items.push({ ...placeItem(rect(a.x + inset, a.y + inset, a.width - 2 * inset, a.height - 2 * inset, 'rgba(37, 99, 235, 0.07)', ACCENT, sheet.width * 0.004), place), ...src });
+      items.push({ ...placeItem(label(String(a.number), a.x + a.width / 2, a.y + a.height / 2, size, a.rotation), place), ...src });
+    }
     items.push({ ...rect(ox, 0, sheet.width, sheet.height, null, '#5b6470', sheet.width * 0.006), ...src });
   }
   return { widthUnits: sides * sheet.width + (sides - 1) * gap, heightUnits: sheet.height, items };

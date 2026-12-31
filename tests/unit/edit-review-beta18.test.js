@@ -291,7 +291,12 @@ test('F-02: a long new text fills TRNs with whole characters only', async () => 
 test('F-15: a long run of EBCDIC small letters is split into fields between characters', async () => {
   const { splitText } = await import('../../src/lib/edit/text-edit.js');
   const run = new Uint8Array(33000).fill(0x81);
-  assert.throws(() => splitText(run, 32759), (e) => e.code === 'tooLong');
+  // A run in a font neoAFP does not know here: without a byte that begins a UTF-8 character
+  // every even distance is between characters.
+  assert.deepEqual(splitText(run, 32759).map((p) => p.length), [32758, 242]);
+  const cjk = new Uint8Array(33000).map((_, k) => (k % 2 ? 0x2d : 0x4e));
+  cjk.fill(0x9e, 200);
+  assert.ok(splitText(cjk, 32759).every((p) => p.length % 2 === 0), 'double-byte characters stay whole');
   const parts = splitText(run, 32759, { start: 0, lengths: Array(33000).fill(1) });
   assert.deepEqual(parts.map((p) => p.length), [32759, 241]);
 });
