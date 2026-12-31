@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Carattere sostitutivo per: {names}.",
     "export.pdf.restricted": "Incorporamento non consentito dal produttore: {names}.",
     "export.pdf.placeholders": "Segnaposto per oggetti mancanti: {count}.",
+    "export.pdf.drawn": "Pagine PDF incorporate inserite come immagine: {count} (pagina {pages}).",
     "export.pdf.failed": "Elementi mancanti nel PDF: {count} (pagina {pages}).",
     "export.png": "Pagina come immagine PNG",
     "export.tiff": "Pagina come immagine TIFF",

@@ -304,7 +304,8 @@ const MORE_NAMES = { ' ': 'space', '\u00a0': 'space', "'": 'quotesingle', '`': '
   '‘': 'quoteleft', '’': 'quoteright', 'ﬁ': 'fi', 'ﬂ': 'fl', '–': 'endash', '—': 'emdash', '†': 'dagger', '‡': 'daggerdbl', '·': 'periodcentered',
   '¶': 'paragraph', '•': 'bullet', '‚': 'quotesinglbase', '„': 'quotedblbase', '…': 'ellipsis', '‰': 'perthousand', '¿': 'questiondown',
   'Æ': 'AE', 'æ': 'ae', 'Ø': 'Oslash', 'ø': 'oslash', 'Œ': 'OE', 'œ': 'oe', 'Ł': 'Lslash', 'ł': 'lslash', 'ª': 'ordfeminine', 'º': 'ordmasculine',
-  'ß': 'germandbls', 'ı': 'dotlessi' };
+  'ß': 'germandbls', 'ı': 'dotlessi',
+  'ˆ': 'circumflex', '˜': 'tilde', '˘': 'breve', '˙': 'dotaccent', '˚': 'ring', '˝': 'hungarumlaut', '˛': 'ogonek', 'ˇ': 'caron' };
 
 /** Accents of decomposed letters → end of the glyph name. */
 const ACCENTS = { '\u0300': 'grave', '\u0301': 'acute', '\u0302': 'circumflex', '\u0303': 'tilde', '\u0308': 'dieresis', '\u030a': 'ring', '\u030c': 'caron', '\u0327': 'cedilla' };

@@ -132,28 +132,61 @@ export function readFontNames(d) {
 }
 
 /**
+ * Lists the character maps of a font (`cmap` table).
+ * @param {Uint8Array} d Font file bytes.
+ * @param {{offset: number}} table Location of the `cmap` table.
+ * @returns {{platform: number, encoding: number, format: number, sub: number}[]} Kind and offset of each.
+ */
+function cmapTables(d, table) {
+  const t = table.offset;
+  return Array.from({ length: Math.min(u(d, t + 2, 2), 64) }, (_, i) => {
+    const r = t + 4 + 8 * i;
+    const sub = t + u(d, r + 4, 4);
+    return { platform: u(d, r, 2), encoding: u(d, r + 2, 2), format: u(d, sub, 2), sub };
+  });
+}
+
+/**
+ * Reads the character maps of a font by platform and encoding, for simple fonts of PDF files.
+ * @param {Uint8Array} d Font file bytes.
+ * @returns {{platform: number, encoding: number, map: Map<number, number>}[]} Maps code → glyph index;
+ *   empty ones for unknown formats.
+ */
+export function characterMaps(d) {
+  const table = tableDirectory(d).get('cmap');
+  return table ? cmapTables(d, table).map(({ platform, encoding, format, sub }) => ({ platform, encoding, map: readCmapTable(d, format, sub) })) : [];
+}
+
+/**
  * Reads the character map: Unicode code point → glyph index (formats 4 and 12).
  * @param {Uint8Array} d Font file bytes.
  * @param {{offset: number}} table Location of the `cmap` table.
  * @returns {Map<number, number>} Mapping.
  */
 function readCmap(d, table) {
-  const t = table.offset;
-  const count = u(d, t + 2, 2);
   let best = null;
-  for (let i = 0; i < count; i++) {
-    const r = t + 4 + 8 * i;
-    const platform = u(d, r, 2);
-    const encoding = u(d, r + 2, 2);
-    const sub = t + u(d, r + 4, 4);
-    const format = u(d, sub, 2);
+  for (const { platform, format, sub } of cmapTables(d, table)) {
     const score = format === 12 ? 3 : format === 4 && (platform === 3 || platform === 0) ? 2 : 0;
-    if (score && (!best || score > best.score)) best = { sub, format, score, encoding };
+    if (score && (!best || score > best.score)) best = { sub, format, score };
   }
+  return best ? readCmapTable(d, best.format, best.sub) : new Map();
+}
+
+/**
+ * Reads one character map.
+ * @param {Uint8Array} d Font file bytes.
+ * @param {number} format Format: 0, 4, 6 or 12; others give an empty map.
+ * @param {number} sub Its offset.
+ * @returns {Map<number, number>} Code → glyph index.
+ */
+function readCmapTable(d, format, sub) {
   const map = new Map();
-  if (!best) return map;
-  const { sub, format } = best;
-  if (format === 12) {
+  if (format === 0) {
+    for (let c = 0; c < 256; c++) if (d[sub + 6 + c]) map.set(c, d[sub + 6 + c]);
+  } else if (format === 6) {
+    const first = u(d, sub + 6, 2);
+    for (let i = u(d, sub + 8, 2) - 1; i >= 0; i--) if (u(d, sub + 10 + 2 * i, 2)) map.set(first + i, u(d, sub + 10 + 2 * i, 2));
+  } else if (format === 12) {
     const groups = u(d, sub + 12, 4);
     for (let g = 0; g < groups; g++) {
       const r = sub + 16 + 12 * g;
@@ -162,7 +195,7 @@ function readCmap(d, table) {
       const glyph = u(d, r + 8, 4);
       for (let c = start; c <= end; c++) map.set(c, glyph + c - start);
     }
-  } else {
+  } else if (format === 4) {
     const segs = u(d, sub + 6, 2) / 2;
     const ends = sub + 14;
     const starts = ends + 2 * segs + 2;

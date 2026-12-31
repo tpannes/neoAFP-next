@@ -20,6 +20,8 @@ const MIN_LINE = 2.4;
 const TOLERANCE = 0.5;
 /** Most bytes of a string (annex C.2: 32,767), in glyphs of two bytes. */
 const MOST_CODES = 16000;
+/** Sets what the operators here change back to what a page begins with (8.4.1). */
+const INITIAL_STATE = '0 g 0 G 1 w 0 J 0 j []0 d';
 const CAPS = { butt: 0, round: 1, square: 2 };
 const JOINS = { miter: 0, round: 1, bevel: 2 };
 
@@ -163,8 +165,9 @@ export class ContentWriter {
    * Creates a writer for the pages of a file.
    * @param {{file: import('./file.js').PdfFile, fonts: import('./fonts.js').PdfFonts,
    *   typefaces: import('./typefaces.js').Typefaces, images: import('./images.js').PdfImages,
-   *   failed: (item: object, reason: string) => void}} parts Parts of the file; `failed` is told what
-   *   could not be written.
+   *   failed: (item: object, reason: string) => void, drawn?: (item: object, reason: string) => void}} parts Parts
+   *   of the file; `failed` is told what could not be written, `drawn` which pages of embedded PDFs became
+   *   images.
    */
   constructor(parts) {
     Object.assign(this, parts);
@@ -238,7 +241,7 @@ export class ContentWriter {
     }
     // A form begins with the state it is painted in; its operators rely on the initial one.
     s.opacity(1);
-    s.ops.push('0 g 0 G 1 w 0 J 0 j []0 d', `${name} Do`);
+    s.ops.push(INITIAL_STATE, `${name} Do`);
     s.restore();
   }
 
@@ -450,7 +453,8 @@ export class ContentWriter {
   }
 
   /**
-   * Writes an image into its rectangle, turned about the rectangle's origin.
+   * Writes an image, or the original page of an embedded PDF, into its rectangle, turned about the rectangle's
+   * origin.
    * @param {Stream} s Stream.
    * @param {object} item Item of type 'image' or 'pdf'.
    * @returns {Promise<void>} Resolves when written.
@@ -462,11 +466,14 @@ export class ContentWriter {
     if (!width || !height) return;
     const rad = ((item.rotation ?? 0) * Math.PI) / 180;
     const [cos, sin] = [Math.cos(rad), Math.sin(rad)];
+    if (image.reason) this.drawn?.(item, image.reason);
     s.opacity(1);
     if (image.color) s.set('fill', colorOperator(image.color));
     s.save();
-    // Images fill the unit square with y up (8.9.5).
-    s.ops.push(`${nums([width * cos, width * sin, height * sin, -height * cos, x - height * sin, y + height * cos], 3)} cm ${s.use('XObject', 'X', image.ref)} Do`);
+    // A page begins with the initial state. It has its own size; images fill the unit square with y up (8.9.5).
+    if (image.size) s.ops.push(INITIAL_STATE);
+    const [w, h] = image.size ?? [1, 1];
+    s.ops.push(`${nums([(width / w) * cos, (width / w) * sin, (height / h) * sin, (-height / h) * cos], image.size ? 8 : 3)} ${nums([x - height * sin, y + height * cos], 3)} cm ${s.use('XObject', 'X', image.ref)} Do`);
     s.restore();
   }
 

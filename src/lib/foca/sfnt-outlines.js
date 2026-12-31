@@ -50,7 +50,10 @@ export function sfntOutlineReader(d, fontIndex = 0) {
   const cache = new Map();
   let get = null;
   if (tables.has('glyf') && tables.has('loca')) get = glyfReader(d, tables, head);
-  else if (tables.has('CFF ')) get = cffReader(d, tables.get('CFF ').offset);
+  else if (tables.has('CFF ')) {
+    const font = readCff(d.subarray(tables.get('CFF ').offset));
+    get = (gid) => font.outline(gid)?.path;
+  }
   if (!get) return null;
   return {
     unitsPerEm,
@@ -258,54 +261,28 @@ function cffDict(d) {
  */
 const bias = (count) => (count < 1240 ? 107 : count < 33900 ? 1131 : 32768);
 
-/**
- * OpenType CFF outlines.
- * @param {Uint8Array} d Font bytes.
- * @param {number} cff Offset of the CFF table.
- * @returns {(gid: number) => Array<Array<string|number>>} Path of a glyph.
- */
-function cffReader(d, cff) {
-  const names = cffIndex(d, cff + d[cff + 2]);
-  const topIdx = cffIndex(d, names.end);
-  const strings = cffIndex(d, topIdx.end);
-  const gsubrs = cffIndex(d, strings.end).items;
-  const top = cffDict(topIdx.items[0] ?? new Uint8Array(0));
-  const charStrings = cffIndex(d, cff + (top.get(17)?.[0] ?? 0)).items;
-  const privateSubrs = (dict) => {
-    const [size, off] = dict.get(18) ?? [0, 0];
-    const priv = cffDict(d.subarray(cff + off, cff + off + size));
-    return priv.has(19) ? cffIndex(d, cff + off + priv.get(19)[0]).items : [];
-  };
-  // CID-keyed fonts: a Private DICT (and local subroutines) per font of the FDArray.
-  let subrsFor = () => privateSubrs(top);
-  if (top.has(1236) && top.has(1237)) {
-    const fds = cffIndex(d, cff + top.get(1236)[0]).items.map((fd) => privateSubrs(cffDict(fd)));
-    const sel = cff + top.get(1237)[0];
-    const fdOf = (gid) => {
-      if (d[sel] === 0) return d[sel + 1 + gid];
-      const n = u16(d, sel + 1);
-      for (let i = 0; i < n; i++) {
-        const first = u16(d, sel + 3 + i * 3);
-        const next = u16(d, sel + 3 + (i + 1) * 3);
-        if (gid >= first && gid < next) return d[sel + 5 + i * 3];
-      }
-      return 0;
-    };
-    subrsFor = (gid) => fds[fdOf(gid)] ?? [];
-  } else {
-    const local = privateSubrs(top);
-    subrsFor = () => local;
-  }
-  return (gid) => (charStrings[gid] ? type2(charStrings[gid], subrsFor(gid), gsubrs) : null);
-}
-
 /** Names of the standard strings after those of StandardEncoding, from 150 on (#5176, appendix A). */
 const MORE_STRINGS = ('onesuperior logicalnot mu trademark Eth onehalf plusminus Thorn onequarter divide brokenbar degree thorn threequarters '
   + 'twosuperior registered minus eth multiply threesuperior copyright Aacute Acircumflex Adieresis Agrave Aring Atilde Ccedilla Eacute '
   + 'Ecircumflex Edieresis Egrave Iacute Icircumflex Idieresis Igrave Ntilde Oacute Ocircumflex Odieresis Ograve Otilde Scaron Uacute '
   + 'Ucircumflex Udieresis Ugrave Yacute Ydieresis Zcaron aacute acircumflex adieresis agrave aring atilde ccedilla eacute ecircumflex '
   + 'edieresis egrave iacute icircumflex idieresis igrave ntilde oacute ocircumflex odieresis ograve otilde scaron uacute ucircumflex '
-  + 'udieresis ugrave yacute ydieresis zcaron').split(' ');
+  + 'udieresis ugrave yacute ydieresis zcaron'
+  + ' exclamsmall Hungarumlautsmall dollaroldstyle dollarsuperior ampersandsmall Acutesmall parenleftsuperior parenrightsuperior '
+  + 'twodotenleader onedotenleader zerooldstyle oneoldstyle twooldstyle threeoldstyle fouroldstyle fiveoldstyle sixoldstyle '
+  + 'sevenoldstyle eightoldstyle nineoldstyle commasuperior threequartersemdash periodsuperior questionsmall asuperior bsuperior '
+  + 'centsuperior dsuperior esuperior isuperior lsuperior msuperior nsuperior osuperior rsuperior ssuperior tsuperior ff ffi ffl '
+  + 'parenleftinferior parenrightinferior Circumflexsmall hyphensuperior Gravesmall Asmall Bsmall Csmall Dsmall Esmall Fsmall Gsmall '
+  + 'Hsmall Ismall Jsmall Ksmall Lsmall Msmall Nsmall Osmall Psmall Qsmall Rsmall Ssmall Tsmall Usmall Vsmall Wsmall Xsmall Ysmall '
+  + 'Zsmall colonmonetary onefitted rupiah Tildesmall exclamdownsmall centoldstyle Lslashsmall Scaronsmall Zcaronsmall Dieresissmall '
+  + 'Brevesmall Caronsmall Dotaccentsmall Macronsmall figuredash hypheninferior Ogoneksmall Ringsmall Cedillasmall questiondownsmall '
+  + 'oneeighth threeeighths fiveeighths seveneighths onethird twothirds zerosuperior foursuperior fivesuperior sixsuperior '
+  + 'sevensuperior eightsuperior ninesuperior zeroinferior oneinferior twoinferior threeinferior fourinferior fiveinferior sixinferior '
+  + 'seveninferior eightinferior nineinferior centinferior dollarinferior periodinferior commainferior Agravesmall Aacutesmall '
+  + 'Acircumflexsmall Atildesmall Adieresissmall Aringsmall AEsmall Ccedillasmall Egravesmall Eacutesmall Ecircumflexsmall '
+  + 'Edieresissmall Igravesmall Iacutesmall Icircumflexsmall Idieresissmall Ethsmall Ntildesmall Ogravesmall Oacutesmall '
+  + 'Ocircumflexsmall Otildesmall Odieresissmall OEsmall Oslashsmall Ugravesmall Uacutesmall Ucircumflexsmall Udieresissmall '
+  + 'Yacutesmall Thornsmall Ydieresissmall 001.000 001.001 001.002 001.003 Black Bold Book Light Medium Regular Roman Semibold').split(' ');
 
 /** Number of standard strings; higher string numbers are in the font. */
 const STANDARD_STRINGS = 391;
@@ -313,48 +290,118 @@ const STANDARD_STRINGS = 391;
 /**
  * Reads a bare CFF font whose glyphs have names (not CID-keyed), such as the Foxit fonts of pdf.js.
  * @param {Uint8Array} d CFF data.
- * @returns {{unitsPerEm: number, glyphs: Map<string, number>, outline: (gid: number) =>
- *   {path: Array<Array<string|number>>, advance: number}|null}|null} Glyph numbers by name and the outlines, or
- *   null if it is not such a font.
+ * @returns {CffFont|null} Font, or null if it is not such a font.
  */
 export function cffFont(d) {
   if (d[0] !== 1 || d.length < 8) return null;
+  const font = readCff(d);
+  return font.keyed || !font.count ? null : font;
+}
+
+/**
+ * A font in the Compact Font Format.
+ * @typedef {object} CffFont
+ * @property {boolean} keyed The glyphs have numbers (CIDs) instead of names.
+ * @property {boolean} sound The parts of the font are where it says, and complete.
+ * @property {number} unitsPerEm Units per em.
+ * @property {number} count Glyphs.
+ * @property {Map<string|number, number>} glyphs Name or CID → glyph number, without the missing character.
+ * @property {() => string[]} encoding Gives the names of its encoding by code.
+ * @property {(gid: number) => {path: Array<Array<string|number>>, advance: number}|null} outline Outline and width.
+ */
+
+/**
+ * Reads the first font of CFF data (#5176).
+ * @param {Uint8Array} d CFF data.
+ * @returns {CffFont} Font.
+ */
+export function readCff(d) {
   const topIdx = cffIndex(d, cffIndex(d, d[2]).end);
   const strings = cffIndex(d, topIdx.end);
   const gsubrs = cffIndex(d, strings.end).items;
   const top = cffDict(topIdx.items[0] ?? new Uint8Array(0));
-  if (!top.has(17) || top.has(1230)) return null;
-  const charStrings = cffIndex(d, top.get(17)[0]).items;
-  const [size, off] = top.get(18) ?? [0, 0];
-  const priv = cffDict(d.subarray(off, off + size));
-  const subrs = priv.has(19) ? cffIndex(d, off + priv.get(19)[0]).items : [];
+  const charStrings = top.has(17) ? cffIndex(d, top.get(17)[0]).items : [];
+  const keyed = top.has(1230);
+  const privateOf = (dict) => {
+    const [size, off] = dict.get(18) ?? [0, 0];
+    const priv = cffDict(d.subarray(off, off + size));
+    return { priv, subrs: priv.has(19) ? cffIndex(d, off + priv.get(19)[0]).items : [] };
+  };
+  // CID-keyed fonts have a Private DICT (and local subroutines) for each font of the FDArray.
+  const parts = top.has(1236) ? cffIndex(d, top.get(1236)[0]).items.map(cffDict) : [top];
+  const privates = parts.map(privateOf);
+  const select = top.get(1237)?.[0];
+  const partOf = (gid) => {
+    if (select === undefined) return 0;
+    if (d[select] === 0) return d[select + 1 + gid];
+    for (let i = u16(d, select + 1) - 1; i >= 0; i--) if (gid >= u16(d, select + 3 + i * 3)) return d[select + 5 + i * 3];
+    return 0;
+  };
 
   const standard = [null, ...Object.values(STANDARD_ENCODING), ...MORE_STRINGS];
   const nameOf = (sid) => (sid < STANDARD_STRINGS ? standard[sid] : String.fromCharCode(...(strings.items[sid - STANDARD_STRINGS] ?? [])));
   const glyphs = new Map();
+  const note = (gid, id) => {
+    const key = keyed ? id : nameOf(id);
+    if (key) glyphs.set(key, gid);
+  };
   const charset = top.get(15)?.[0] ?? 0;
+  const offsets = [15, 16, 17, 1236, 1237].map((key) => top.get(key)?.[0] ?? 0);
+  // Operators of the Top DICT (#5176, table 9)
+  const known = (op) => op <= 5 || (op >= 13 && op <= 18) || (op >= 1200 && op <= 1208) || (op >= 1220 && op <= 1223) || (op >= 1230 && op <= 1238);
+  const complete = [...top.keys()].every(known) && offsets.every((at) => at >= 0 && at < d.length)
+    && parts.map((dict) => dict.get(18) ?? [0, 0]).every(([size, off]) => size >= 0 && off >= 0 && off + size <= d.length);
   if (charset <= 2) {
     // Predefined: ISOAdobe has the standard strings in their order.
-    if (charset === 0) for (let gid = 1; gid < charStrings.length; gid++) if (nameOf(gid)) glyphs.set(nameOf(gid), gid);
+    if (charset === 0) for (let gid = 1; gid < charStrings.length; gid++) note(gid, gid);
   } else {
     const format = d[charset];
     for (let gid = 1, at = charset + 1; gid < charStrings.length && at + 1 < d.length;) {
       const first = u16(d, at);
       const left = format === 0 ? 0 : format === 1 ? d[at + 2] : u16(d, at + 2);
-      for (let i = 0; i <= left && gid < charStrings.length; i++, gid++) if (nameOf(first + i)) glyphs.set(nameOf(first + i), gid);
+      for (let i = 0; i <= left && gid < charStrings.length; i++, gid++) note(gid, first + i);
       at += 2 + format;
     }
   }
   return {
-    unitsPerEm: Math.round(1 / (top.get(1207)?.[0] || 0.001)),
+    keyed,
+    // Each glyph but the first has a name or number and a program.
+    sound: complete && glyphs.size === charStrings.length - 1 && charStrings.every((code) => code.length > 0),
+    unitsPerEm: Math.round(1 / ((top.get(1207) ?? parts[0].get(1207))?.[0] || 0.001)),
+    count: charStrings.length,
     glyphs,
+    encoding: () => cffEncoding(d, top.get(16)?.[0] ?? 0, glyphs, nameOf),
     outline: (gid) => {
       if (!charStrings[gid]) return null;
+      const { priv, subrs } = privates[partOf(gid)] ?? { priv: new Map(), subrs: [] };
       const metrics = {};
       const path = type2(charStrings[gid], subrs, gsubrs, metrics);
       return { path, advance: metrics.width === undefined ? priv.get(20)?.[0] ?? 0 : (priv.get(21)?.[0] ?? 0) + metrics.width };
     },
   };
+}
+
+/**
+ * Reads the encoding of a CFF font (#5176, 12).
+ * @param {Uint8Array} d CFF data.
+ * @param {number} at Its offset; 0 for StandardEncoding, 1 for the one of expert fonts, which is not known here.
+ * @param {Map<string|number, number>} glyphs Name → glyph number.
+ * @param {(sid: number) => string|undefined} nameOf Gives the string of a number.
+ * @returns {string[]} Names by code.
+ */
+function cffEncoding(d, at, glyphs, nameOf) {
+  if (at <= 1) return at ? [] : STANDARD_ENCODING;
+  const names = [...glyphs].reduce((list, [name, gid]) => { list[gid] = name; return list; }, []);
+  const out = [];
+  let gid = 1;
+  let pos = at + 2;
+  for (let i = d[at + 1]; i > 0; i--) {
+    const first = d[pos++];
+    for (let left = d[at] & 127 ? d[pos++] : 0, code = first; left >= 0; left--) out[code++] = names[gid++];
+  }
+  // Codes of glyphs that have several
+  if (d[at] & 128) for (let i = d[pos++]; i > 0; i--, pos += 3) out[d[pos]] = nameOf(u16(d, pos + 1));
+  return out;
 }
 
 /**

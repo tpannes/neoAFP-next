@@ -426,6 +426,7 @@
     "export.pdf.substituted": "使用替代字体：{names}。",
     "export.pdf.restricted": "制造商不允许嵌入的字体：{names}。",
     "export.pdf.placeholders": "缺失对象的占位符：{count} 个。",
+    "export.pdf.drawn": "以图像形式导出的嵌入 PDF 页面：{count}（第 {pages} 页）。",
     "export.pdf.failed": "PDF 中缺少的元素：{count} 个（第 {pages} 页）。",
     "export.png": "将页面导出为 PNG 图像",
     "export.tiff": "将页面导出为 TIFF 图像",

@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Fuente de sustitución para: {names}.",
     "export.pdf.restricted": "El fabricante no permite incrustar: {names}.",
     "export.pdf.placeholders": "Marcadores de objetos que faltan: {count}.",
+    "export.pdf.drawn": "Páginas PDF incrustadas incluidas como imagen: {count} (página {pages}).",
     "export.pdf.failed": "Elementos que faltan en el PDF: {count} (página {pages}).",
     "export.png": "Página como imagen PNG",
     "export.tiff": "Página como imagen TIFF",

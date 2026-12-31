@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Substitute font for: {names}.",
     "export.pdf.restricted": "Not licensed for embedding by the maker: {names}.",
     "export.pdf.placeholders": "Placeholders for missing objects: {count}.",
+    "export.pdf.drawn": "Embedded PDF pages included as images: {count} (page {pages}).",
     "export.pdf.failed": "Elements missing in the PDF: {count} (page {pages}).",
     "export.png": "Page as PNG image",
     "export.tiff": "Page as TIFF image",

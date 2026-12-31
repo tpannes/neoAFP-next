@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Vervangend lettertype voor: {names}.",
     "export.pdf.restricted": "Insluiten niet toegestaan door de maker: {names}.",
     "export.pdf.placeholders": "Tijdelijke aanduidingen voor ontbrekende objecten: {count}.",
+    "export.pdf.drawn": "Ingesloten PDF-pagina's als afbeelding: {count} (pagina {pages}).",
     "export.pdf.failed": "Elementen die in de PDF ontbreken: {count} (pagina {pages}).",
     "export.png": "Pagina als PNG-afbeelding",
     "export.tiff": "Pagina als TIFF-afbeelding",

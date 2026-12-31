@@ -38,9 +38,9 @@ function summary(report) {
   if (report.substituted.length) out.push(t('export.pdf.substituted', { names: report.substituted.join(', ') }));
   if (report.restricted.length) out.push(t('export.pdf.restricted', { names: report.restricted.join(', ') }));
   if (report.placeholders) out.push(t('export.pdf.placeholders', { count: report.placeholders }));
-  if (report.failed.length) {
-    const pages = [...new Set(report.failed.map((f) => f.page))].sort((a, b) => a - b);
-    out.push(t('export.pdf.failed', { count: report.failed.length, pages: rangeText(pages) }));
+  for (const kind of ['drawn', 'failed']) {
+    const pages = [...new Set(report[kind].map((f) => f.page))].sort((a, b) => a - b);
+    if (pages.length) out.push(t(`export.pdf.${kind}`, { count: report[kind].length, pages: rangeText(pages) }));
   }
   return out.join(' ');
 }

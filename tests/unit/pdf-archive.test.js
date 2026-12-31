@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { exportPdf } from '../../src/lib/export/pdf/pdf-export.js';
 import { createWorkspace } from '../../src/lib/workspace.js';
 import { createBlobSource } from '../../src/lib/io/byte-source.js';
+import { readFontMetrics } from '../../src/lib/foca/opentype.js';
+import { FONT, fontObjects, onePage, packed, stream } from '../helpers/pdf-documents.js';
 
 const ROOT = new URL('../../', import.meta.url);
 const FONTS = { serif: 'FoxitSerif.pfb', 'sans-serif': 'LiberationSans-Regular.ttf', monospace: 'FoxitFixed.pfb' };
@@ -47,6 +49,29 @@ test('veraPDF accepts the PDF/A-2b files and refuses damaged ones', { skip: !pro
     const call = async (method) => (method === 'getGlyphs' ? { unitsPerEm: 1000, design: 'g', glyphs: [{ id: 1, path: area.commands, advance: 600 }] } : { mimeType: 'image/png', encodedBytes: new Uint8Array(8), width: 40, height: 40 });
     const good = (await write('good-items.pdf', { pages: [1, 2], source: { call, substituteFont, drawChar, pixelsOf },
       model: async (n) => ({ widthUnits: n === 1 ? 11906 : 20, heightUnits: 16838, items: n === 1 ? items : [] }) })).toString('latin1');
+    // Pages of embedded PDFs: with what is allowed they are copied, the last two become images.
+    const { advance, unitsPerEm } = readFontMetrics(FONT);
+    const documents = [
+      onePage({ page: '/Rotate 90/CropBox[5 5 150 90]/Annots[<</Subtype/Link/Rect[0 0 9 9]/Border[0 0 0]>>]', catalog: '/OpenAction<</S/JavaScript/JS(x)>>' }),
+      onePage({ content: '/G gs /C cs 1 scn 0 0 90 90 re f /X Do BI/W 2/H 2/BPC 8/CS/RGB ID abcdefghijkl EI', page: '/Group<</S/Transparency>>',
+        resources: '/ExtGState<</G<</ca .5/BM/Multiply/OPM 1/TR/Identity/SMask<</S/Luminosity/G 10 0 R>>>>>>/ColorSpace<</C[/Separation/Gold/DeviceRGB 11 0 R]>>/XObject<</X 12 0 R>>',
+        objects: { 10: stream('/Type/XObject/Subtype/Form/BBox[0 0 200 100]/Group<</S/Transparency/CS/DeviceGray>>', '1 g 0 0 200 100 re f'), 11: '<</FunctionType 2/Domain[0 1]/C0[1 1 1]/C1[1 .8 0]/N 1>>',
+          12: packed('/Type/XObject/Subtype/Image/Width 2/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray/Interpolate true/SMask 13 0 R', 'abcd'), 13: stream('/Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray', 'x') } }),
+      onePage({ content: 'BT /F1 20 Tf 5 5 Td <0041> Tj ET', objects: { ...fontObjects(20), 5: '<</Type/Font/Subtype/Type0/BaseFont/ABCDEF+Demo/Encoding/Identity-H/DescendantFonts[10 0 R]>>',
+        10: `<</Type/Font/Subtype/CIDFontType2/BaseFont/ABCDEF+Demo/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000/W[65[${Math.round((advance(65) * 1000) / unitsPerEm)}]]/FontDescriptor 21 0 R>>` } }),
+      onePage({ content: '0 0 0 1 k 0 0 9 9 re f' }),
+      onePage({ objects: { 5: '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>' } }),
+    ];
+    const drawn = [];
+    for (const [i, bytes] of documents.entries()) {
+      const chunks = [];
+      const item = { type: 'pdf', objectRef: 'f:1', pageNumber: 1, rotation: 0, rect: { x: 0, y: 0, width: 4000, height: 2000 } };
+      const report = await exportPdf({ archive: true, sink: (b) => chunks.push(Buffer.from(b)), pages: [1], model: async () => ({ widthUnits: 11906, heightUnits: 16838, items: [item, { ...item, transparent: true }] }),
+        source: { call: async (method) => (method === 'getEmbeddedObjectBytes' ? { format: 'pdf', bytes } : null), substituteFont, drawChar, pixelsOf } });
+      drawn.push(report.drawn.length);
+      await writeFile(join(folder, `good-page-${i}.pdf`), Buffer.concat(chunks));
+    }
+    assert.deepEqual(drawn, [0, 0, 0, 2, 2]);
     // Damage that keeps the length, so that the cross-reference table stays right
     const damaged = { identifier: good.replace('/ID[', '/IX['), part: good.replace('<pdfaid:part>2<', '<pdfaid:part>7<'), profile: good.replace('/OutputIntents', '/OutputXntents'),
       widths: good.replace(/\/W\[1\[\d/, (m) => m.slice(0, -1) + ((Number(m.at(-1)) + 5) % 10)) };

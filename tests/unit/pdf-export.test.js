@@ -296,7 +296,7 @@ test('page ranges of a sample file: chosen pages in order, the same bytes each t
     return { report, chunks };
   };
   const first = await convert();
-  assert.deepEqual(first.report, { pages: 2, substituted: [], placeholders: 0, failed: [], restricted: [] });
+  assert.deepEqual(first.report, { pages: 2, substituted: [], placeholders: 0, failed: [], drawn: [], restricted: [] });
   assert.equal(readPdf(first.chunks).pages.length, 2);
   assert.ok(Buffer.concat(first.chunks).equals(Buffer.concat((await convert()).chunks)));
 });
