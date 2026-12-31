@@ -53,11 +53,12 @@ export function inflate(data, expected = 0) {
  * where it ends, for formats that put several streams one after another (EXI compression, T399).
  * @param {Uint8Array} data Bytes.
  * @param {number} [start] Offset of the stream.
+ * @param {number} [limit] Most decompressed bytes.
  * @returns {{bytes: Uint8Array, end: number}} Decompressed bytes and the offset after the stream.
- * @throws {RangeError} If the stream is cut or broken.
+ * @throws {RangeError} If the stream is cut, broken or too large.
  */
-export function inflateRaw(data, start = 0) {
-  return run(data, start, 0, true);
+export function inflateRaw(data, start = 0, limit = Infinity) {
+  return run(data, start, 0, true, limit);
 }
 
 /**
@@ -66,15 +67,17 @@ export function inflateRaw(data, start = 0) {
  * @param {number} pos Offset of the first block.
  * @param {number} expected Expected output size (a hint).
  * @param {boolean} strict Throw on cut or broken data instead of keeping what was decoded.
+ * @param {number} [limit] Most decompressed bytes.
  * @returns {{bytes: Uint8Array, end: number}} Decompressed bytes and the offset after the last block.
  */
-function run(data, pos, expected, strict) {
+function run(data, pos, expected, strict, limit = Infinity) {
   let bitBuf = 0;
   let bitCnt = 0;
   let out = new Uint8Array(Math.max(expected, 1024));
   let len = 0;
   const need = (n) => {
     if (len + n <= out.length) return;
+    if (len + n > limit) throw new RangeError('deflate data is too large');
     const bigger = new Uint8Array(Math.max(out.length * 2, len + n));
     bigger.set(out.subarray(0, len));
     out = bigger;

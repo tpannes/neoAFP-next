@@ -1,6 +1,6 @@
 /**
- * TIFF LZW decoder (task T065), used by IOCA compression X'0D' and by TIFF images in object
- * containers. Codes are read most significant bit first, starting with 9 bits; code 256 clears
+ * TIFF LZW decoder (task T065), used by IOCA compression X'0D', by TIFF images in object containers
+ * and by LZWDecode data of embedded PDFs. Codes are read most significant bit first, starting with 9 bits; code 256 clears
  * the table, 257 ends the data, and the code width grows one code early (TIFF 6.0, section 13).
  */
 
@@ -8,12 +8,19 @@
  * Decodes TIFF LZW data.
  * @param {Uint8Array} data Compressed bytes.
  * @param {number} [expected] Expected output size (stops early when reached; also sizes the buffer).
+ * @param {object} [strict] For PDF data; without it, damaged data is decoded as far as it goes.
+ * @param {number} strict.limit Most decompressed bytes.
+ * @param {boolean} strict.early The code width grows one code early.
  * @returns {Uint8Array} Decompressed bytes.
+ * @throws {RangeError} With `strict`, if the data is damaged or too large.
  */
-export function decodeLzw(data, expected = 0) {
+export function decodeLzw(data, expected = 0, strict = null) {
   let out = new Uint8Array(Math.max(expected, data.length * 3, 1024));
   let outLen = 0;
+  const early = strict && !strict.early ? 0 : 1;
+  let ended = false;
   const push = (seq) => {
+    if (strict && outLen + seq.length > strict.limit) throw new RangeError('LZW data is too large');
     if (outLen + seq.length > out.length) {
       const bigger = new Uint8Array(Math.max(out.length * 2, outLen + seq.length));
       bigger.set(out.subarray(0, outLen));
@@ -40,7 +47,7 @@ export function decodeLzw(data, expected = 0) {
       code = (code << 1) | b;
     }
     bitPos += width;
-    if (code === 257) break;
+    if (code === 257) { ended = true; break; }
     if (code === 256) {
       reset();
       width = 9;
@@ -66,8 +73,9 @@ export function decodeLzw(data, expected = 0) {
     }
     push(entry);
     prev = entry;
-    if (dict.length + 1 >= (1 << width) && width < 12) width++;
+    if (dict.length + early >= (1 << width) && width < 12) width++;
     if (expected && outLen >= expected) break;
   }
+  if (strict && !ended) throw new RangeError('LZW data is damaged');
   return out.subarray(0, outLen);
 }

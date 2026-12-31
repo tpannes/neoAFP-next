@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Ersatzschrift für: {names}.",
     "export.pdf.restricted": "Laut Hersteller nicht zum Einbetten freigegeben: {names}.",
     "export.pdf.placeholders": "Platzhalter für fehlende Objekte: {count}.",
+    "export.pdf.drawn": "Eingebettete PDF-Seiten als Bild: {count} (Seite {pages}).",
     "export.pdf.failed": "Im PDF fehlende Elemente: {count} (Seite {pages}).",
     "export.png": "Seite als PNG-Bild",
     "export.tiff": "Seite als TIFF-Bild",

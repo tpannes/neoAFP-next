@@ -119,8 +119,9 @@ How much code was written, how many tokens it took and what it cost up to versio
   each medium map of a form definition as a diagram, and download any resource with its exact
   original bytes, a preview as PNG or TIFF, or the whole list as CSV.
 - **Take pages with you.** Export the whole file or a page range as PDF, with searchable text,
-  embedded fonts and sharp graphics, on request as PDF/A-2b for archiving. Or save the current
-  page as a PNG or TIFF image, or as plain text in reading order.
+  embedded fonts and sharp graphics, on request as PDF/A-2b for archiving. Pages of embedded PDFs
+  keep their text and lines where possible. Or save the current page as a PNG or TIFF image, or as
+  plain text in reading order.
 - **Use it in your language.** The interface speaks English, German, French, Spanish, Italian,
   Dutch, Simplified Chinese and Japanese, follows your browser's language, and has a light and
   a dark theme; the settings menu changes both.

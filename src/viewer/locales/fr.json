@@ -426,6 +426,7 @@
     "export.pdf.substituted": "Police de remplacement pour : {names}.",
     "export.pdf.restricted": "Incorporation non autorisée par l'éditeur de la police : {names}.",
     "export.pdf.placeholders": "Espaces réservés pour des objets manquants : {count}.",
+    "export.pdf.drawn": "Pages PDF incorporées sous forme d'image : {count} (page {pages}).",
     "export.pdf.failed": "Éléments absents du PDF : {count} (page {pages}).",
     "export.png": "Page en image PNG",
     "export.tiff": "Page en image TIFF",

@@ -5,19 +5,23 @@
  * - JPEG data that the page shows as it is, JPEG 2000 and JBIG2 data: taken over unchanged;
  * - other pixels compressed with a row predictor, with a soft mask where they are transparent.
  *
- * What the library cannot decode itself (PNG, GIF, SVG, JPEG with adjustments, tiles, pages of embedded
- * PDFs) comes as pixels from `source.pixelsOf`.
+ * Pages of embedded PDFs are copied as they are where that is possible (embedded-pages.js). What the
+ * library cannot decode itself (PNG, GIF, SVG, JPEG with adjustments, tiles, the other PDF pages) comes
+ * as pixels from `source.pixelsOf`.
  */
 
 import { jpegSegments, isFrameMarker } from '../../objcontainer/jpeg-markers.js';
 import { isJp2File } from '../../objcontainer/image-pdf.js';
 import { packedRows } from './fonts.js';
 import { jpxFitsArchive, usableProfile } from './archive.js';
+import { EmbeddedPages } from './embedded-pages.js';
 
 /**
  * @typedef {object} PdfImage
  * @property {number} ref Object number of the image.
  * @property {string|null} color Color an image mask is painted in ("#rrggbb"); null for other images.
+ * @property {number[]} [size] Width and height of a form in points: the original page of an embedded PDF.
+ * @property {string} [reason] Why a page of an embedded PDF became an image.
  */
 
 /**
@@ -112,6 +116,7 @@ export class PdfImages {
   constructor(file, source) {
     this.file = file;
     this.source = source;
+    this.pages = new EmbeddedPages(file, source);
     /** @type {Map<string, Promise<PdfImage|null>>} Images that were asked for, also those that failed. */
     this.known = new Map();
   }
@@ -136,8 +141,8 @@ export class PdfImages {
   }
 
   /**
-   * An image that is a page of a document for the viewer: original JPEG 2000 and JBIG2 data, or the
-   * drawn page of an embedded PDF.
+   * An image that is a page of a document for the viewer: original JPEG 2000 and JBIG2 data, or the page
+   * of an embedded PDF, as it is or drawn.
    * @param {object} item Item of type 'pdf'.
    * @returns {Promise<PdfImage|null>} Image.
    */
@@ -145,7 +150,13 @@ export class PdfImages {
     const own = await this.source.call('getEncodedImage', item.objectRef);
     // JPXDecode takes JP2 files, which name their colors (7.4.9); a bare codestream is decoded.
     const fits = own?.filter !== 'JPXDecode' || (this.file.archive ? jpxFitsArchive : isJp2File)(own.data);
-    if (!own || !fits) return this.#decoded(item);
+    if (!own) {
+      const page = await this.pages.form(item);
+      if (!page.reason) return { ref: page.ref, color: null, size: page.size };
+      const drawn = await this.#decoded(item);
+      return drawn && { ...drawn, reason: page.reason };
+    }
+    if (!fits) return this.#decoded(item);
     const kind = own.imageMask ? '/ImageMask true/BitsPerComponent 1' : '';
     const ref = this.file.shared(`/Type/XObject/Subtype/Image/Width ${own.width}/Height ${own.height}${kind}/Filter/${own.filter}`, own.data);
     return { ref, color: own.imageMask ? '#000000' : null };

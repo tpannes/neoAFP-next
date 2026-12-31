@@ -426,6 +426,7 @@
     "export.pdf.substituted": "代替フォントを使用: {names}。",
     "export.pdf.restricted": "製造元が埋め込みを許可していないフォント: {names}。",
     "export.pdf.placeholders": "見つからないオブジェクトのプレースホルダー: {count}個。",
+    "export.pdf.drawn": "画像として含めた埋め込みPDFページ: {count}件（ページ{pages}）。",
     "export.pdf.failed": "PDFに含まれていない要素: {count}個（ページ{pages}）。",
     "export.png": "ページを PNG 画像で",
     "export.tiff": "ページを TIFF 画像で",

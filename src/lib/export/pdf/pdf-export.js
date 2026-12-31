@@ -17,7 +17,7 @@ import { ContentWriter } from './content.js';
  * Where the export gets what the render models only refer to.
  * @typedef {object} PdfSource
  * @property {(method: string, ...args: any[]) => Promise<any>|any} call Calls a workspace method (getGlyphs,
- *   getFontBytes, getImagePixels, getEncodedImage).
+ *   getFontBytes, getImagePixels, getEncodedImage, getEmbeddedObjectBytes).
  * @property {(family: string) => Promise<{name: string, bytes: Uint8Array}|null>} [substituteFont] Font file for
  *   missing fonts: 'serif', 'sans-serif' or 'monospace'.
  * @property {(char: string, family: string) => Promise<object|null>|object|null} [drawChar] Draws a character that no font has:
@@ -33,6 +33,7 @@ import { ContentWriter } from './content.js';
  * @property {string[]} substituted Names of the missing or unreadable fonts that were replaced.
  * @property {number} placeholders Number of placeholders for objects that are missing or not supported.
  * @property {{page: number, reason: string}[]} failed What could not be written.
+ * @property {{page: number, reason: string}[]} drawn Pages of embedded PDFs that became images.
  * @property {string[]} restricted PDF/A only: names of embedded fonts whose maker does not allow that.
  */
 
@@ -52,11 +53,12 @@ import { ContentWriter } from './content.js';
 export async function exportPdf({ pages, model, source, sink, archive = false, hideTestPrint = false, progress = null, cancelled = null }) {
   const file = new PdfFile(sink, archive);
   const fonts = new PdfFonts(file);
-  const report = { pages: 0, substituted: new Set(), placeholders: 0, failed: [] };
+  const report = { pages: 0, substituted: new Set(), placeholders: 0, failed: [], drawn: [] };
   let current = 0;
   const typefaces = new Typefaces(source, archive);
   const writer = new ContentWriter({ file, fonts, typefaces, images: new PdfImages(file, source),
-    failed: (item, reason) => report.failed.push({ page: current, reason }) });
+    failed: (item, reason) => report.failed.push({ page: current, reason }),
+    drawn: (item, reason) => report.drawn.push({ page: current, reason }) });
   for (const page of pages) {
     if (cancelled?.()) return null;
     current = page;
