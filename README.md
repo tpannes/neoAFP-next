@@ -11,6 +11,9 @@ never leave your device — there is no server component, no upload and no reque
 
 **Open neoAFP in your browser: [neoafp.com](https://neoafp.com)**
 
+Manual: [English](https://tpannes.github.io/neoAFP/manual/en.html) ·
+[Deutsch](https://tpannes.github.io/neoAFP/manual/de.html), also in the menu of neoAFP
+
 ![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](assets/screenshots/startscreen.jpg)
 
 ## How neoAFP was built

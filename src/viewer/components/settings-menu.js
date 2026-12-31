@@ -7,6 +7,7 @@
  * - Language: every interface language by its own name with a small flag (local image files: flag
  *   emoji are not drawn on every system);
  * - Theme: system, light or dark (theme.js);
+ * - Manual (manual/, in German and English): opens in a new tab;
  * - Release notes and About neoAFP: each opens its dialog and closes the panel.
  * Language and theme are radio buttons, so the arrow keys work as everywhere. A choice applies at
  * once and the panel stays open; Escape (focus back on the button), a click outside or the
@@ -20,6 +21,10 @@ import { storedTheme, setTheme } from '../theme.js';
 /** Flag file (in assets/flags/) per language tag; languages without an entry show no flag. */
 const FLAGS = { en: 'gb', de: 'de', fr: 'fr', es: 'es', it: 'it', nl: 'nl', 'zh-Hans': 'cn', ja: 'jp' };
 const FLAG_DIR = new URL('../assets/flags/', import.meta.url);
+
+/** The manual; it exists in German and English, the other interface languages open the English one. */
+const MANUAL_DIR = new URL('../../../manual/', import.meta.url);
+const MANUAL_LANGUAGES = ['de', 'en'];
 
 /** The themes (value, icon, text key); '' follows the system. */
 const THEMES = [['', 'themeSystem', 'theme.system'], ['light', 'sun', 'theme.light'], ['dark', 'moon', 'theme.dark']];
@@ -149,12 +154,21 @@ export class SettingsMenu extends HTMLElement {
   }
 
   /**
-   * Builds the section with the items that open a dialog.
+   * Builds the section with the manual and the items that open a dialog.
    * @returns {HTMLElement} Section.
    */
   #dialogSection() {
     const section = document.createElement('section');
     section.className = 'settings-links';
+    this.manual = document.createElement('a');
+    this.manual.className = 'settings-link with-icon';
+    this.manual.target = '_blank';
+    this.manual.rel = 'noopener';
+    const name = document.createElement('span');
+    name.dataset.i18n = 'manual.open';
+    this.manual.append(icon('book'), name);
+    this.manual.addEventListener('click', () => this.toggle(false));
+    section.append(this.manual);
     for (const [iconName, key, dialog] of [['sparkle', 'releaseNotes.title', this.app.releaseNotes], ['info', 'about.open', this.app.about]]) {
       const item = iconButton(iconName, key, { className: 'settings-link' });
       item.setAttribute('aria-haspopup', 'dialog');
@@ -201,8 +215,10 @@ export class SettingsMenu extends HTMLElement {
     if (open) this.panel.querySelector('button:not(:disabled), input:checked')?.focus();
   }
 
-  /** Shows the state of the edit switch (edit mode, shown file or screen changed). */
+  /** Shows the state of the edit switch (edit mode, shown file or screen changed) and the manual of the language. */
   update() {
+    const language = currentLanguage();
+    this.manual.href = new URL(`${MANUAL_LANGUAGES.includes(language) ? language : 'en'}.html`, MANUAL_DIR).href;
     const reason = this.app.activeScreen === 'resources' ? 'settings.editResources'
       : this.app.activeScreen === 'compare' ? 'settings.editCompare'
       : this.editBar.fileId ? null : 'settings.editNoFile';

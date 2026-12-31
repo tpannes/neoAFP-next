@@ -2538,6 +2538,18 @@ button.settings-button {
   background: transparent;
 }
 
+/* The manual is a link among buttons. */
+a.settings-link {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.settings-link:hover {
+  background: var(--surface-alt);
+}
+
 .settings-choice {
   position: relative;
   display: flex;

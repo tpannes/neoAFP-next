@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Like the viewer: only files of this site, no inline scripts or styles. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>neoAFP Manual</title>
+  <link rel="icon" href="../src/viewer/assets/icons/neoafp-favicon.svg" type="image/svg+xml">
+  <link rel="alternate" hreflang="de" href="de.html">
+  <!-- Specification and rules for changes: specs/005-manual. b[data-ui] is a text of the interface
+       (key of src/viewer/locales), data-icon an icon of src/viewer/icons.js; tests/unit/manual.test.js
+       checks both, and that the two languages have the same sections, pictures and buttons. -->
+  <script src="../src/viewer/theme-init.js"></script>
+  <script type="module" src="manual.js"></script>
+  <link rel="stylesheet" href="manual.css">
+</head>
+<body>
+  <header class="top">
+    <picture>
+      <source srcset="../src/viewer/assets/logos/neoafp-logo-dark.svg" media="(prefers-color-scheme: dark)">
+      <img src="../src/viewer/assets/logos/neoafp-logo.svg" alt="neoAFP">
+    </picture>
+    <strong>Manual</strong>
+    <span class="version"></span>
+    <nav>
+      <a href="de.html" hreflang="de" lang="de">Deutsch</a>
+      <a href="../">Open neoAFP</a>
+    </nav>
+  </header>
+  <div class="page">
+  <nav class="contents" aria-label="Contents">
+    <ol>
+      <li><a href="#start">Getting started</a>
+        <ol>
+          <li><a href="#what">What neoAFP does</a></li>
+          <li><a href="#open">Opening files</a></li>
+          <li><a href="#window">The window</a></li>
+          <li><a href="#menu">Menu</a></li>
+          <li><a href="#install">Installing neoAFP as an app</a></li>
+          <li><a href="#privacy">Privacy</a></li>
+        </ol></li>
+      <li><a href="#pages">Viewing pages</a>
+        <ol>
+          <li><a href="#navigate">Moving and zooming</a></li>
+          <li><a href="#sheets">Duplex and simplex</a></li>
+          <li><a href="#thumbnails">Thumbnails</a></li>
+          <li><a href="#details">Details of file and page</a></li>
+          <li><a href="#search">Searching text</a></li>
+          <li><a href="#select">Selecting and copying text</a></li>
+          <li><a href="#inspect">Inspecting page elements</a></li>
+          <li><a href="#colors">Reading colors</a></li>
+          <li><a href="#grid">Measuring distances</a></li>
+          <li><a href="#test-print">Hiding the test print</a></li>
+        </ol></li>
+      <li><a href="#tle">Index values (TLE)</a></li>
+      <li><a href="#nop">Comments (NOP)</a></li>
+      <li><a href="#structure">Structure</a>
+        <ol>
+          <li><a href="#tree">The tree</a></li>
+          <li><a href="#find">Finding fields</a></li>
+          <li><a href="#raw">Raw bytes</a></li>
+          <li><a href="#metadata">Metadata and document structure</a></li>
+        </ol></li>
+      <li><a href="#resources">Resources</a>
+        <ol>
+          <li><a href="#missing">Missing resources</a></li>
+          <li><a href="#explorer">Resource Explorer</a></li>
+          <li><a href="#preview">Preview and saving</a></li>
+          <li><a href="#formdefs">Form definitions</a></li>
+        </ol></li>
+      <li><a href="#edit">Editing</a>
+        <ol>
+          <li><a href="#edit-bar">How it works</a></li>
+          <li><a href="#edit-tle">Editing TLEs</a></li>
+          <li><a href="#edit-nop">Editing NOPs</a></li>
+          <li><a href="#edit-text">Changing text on the page</a></li>
+          <li><a href="#edit-pages">Removing documents and pages</a></li>
+          <li><a href="#edit-content">Deleting elements of a page</a></li>
+          <li><a href="#edit-structure">Editing in the structure</a></li>
+          <li><a href="#edit-save">Saving a copy</a></li>
+        </ol></li>
+      <li><a href="#compare">Comparing files</a>
+        <ol>
+          <li><a href="#compare-pages">Comparing pages</a></li>
+          <li><a href="#tolerance">Accuracy</a></li>
+          <li><a href="#compare-areas">Excluding areas</a></li>
+          <li><a href="#compare-structure">Comparing the structure</a></li>
+          <li><a href="#report">Saving a report</a></li>
+        </ol></li>
+      <li><a href="#export">Exporting</a>
+        <ol>
+          <li><a href="#pdf">PDF</a></li>
+        </ol></li>
+      <li><a href="#log">Log Viewer</a></li>
+      <li><a href="#keys">Keyboard</a></li>
+      <li><a href="#help">Questions and problems</a>
+        <ol>
+          <li><a href="#formats">Supported formats</a></li>
+        </ol></li>
+      <li><a href="#terms">Terms</a></li>
+    </ol>
+  </nav>
+  <main>
+    <header>
+      <h1>Using neoAFP</h1>
+      <p class="lead">Every view and tool of neoAFP, from opening a file to comparing two print runs. The pictures show invented sample data; click one to enlarge it.</p>
+    </header>
+    <section id="start">
+      <h2>Getting started</h2>
+    <section id="what">
+      <h3>What neoAFP does</h3>
+      <p>neoAFP shows AFP print data (MO:DCA) in your browser the way it will be printed. Use it to see what is in a file, correct it, compare two versions, and pass pages on as PDF, image or text.</p>
+      <p>Everything runs on your device. Files are not uploaded, and neoAFP never changes an original file: edits are saved as a copy.</p>
+      <p>neoAFP runs in every current browser. To try it out, the project on GitHub has <a href="https://github.com/tpannes/neoAFP/tree/main/samples" target="_blank" rel="noopener">sample files</a> with invented data.</p>
+    </section>
+    <section id="open">
+      <h3>Opening files</h3>
+      <figure>
+        <a href="../assets/screenshots/startscreen.jpg"><img src="../assets/screenshots/startscreen.jpg" width="3002" height="2244" loading="lazy" alt="Start page of neoAFP with the area for dropping files and an overview of the features"></a>
+        <figcaption>The start page: drag files onto the dashed area, or open them at the top.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="open"></span></td><td><b data-ui="toolbar.open">Open files</b></td><td>Opens one or more files.</td></tr>
+          <tr><td><span data-icon="folder"></span></td><td><b data-ui="toolbar.openFolder">Open folder</b></td><td>Opens a folder with all its subfolders. This is the best way when fonts, overlays and page segments are kept in files of their own.</td></tr>
+        </tbody>
+      </table></div>
+      <p>You can also drag files and folders onto the window. You can add more files at any time; those already open stay open. With several AFP files open, a list beside the views lets you choose the file shown.</p>
+      <p>neoAFP recognizes files by their content, not by their extension. What is not an AFP file is skipped and listed with the reason in the <a href="#log">Log Viewer</a>. If you open only resources, the <a href="#resources">Resource Explorer</a> starts at once.</p>
+      <p>To start over, reload the page. No file is kept.</p>
+    </section>
+    <section id="window">
+      <h3>The window</h3>
+      <figure>
+        <a href="../assets/screenshots/pages-duplex.webp"><img src="../assets/screenshots/pages-duplex.webp" width="2520" height="1575" loading="lazy" alt="Window of neoAFP with numbered areas"><span class="pin pin-1" aria-hidden="true">1</span><span class="pin pin-2" aria-hidden="true">2</span><span class="pin pin-3" aria-hidden="true">3</span><span class="pin pin-4" aria-hidden="true">4</span><span class="pin pin-5" aria-hidden="true">5</span><span class="pin pin-6" aria-hidden="true">6</span><span class="pin pin-7" aria-hidden="true">7</span><span class="pin pin-8" aria-hidden="true">8</span><span class="pin pin-9" aria-hidden="true">9</span><span class="pin pin-10" aria-hidden="true">10</span><span class="pin pin-11" aria-hidden="true">11</span></a>
+        <figcaption>The “Pages” view with a file for duplex printing.</figcaption>
+      </figure>
+      <ol class="pins">
+        <li><b>Views:</b> <b data-ui="mode.pages">Pages</b>, <b data-ui="mode.tle">TLE</b>, <b data-ui="mode.nop">NOP</b> and <b data-ui="mode.structure">Structure</b> show the same file from different angles.</li>
+        <li><b>Opening:</b> <b data-ui="toolbar.open">Open files</b> and <b data-ui="toolbar.openFolder">Open folder</b>.</li>
+        <li><b>More screens:</b> <b data-ui="toolbar.compare">Compare files</b> sets two files against each other, <b data-ui="toolbar.resourceExplorer">Resource Explorer</b> shows all fonts, overlays, images and form definitions. <b data-ui="toolbar.backToViewer">Back to AFP Viewer</b> leads back from there.</li>
+        <li><b data-ui="settings.menu">Menu</b>: turn editing on and off, language, theme, this manual.</li>
+        <li><b>Tools of the view:</b> for the pages, <a href="#navigate">moving and zooming</a>, <a href="#sheets">duplex or simplex</a> and <a href="#inspect">inspecting</a>.</li>
+        <li><b>Search</b> in the <a href="#search">text of the pages</a>.</li>
+        <li><b>Export</b> as <a href="#export">PDF, image or text</a>.</li>
+        <li><b>Thumbnails:</b> a click leads to the page, in every view.</li>
+        <li><b>The pages</b> in one continuous sequence.</li>
+        <li><b>Details</b> of the <a href="#details">file and the current page</a>.</li>
+        <li><b>Status bar</b> with messages, <a href="#log">Log Viewer</a> and version.</li>
+      </ol>
+      <p>The double arrows in the headers of the thumbnails and the details hide them (<span data-icon="collapseLeft"></span> <b data-ui="panel.hideThumbnails">Hide thumbnails</b>, <span data-icon="collapseRight"></span> <b data-ui="panel.hideDetails">Hide details</b>). A click on the narrow strip at the edge brings them back (<b data-ui="panel.showThumbnails">Show thumbnails</b>, <b data-ui="panel.showDetails">Show details</b>).</p>
+    </section>
+    <section id="menu">
+      <h3>Menu</h3>
+      <figure>
+        <a href="../assets/screenshots/dark-theme.webp"><img src="../assets/screenshots/dark-theme.webp" width="2520" height="1575" loading="lazy" alt="Open menu with Edit, Language, Theme, Manual, Release notes and About neoAFP"></a>
+        <figcaption>The menu, here in the dark theme.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="settings"></span></td><td><b data-ui="settings.menu">Menu</b></td><td>Opens the menu at the top right.</td></tr>
+          <tr><td></td><td><b data-ui="edit.mode">Edit</b></td><td>Turns <a href="#edit">editing</a> on and off.</td></tr>
+          <tr><td></td><td><b data-ui="toolbar.language">Language</b></td><td>Eight languages. Until you choose one, neoAFP follows your browser.</td></tr>
+          <tr><td><span data-icon="themeSystem"></span></td><td><b data-ui="theme.title">Theme</b></td><td><b data-ui="theme.system">System</b> follows the setting of your device, <b data-ui="theme.light">Light</b> and <b data-ui="theme.dark">Dark</b> stay fixed.</td></tr>
+          <tr><td><span data-icon="book"></span></td><td><b data-ui="manual.open">Manual</b></td><td>Opens this manual.</td></tr>
+          <tr><td><span data-icon="sparkle"></span></td><td><b data-ui="releaseNotes.title">Release notes</b></td><td>What was new in each version.</td></tr>
+          <tr><td><span data-icon="info"></span></td><td><b data-ui="about.open">About neoAFP</b></td><td>Version, contact and licenses.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="install">
+      <h3>Installing neoAFP as an app</h3>
+      <p>In Chrome, Edge and Brave on a computer, neoAFP can be installed as an app: open neoAFP in the browser and click the install icon in the address bar, or choose the entry for installing in the browser menu.</p>
+      <p>neoAFP then has a window of its own and opens files with the extensions <code>.afp</code>, <code>.ovl</code>, <code>.psg</code> and <code>.pseg</code> with a double click. The first time, the browser asks whether it may do so. Safari and Firefox cannot associate file extensions with web apps; there, drag the files into the window.</p>
+      <p>If neoAFP reports that the browser does not allow direct access, for example because of a security policy in your company, click <b data-ui="launch.choose">Choose file</b> and pick the file yourself.</p>
+    </section>
+    <section id="privacy">
+      <h3>Privacy</h3>
+      <p>neoAFP reads files in the browser and sends them nowhere. PDFs, images, tables and reports are made on your device too. The browser only remembers settings: language, theme, views, column widths, filters and the templates for excluded areas. For the columns of the TLE table this includes the names of the TLEs, not their values. Templates hold names, measurements and the page rule, but no file names and no content.</p>
+    </section>
+    </section>
+    <section id="pages">
+      <h2>Viewing pages</h2>
+      <p>The <b data-ui="mode.pages">Pages</b> view shows all pages one below the other. Only what you are looking at is drawn, so very large files stay fast too.</p>
+    <section id="navigate">
+      <h3>Moving and zooming</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="first"></span></td><td><b data-ui="nav.first">First page</b></td><td>To the first page.</td></tr>
+          <tr><td><span data-icon="previous"></span></td><td><b data-ui="nav.previous">Previous page</b></td><td>One page back, also with <kbd>Page Up</kbd> or <kbd>Alt</kbd> + <kbd>←</kbd>.</td></tr>
+          <tr><td><span data-icon="next"></span></td><td><b data-ui="nav.next">Next page</b></td><td>One page forward, also with <kbd>Page Down</kbd> or <kbd>Alt</kbd> + <kbd>→</kbd>.</td></tr>
+          <tr><td><span data-icon="last"></span></td><td><b data-ui="nav.last">Last page</b></td><td>To the last page.</td></tr>
+          <tr><td><span data-icon="fitPage"></span></td><td><b data-ui="zoom.fitPage">Fit page</b></td><td>The whole page fits into the window.</td></tr>
+          <tr><td><span data-icon="fitWidth"></span></td><td><b data-ui="zoom.fitWidth">Fit width</b></td><td>The page becomes as wide as the window.</td></tr>
+          <tr><td><span data-icon="actualSize"></span></td><td><b data-ui="zoom.actualSize">Actual size (100%)</b></td><td>Zoom to 100 %.</td></tr>
+          <tr><td><span data-icon="zoomOut"></span></td><td><b data-ui="zoom.out">Zoom out</b></td><td>One step smaller, down to 25 %.</td></tr>
+          <tr><td><span data-icon="zoomIn"></span></td><td><b data-ui="zoom.in">Zoom in</b></td><td>One step larger, up to 400 %.</td></tr>
+        </tbody>
+      </table></div>
+      <p>You can also type a page number into the field and confirm it with <kbd>Enter</kbd>.</p>
+    </section>
+    <section id="sheets">
+      <h3>Duplex and simplex</h3>
+      <p>neoAFP applies the form definition that is in the file or was opened with it. It decides about front and back, several pages on one sheet (N-up), paper trays and medium overlays.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="sheetSides"></span></td><td><b data-ui="view.duplex">Duplex</b></td><td>Shows the sheets as printed, front and back side by side. This is the default. If a sheet has no back, the front stands alone.</td></tr>
+          <tr><td><span data-icon="page"></span></td><td><b data-ui="view.simplex">Simplex</b></td><td>Shows every page on its own, whatever the form definition says.</td></tr>
+        </tbody>
+      </table></div>
+      <figure>
+        <a href="../assets/screenshots/pages-n-up.webp"><img src="../assets/screenshots/pages-n-up.webp" width="2520" height="1575" loading="lazy" alt="Calendar with two A5 pages side by side on one A4 sheet"></a>
+        <figcaption>Two pages on one sheet: a calendar in A5, printed on A4 landscape.</figcaption>
+      </figure>
+      <p>If several open form definitions fit, choose the one to use on the <b data-ui="details.tab.file">File</b> tab of the details. Without a form definition, every page is printed on one side of its own sheet.</p>
+    </section>
+    <section id="thumbnails">
+      <h3>Thumbnails</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="page"></span></td><td><b data-ui="thumbs.mode.pages">One thumbnail per page</b></td><td>Every page on its own.</td></tr>
+          <tr><td><span data-icon="sheetSides"></span></td><td><b data-ui="thumbs.mode.sheets">One thumbnail per sheet (front and back)</b></td><td>Whole sheets with front and back.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Drag the right edge of the strip to make the thumbnails larger or smaller without steps. The strip stays visible in the other views too: there, a click selects the matching entry, that is the page group in the TLE table, the first NOP of the page or the page in the structure tree.</p>
+    </section>
+    <section id="details">
+      <h3>Details of file and page</h3>
+      <p>The <b data-ui="details.tab.file">File</b> tab describes the whole file:</p>
+      <ul>
+        <li>name, size and record format, number of documents, page groups, pages, TLEs and NOPs</li>
+        <li>form definition in use, sheets and medium maps of the print job, color or black and white</li>
+        <li>page sizes with their share, resources used, code pages</li>
+        <li>missing resources and XMP metadata, if there are any</li>
+      </ul>
+      <p>The <b data-ui="details.tab.page">Page</b> tab describes the current page: size, sheet and side, print settings such as paper tray and copies, fonts, overlays, page segments and objects. A warning appears when content reaches beyond the edge of the page and would be cut off in print.</p>
+    </section>
+    <section id="search">
+      <h3>Searching text</h3>
+      <figure>
+        <a href="../assets/screenshots/text-search.webp"><img src="../assets/screenshots/text-search.webp" width="2520" height="1575" loading="lazy" alt="Search box with a search term, hits are marked on the page"></a>
+        <figcaption>All hits are marked, the current one in orange.</figcaption>
+      </figure>
+      <p>Type the term into the field <b data-ui="search.placeholder">Search in pages</b>. The search ignores case and accents and finds every word that contains the term: “4711” also finds “K4711”. With several words, pages that contain all of them count.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="up"></span></td><td><b data-ui="search.previous">Previous hit</b></td><td>To the previous hit, also with <kbd>Shift</kbd> + <kbd>Enter</kbd>.</td></tr>
+          <tr><td><span data-icon="down"></span></td><td><b data-ui="search.next">Next hit</b></td><td>To the next hit, also with <kbd>Enter</kbd>.</td></tr>
+        </tbody>
+      </table></div>
+      <p>The number beside the field says which hit is shown, for example “2 / 7”. A plus sign after it means that neoAFP is still going through the file and the number can grow. An asterisk means that the file is too large for the search; the hint on the asterisk names the pages searched. TLEs and NOPs have a search of their own in their views.</p>
+    </section>
+    <section id="select">
+      <h3>Selecting and copying text</h3>
+      <p>Drag the mouse across the text. A double click selects a word, a triple click a line, and holding <kbd>Shift</kbd> while you click extends the selection. <kbd>Ctrl</kbd> + <kbd>A</kbd> selects the whole page, <kbd>Ctrl</kbd> + <kbd>C</kbd> copies; on a Mac use <kbd>⌘</kbd>. A selection stays on one page.</p>
+    </section>
+    <section id="inspect">
+      <h3>Inspecting page elements</h3>
+      <figure>
+        <a href="../assets/screenshots/inspect-element.webp"><img src="../assets/screenshots/inspect-element.webp" width="2520" height="1575" loading="lazy" alt="An element of the page is outlined, a hint beside it names kind and position"></a>
+        <figcaption>The hint names kind, position and origin of the element under the pointer.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="inspect"></span></td><td><b data-ui="inspect.toggle">Inspect page elements</b></td><td>Outlines the element under the pointer and says what it is, where it lies and which overlay or page segment it comes from.</td></tr>
+        </tbody>
+      </table></div>
+      <p>A click opens the <a href="#structure">structure</a> at the structured field that draws this element. <kbd>Esc</kbd> ends the tool.</p>
+    </section>
+    <section id="colors">
+      <h3>Reading colors</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="pipette"></span></td><td><b data-ui="pick.toggle">Color picker</b></td><td>Shows the color under the pointer as the file gives it (named color, RGB, CMYK or CIELab), together with the color on the screen.</td></tr>
+        </tbody>
+      </table></div>
+      <p>A click copies the value. Where elements lie on top of each other, <kbd>Tab</kbd> or <kbd>Alt</kbd> + click goes to the next one and <kbd>Shift</kbd> + <kbd>Tab</kbd> back. The arrow keys move the point by one pixel, with <kbd>Shift</kbd> by ten; <kbd>Enter</kbd> copies. On a touch screen, a tap shows the color and a second tap copies it.</p>
+      <p class="note">neoAFP does not apply color profiles. The color on the screen is therefore an approximation; the value from the file is exact.</p>
+    </section>
+    <section id="grid">
+      <h3>Measuring distances</h3>
+      <figure>
+        <a href="../assets/screenshots/grid-and-color-picker.webp"><img src="../assets/screenshots/grid-and-color-picker.webp" width="2520" height="1575" loading="lazy" alt="Page with a millimetre grid and the color picker on a bar of the chart"></a>
+        <figcaption>Millimetre grid and color picker together.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="mmGrid"></span></td><td><b data-ui="grid.toggle">Millimetre grid</b></td><td>Lays graph paper over the pages. The distance from the top left corner of the sheet is shown beside the pointer.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="test-print">
+      <h3>Hiding the test print</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="testPrint" data-ui="view.hideTestPrintTitle"></span></td><td><b>Test print</b></td><td>Hides the word “TEST” that some systems draw across the pages with lines. Text, images and other words always stay.</td></tr>
+        </tbody>
+      </table></div>
+      <p>The setting also applies to the export: if the mark is hidden, the PDF leaves it out too.</p>
+    </section>
+    </section>
+    <section id="tle">
+      <h2>Index values (TLE)</h2>
+      <p>TLEs (Tag Logical Elements) are values such as customer number or bill date by which archives find the documents. The <b data-ui="mode.tle">TLE</b> view shows them as a table: one row per page group, page or document, one column per TLE name.</p>
+      <figure>
+        <a href="../assets/screenshots/tle-browser.webp"><img src="../assets/screenshots/tle-browser.webp" width="2520" height="1575" loading="lazy" alt="Table with one row per customer and columns for customer number, name, town and tariff"></a>
+        <figcaption>Twelve bills with their index values.</figcaption>
+      </figure>
+      <ul>
+        <li><b data-ui="tleBrowser.search">Search index values</b>: only rows whose values contain the term stay.</li>
+        <li>A click on a heading sorts in ascending order, the next one in descending order, the third one restores the order of the file.</li>
+        <li>Drag the line between two headings to make the column wider or narrower. A double click on it fits the column to its content.</li>
+        <li>A double click on a row or <kbd>Enter</kbd> opens its first page.</li>
+      </ul>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="columns"></span></td><td><b data-ui="tleBrowser.columns">Columns</b></td><td>Show and hide columns.</td></tr>
+          <tr><td></td><td><b data-ui="codepage.tle">Code page for TLEs</b></td><td>Choose the code page if special characters look wrong. <b data-ui="codepage.fromFile">From file</b> uses what the file says.</td></tr>
+          <tr><td><span data-icon="download"></span></td><td><b data-ui="export.label">Export</b></td><td>Saves the rows and columns shown <b data-ui="export.csv">As CSV</b> or <b data-ui="export.json">As JSON</b>.</td></tr>
+        </tbody>
+      </table></div>
+      <p>For changing values see <a href="#edit-tle">Editing TLEs</a>.</p>
+    </section>
+    <section id="nop">
+      <h2>Comments (NOP)</h2>
+      <p>NOPs (No Operation) print nothing. Programs use them for comments and control data. The <b data-ui="mode.nop">NOP</b> view lists every NOP with its position in the file, page, encoding and text.</p>
+      <figure>
+        <a href="../assets/screenshots/nop-browser.webp"><img src="../assets/screenshots/nop-browser.webp" width="2520" height="1575" loading="lazy" alt="List of the NOPs with offset, page, encoding and text"></a>
+        <figcaption>Control data for the print shop, kept in NOPs.</figcaption>
+      </figure>
+      <p><b data-ui="nopBrowser.search">Search NOP text</b>, sorting, column widths and export work as for the TLEs. A double click on a row or <kbd>Enter</kbd> opens the page the NOP belongs to.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td></td><td><b data-ui="codepage.nop">Code page for NOPs</b></td><td>The file does not say which code page a NOP uses. neoAFP chooses the most readable one for each; here you set a fixed one.</td></tr>
+          <tr><td><span data-icon="filter"></span></td><td><b data-ui="nopBrowser.hideIsis">Hide $ISIS_TAG</b></td><td>Appears only when the file has such records. ISIS Papyrus writes them for accessible PDFs, often tens of thousands.</td></tr>
+        </tbody>
+      </table></div>
+      <p>For changing NOPs see <a href="#edit-nop">Editing NOPs</a>.</p>
+    </section>
+    <section id="structure">
+      <h2>Structure</h2>
+      <p>The <b data-ui="mode.structure">Structure</b> view shows every structured field and every triplet of the file as a tree, in the order of the file.</p>
+      <figure>
+        <a href="../assets/screenshots/structure.webp"><img src="../assets/screenshots/structure.webp" width="2520" height="1575" loading="lazy" alt="The structure tree on the left, the parameters of the selected field and its raw bytes on the right"></a>
+        <figcaption>A text field with identifier, position and raw bytes.</figcaption>
+      </figure>
+    <section id="tree">
+      <h3>The tree</h3>
+      <p>A click on the arrow, a double click or <kbd>→</kbd> opens a branch, <kbd>←</kbd> closes it. For the selected entry, the right side shows identifier, position, length, the decoded parameters and triplets and where to find it in the AFP specification. If the field is on a page, <b data-ui="detail.showOnPage">Show on page</b> leads there and marks what it draws.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="collapseAll"></span></td><td><b data-ui="structure.collapseAll">Collapse all</b></td><td>Closes all branches.</td></tr>
+          <tr><td><span data-icon="groupItems"></span></td><td><b data-ui="structure.group">Group like items</b></td><td>Puts three or more like entries together, for example “TLE × 13”. This is on until you turn it off.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="find">
+      <h3>Finding fields</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="search"></span></td><td><b data-ui="structure.find">Find</b></td><td>Searches for the short name, name or identifier of a field and for the text the tree shows: TLE names and values, NOP texts, names of pages and resources.</td></tr>
+          <tr><td><span data-icon="locate"></span></td><td><b data-ui="fields.offset">Byte offset</b></td><td>Jumps to the field at a position in the file, decimal or hexadecimal such as <code>0x6847A</code>. This finds the place another program names in an error message. <b data-ui="fields.go">Go</b> or <kbd>Enter</kbd> starts the jump.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="raw">
+      <h3>Raw bytes</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="copy"></span></td><td><b data-ui="hex.copy">Copy bytes as hex</b></td><td>Copies the bytes shown without spaces, of the whole field or of the selected triplet.</td></tr>
+          <tr><td></td><td><b data-ui="codepage.text">Code page for other text</b></td><td>Sets how text is read when the file names no code page for it. This also affects the pages and the search.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="metadata">
+      <h3>Metadata and document structure</h3>
+      <figure>
+        <a href="../assets/screenshots/metadata-and-tagging.webp"><img src="../assets/screenshots/metadata-and-tagging.webp" width="2520" height="1575" loading="lazy" alt="XMP metadata and document structure in the details, a table is marked on the page"></a>
+        <figcaption>The document structure with an alternate text. “Show” marks the content on the page.</figcaption>
+      </figure>
+      <p>If the file has XMP metadata, the <b data-ui="details.tab.file">File</b> tab of the details shows it under <b data-ui="xmp.title">XMP metadata</b>, each packet with the object it belongs to. <b data-ui="xmp.raw">Show XML</b> opens the original text, <b data-ui="xmp.pretty">Format</b> indents it. Up to 20 packets are listed; in the structure, every packet is shown with its object.</p>
+      <p>For files with AFP Tagging you also see the <b data-ui="tagging.title">Document structure (AFP Tagging)</b> there: headings, paragraphs, tables and figures with their <b data-ui="tagging.alt">Alternate text</b>. <b data-ui="tagging.show">Show</b> goes to the content on the page.</p>
+    </section>
+    </section>
+    <section id="resources">
+      <h2>Resources</h2>
+      <p>Resources are the fonts, code pages, overlays, page segments, images and form definitions that pages use. They are part of the AFP file itself (inline) or kept in files of their own (external).</p>
+    <section id="missing">
+      <h3>Missing resources</h3>
+      <figure>
+        <a href="../assets/screenshots/missing-resources.webp"><img src="../assets/screenshots/missing-resources.webp" width="2520" height="1575" loading="lazy" alt="Placeholder for a missing overlay on the page, the Log Viewer below names what is missing"></a>
+        <figcaption>An overlay and a page segment are missing: placeholders on the page, names in the Log Viewer.</figcaption>
+      </figure>
+      <p>If a resource is missing, neoAFP draws a placeholder or uses a substitute font. The <b data-ui="details.tab.file">File</b> tab lists all names under <b data-ui="details.missing">Missing resources</b>. Add the files with <b data-ui="missing.add">Add files</b>; the pages concerned are then drawn again.</p>
+      <p>If a resource exists more than once, the one in the AFP file comes first, then the one from the opened folder, then files opened one by one. For fonts and images in several resolutions, neoAFP takes the one that fits the document.</p>
+    </section>
+    <section id="explorer">
+      <h3>Resource Explorer</h3>
+      <figure>
+        <a href="../assets/screenshots/resource-explorer.webp"><img src="../assets/screenshots/resource-explorer.webp" width="2520" height="1575" loading="lazy" alt="Tiles with previews of fonts, overlays and form definitions"></a>
+        <figcaption>All resources of the open files. “×2” means: present twice with the same content.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="resources"></span></td><td><b data-ui="toolbar.resourceExplorer">Resource Explorer</b></td><td>Shows the resources of all open files.</td></tr>
+          <tr><td><span data-icon="grid"></span></td><td><b data-ui="resources.mode.grid">Grid</b></td><td>Tiles with previews. The slider <b data-ui="resources.zoom">Preview size</b> changes their size.</td></tr>
+          <tr><td><span data-icon="list"></span></td><td><b data-ui="resources.mode.list">List</b></td><td>Table with type, dimensions, file size, resolution and source. A click on a heading sorts it.</td></tr>
+          <tr><td><span data-icon="filterReset"></span></td><td><b data-ui="resources.filter.reset">Reset filters</b></td><td>Shows all resources again.</td></tr>
+          <tr><td><span data-icon="download"></span></td><td><b data-ui="resources.csv">Download CSV</b></td><td>Saves the list shown as a table.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Above the list, filter by name, <b data-ui="resources.filter.type">Type</b>, <b data-ui="resources.filter.content">Content</b>, <b data-ui="resources.filter.sizeClass">Dimensions</b>, <b data-ui="resources.filter.fileSize">File size</b>, <b data-ui="resources.filter.fontType">Font type</b>, <b data-ui="resources.filter.resolution">Resolution</b>, <b data-ui="resources.filter.colorProfile">Color profile</b>, <b data-ui="resources.filter.encoding">Encoding</b> and <b data-ui="resources.filter.origin">Origin</b>. Within one filter, any of the ticked values is enough; different filters must all match. neoAFP remembers the filters for the next time.</p>
+      <figure>
+        <a href="../assets/screenshots/resource-list.webp"><img src="../assets/screenshots/resource-list.webp" width="2520" height="1575" loading="lazy" alt="Resources as a list with the filter for the type open"></a>
+        <figcaption>The list with an open filter.</figcaption>
+      </figure>
+    </section>
+    <section id="preview">
+      <h3>Preview and saving</h3>
+      <figure>
+        <a href="../assets/screenshots/font-preview.webp"><img src="../assets/screenshots/font-preview.webp" width="2520" height="1575" loading="lazy" alt="Preview of a font with sample text and all its characters"></a>
+        <figcaption>A TrueType font with all its characters. A click enlarges a character.</figcaption>
+      </figure>
+      <p>A click on a resource opens the preview. The arrow keys go through the list, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>Esc</kbd> closes it. Character sets, coded fonts and font files appear with all their characters, code pages as a table.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="previous"></span></td><td><b data-ui="fullscreen.previous">Previous</b></td><td>To the previous resource.</td></tr>
+          <tr><td><span data-icon="next"></span></td><td><b data-ui="fullscreen.next">Next</b></td><td>To the next resource.</td></tr>
+          <tr><td><span data-icon="zoomOut"></span></td><td><b data-ui="fullscreen.zoomOut">Zoom out</b></td><td>Show it smaller.</td></tr>
+          <tr><td><span data-icon="zoomIn"></span></td><td><b data-ui="fullscreen.zoomIn">Zoom in</b></td><td>Show it larger.</td></tr>
+          <tr><td><span data-icon="fit"></span></td><td><b data-ui="fullscreen.fit">Fit to screen</b></td><td>Fits the resource into the window.</td></tr>
+          <tr><td><span data-icon="actual"></span></td><td><b data-ui="fullscreen.actual">Actual size</b></td><td>Shows it at its original size.</td></tr>
+          <tr><td><span data-icon="pipette"></span></td><td><b data-ui="pick.toggle">Color picker</b></td><td>Reads colors, as <a href="#colors">on the pages</a>.</td></tr>
+          <tr><td><span data-icon="fileImage"></span></td><td><b data-ui="fullscreen.png">Save as PNG</b></td><td>Saves the preview at the size shown.</td></tr>
+          <tr><td><span data-icon="fileImage"></span></td><td><b data-ui="fullscreen.tiff">Save as TIFF</b></td><td>Saves it as TIFF at the resolution of the resource, or at 300 dpi if it has none.</td></tr>
+          <tr><td><span data-icon="download"></span></td><td><b data-ui="fullscreen.extract">Save</b></td><td>Saves the resource byte for byte in its original format.</td></tr>
+        </tbody>
+      </table></div>
+      <p>The right side shows everything known about the resource, among it the files that contain it and, under <b data-ui="fullscreen.duplicates">Other version in</b>, resources of the same name with other content.</p>
+    </section>
+    <section id="formdefs">
+      <h3>Form definitions</h3>
+      <figure>
+        <a href="../assets/screenshots/form-definition.webp"><img src="../assets/screenshots/form-definition.webp" width="2520" height="1575" loading="lazy" alt="Diagrams of two medium maps with front and back, their settings beside them"></a>
+        <figcaption>Two medium maps for duplex printing from two paper trays.</figcaption>
+      </figure>
+      <p>For every medium map you see how the pages lie on the sheet, with paper tray, output tray, paper type, copies, sheet size and medium overlays. The numbers give the order of the pages and show how they are turned.</p>
+    </section>
+    </section>
+    <section id="edit">
+      <h2>Editing</h2>
+      <p>Editing is off at first. Turn on <b data-ui="edit.mode">Edit</b> in the <b data-ui="settings.menu">Menu</b>, and the edit bar appears below the top bar. Editing stays on until you turn it off or reload the page.</p>
+    <section id="edit-bar">
+      <h3>How it works</h3>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="pages"></span></td><td><b data-ui="edit.pagesEditor">Documents and pages</b></td><td><a href="#edit-pages">Remove documents and pages</a>.</td></tr>
+          <tr><td><span data-icon="layers"></span></td><td><b data-ui="edit.contentEditor">Page content</b></td><td><a href="#edit-content">Delete or deactivate single elements of a page</a>.</td></tr>
+          <tr><td><span data-icon="undo"></span></td><td><b data-ui="edit.undo">Undo</b></td><td>Takes back the last change, in whichever view it was made.</td></tr>
+          <tr><td><span data-icon="redo"></span></td><td><b data-ui="edit.redo">Redo</b></td><td>Makes it again.</td></tr>
+          <tr><td><span data-icon="discardAll"></span></td><td><b data-ui="edit.discard">Discard changes</b></td><td>Discards all changes after asking you.</td></tr>
+          <tr><td><span data-icon="save"></span></td><td><b data-ui="edit.save">Save copy</b></td><td>Saves the edited file <a href="#edit-save">under a new name</a>.</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li>Only one file is edited at a time. If another file still has unsaved changes, the bar names it and offers to save or discard them.</li>
+        <li>Changed, added and deleted places are marked in all views until you save.</li>
+        <li>Unsaved changes live in this window only. neoAFP asks before you close it or turn editing off.</li>
+      </ul>
+    </section>
+    <section id="edit-tle">
+      <h3>Editing TLEs</h3>
+      <figure>
+        <a href="../assets/screenshots/edit-tle.webp"><img src="../assets/screenshots/edit-tle.webp" width="2520" height="1575" loading="lazy" alt="TLE table with changed values marked in yellow"></a>
+        <figcaption>Changed values are yellow.</figcaption>
+      </figure>
+      <p>In the <b data-ui="mode.tle">TLE</b> view, double-click a cell, or press <kbd>Enter</kbd> or <kbd>F2</kbd>. <kbd>Enter</kbd> saves the entry, <kbd>Tab</kbd> saves and goes to the next cell, <kbd>Shift</kbd> + <kbd>Tab</kbd> to the previous one, <kbd>Esc</kbd> cancels. If you type into an empty cell, the row gets a new TLE.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="eraser"></span></td><td><b data-ui="edit.clearCell">Clear value</b></td><td>Empties the value; the TLE stays.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="edit.deleteCell">Delete TLE</b></td><td>Deletes the TLE of the cell, also with <kbd>Delete</kbd>.</td></tr>
+        </tbody>
+      </table></div>
+      <p><span data-icon="list"></span> <b data-ui="tleEdit.menu">Edit</b> in the toolbar holds changes for <strong>all rows shown</strong>. Narrow them down with the search first.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="edit"></span></td><td><b data-ui="tleEdit.setValue">Set value</b></td><td>Sets the same value everywhere in one column. Rows without this TLE get one.</td></tr>
+          <tr><td><span data-icon="plus"></span></td><td><b data-ui="tleEdit.add">Add TLE</b></td><td>Adds a TLE with a name the file does not have yet.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="tleEdit.delete">Delete TLEs</b></td><td>Deletes a TLE name from all rows shown.</td></tr>
+          <tr><td><span data-icon="replace"></span></td><td><b data-ui="tleEdit.replace">Find and replace</b></td><td>Replaces text in one or all columns. <b data-ui="edit.preview">Preview</b> shows beforehand which values change.</td></tr>
+        </tbody>
+      </table></div>
+      <figure>
+        <a href="../assets/screenshots/edit-find-and-replace.webp"><img src="../assets/screenshots/edit-find-and-replace.webp" width="2520" height="1575" loading="lazy" alt="Dialog “Find and replace” with a preview of the changed values"></a>
+        <figcaption>The preview shows each value before and after.</figcaption>
+      </figure>
+      <p>neoAFP writes new values in the code page of the TLE. It refuses characters that do not exist there and says which.</p>
+    </section>
+    <section id="edit-nop">
+      <h3>Editing NOPs</h3>
+      <p>In the <b data-ui="mode.nop">NOP</b> view, double-click a row, or press <kbd>F2</kbd>. Control characters appear as <code>\0</code> or <code>\xNN</code>, a backslash as <code>\\</code>. Leave them in place if you do not want to change them.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="nopEdit.deleteRow">Delete NOP</b></td><td>Deletes the NOP of the row, also with <kbd>Delete</kbd>.</td></tr>
+          <tr><td><span data-icon="plus"></span></td><td><b data-ui="nopEdit.add">Add NOP</b></td><td>Adds a NOP: after the selected one, at the start of the page or at the start of the document.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="edit-text">
+      <h3>Changing text on the page</h3>
+      <figure>
+        <a href="../assets/screenshots/edit-text.webp"><img src="../assets/screenshots/edit-text.webp" width="2520" height="1575" loading="lazy" alt="Input field over a heading on the page"></a>
+        <figcaption>The heading is changed right on the page.</figcaption>
+      </figure>
+      <p>In the <b data-ui="mode.pages">Pages</b> view, double-click the text. <kbd>Enter</kbd> confirms, <kbd>Esc</kbd> cancels. With the keyboard, go by the search: jump to the hit with <kbd>Enter</kbd> and press <kbd>F2</kbd> in the search field.</p>
+      <p>What you change is one piece of text as it is stored in the file. That can be a line, a word or only part of one. Position, font and color stay. neoAFP does not break lines anew; it tells you when the new text overlaps other text or reaches beyond the page.</p>
+      <p>Not all text can be changed. neoAFP then names the reason, for example:</p>
+      <ul>
+        <li>The font is missing or does not have the character.</li>
+        <li>The text belongs to an overlay or page segment.</li>
+        <li>The text is stored as a run of glyphs, not as characters.</li>
+      </ul>
+    </section>
+    <section id="edit-pages">
+      <h3>Removing documents and pages</h3>
+      <figure>
+        <a href="../assets/screenshots/edit-documents-and-pages.webp"><img src="../assets/screenshots/edit-documents-and-pages.webp" width="2520" height="1575" loading="lazy" alt="Dialog with a list of the documents, a list of the pages and a preview"></a>
+        <figcaption>Documents on the left, pages in the middle, the preview on the right.</figcaption>
+      </figure>
+      <ol>
+        <li>Click <b data-ui="edit.pagesEditor">Documents and pages</b> in the edit bar.</li>
+        <li>Tick documents or pages: one by one, a run of them with <kbd>Shift</kbd> + click, or with the range field. It takes entries such as <code>1-3, 7, 10-</code>; an open end runs to the last one. <b data-ui="pagesEditor.tick">Tick</b> applies the range, <b data-ui="pagesEditor.none">None</b> removes all ticks.</li>
+        <li>Click <b data-ui="pagesEditor.removeDocuments">Remove documents</b> or <b data-ui="pagesEditor.removePages">Remove pages</b>.</li>
+      </ol>
+      <p><b data-ui="pagesEditor.pagesOfDocument">Pages of the document</b> ticks all pages of the selected document. <b data-ui="pagesEditor.go">Go</b> leads to the number entered. Removed entries stay visible, struck through; <b data-ui="pagesEditor.restore">Restore</b> brings the ticked ones back.</p>
+      <p>You can also tick single pages in the thumbnails and remove them there:</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="thumbs.removePages">Remove ticked pages</b></td><td>Removes the pages ticked in the thumbnails.</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">If pages shared a sheet, the pages after them move to other sheets or sides when printed. neoAFP points this out.</p>
+    </section>
+    <section id="edit-content">
+      <h3>Deleting elements of a page</h3>
+      <figure>
+        <a href="../assets/screenshots/edit-page-content.webp"><img src="../assets/screenshots/edit-page-content.webp" width="2520" height="1575" loading="lazy" alt="Dialog with the page, every element outlined, and the list of the elements"></a>
+        <figcaption>A bar code is deleted, a paragraph deactivated, the heading ticked.</figcaption>
+      </figure>
+      <p><b data-ui="edit.contentEditor">Page content</b> in the edit bar shows everything that prints on the page. Tick elements in the list or click them on the page, several with <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Shift</kbd>. <b data-ui="contentEditor.all">All</b> ticks everything, <b data-ui="pagesEditor.none">None</b> removes all ticks.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="previous"></span></td><td><b data-ui="contentEditor.previous">Previous page</b></td><td>One page back.</td></tr>
+          <tr><td><span data-icon="next"></span></td><td><b data-ui="contentEditor.next">Next page</b></td><td>One page forward.</td></tr>
+          <tr><td></td><td><b data-ui="contentEditor.deactivate">Deactivate</b></td><td>Turns the fields into NOPs of the same length. All other bytes of the file stay where they are, and the element can be activated again later.</td></tr>
+          <tr><td></td><td><b data-ui="contentEditor.delete">Delete</b></td><td>Leaves the fields out of the copy.</td></tr>
+          <tr><td></td><td><b data-ui="contentEditor.activate">Activate</b></td><td>Takes back deactivating.</td></tr>
+          <tr><td></td><td><b data-ui="contentEditor.restore">Restore</b></td><td>Takes back deleting.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Overlays and page segments can only be taken off the page as a whole, not parts of them.</p>
+    </section>
+    <section id="edit-structure">
+      <h3>Editing in the structure</h3>
+      <p>In the <b data-ui="mode.structure">Structure</b> view, the actions that fit are above the details of the selected field. <kbd>F2</kbd> edits, <kbd>Delete</kbd> deletes. These are the same changes as in the other views.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="edit"></span></td><td><b data-ui="structure.action.edit">Edit</b></td><td>Change a TLE or NOP.</td></tr>
+          <tr><td><span data-icon="eraser"></span></td><td><b data-ui="structure.action.empty">Empty</b></td><td>Empty the value of a TLE.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="structure.action.delete">Delete</b></td><td>Delete a TLE, NOP or page element.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="structure.action.removePage">Remove page</b></td><td>At the Begin field of a page.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="structure.action.removeDocument">Remove document</b></td><td>At the Begin field of a document.</td></tr>
+          <tr><td><span data-icon="notApplicable"></span></td><td><b data-ui="contentEdit.deactivate">Deactivate</b></td><td>For page elements: replace them by NOPs of the same length.</td></tr>
+          <tr><td><span data-icon="undo"></span></td><td><b data-ui="contentEdit.activate">Activate</b></td><td>Bring back a deactivated element.</td></tr>
+          <tr><td><span data-icon="undo"></span></td><td><b data-ui="structure.action.restore">Restore</b></td><td>Bring back what was deleted.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="edit-save">
+      <h3>Saving a copy</h3>
+      <figure>
+        <a href="../assets/screenshots/edit-save-copy.webp"><img src="../assets/screenshots/edit-save-copy.webp" width="2520" height="1575" loading="lazy" alt="Dialog for saving with the file name and a resource that is no longer needed"></a>
+        <figcaption>A resource that only removed pages needed can be left out.</figcaption>
+      </figure>
+      <p><b data-ui="edit.save">Save copy</b> suggests the name of the file with <code>_edited</code> added. The copy then opens by itself, and you can go on working with it. In browsers without a save dialog it goes to the downloads folder.</p>
+      <ul>
+        <li>neoAFP lists resources that only removed pages or content needed. Tick what the copy should leave out.</li>
+        <li>neoAFP adjusts a document index in the file and the pointers of AFP Tagging. What it cannot adjust is listed before you save.</li>
+        <li>A document index in a file of its own, for example from ACIF, no longer matches the copy. Create it again.</li>
+      </ul>
+      <p class="note">Choose a new name in the save dialog. neoAFP does not change the original file, but the dialog of the browser lets you replace it.</p>
+    </section>
+    </section>
+    <section id="compare">
+      <h2>Comparing files</h2>
+      <p>Open two AFP files and click <span data-icon="compare"></span> <b data-ui="toolbar.compare">Compare files</b>. neoAFP pairs the pages by their content. If a page is missing in one file, the ones after it are still paired correctly. The comparison runs in the background, the page shown comes first.</p>
+    <section id="compare-pages">
+      <h3>Comparing pages</h3>
+      <figure>
+        <a href="../assets/screenshots/compare-pages.webp"><img src="../assets/screenshots/compare-pages.webp" width="2520" height="1575" loading="lazy" alt="Two pages side by side with marked differences, the changed words on the right"></a>
+        <figcaption>The same bill from two print runs.</figcaption>
+      </figure>
+      <p>At the top, choose the left and the right file. The list on the left gives the result for each page: <b data-ui="compare.state.same">same</b>, <b data-ui="compare.state.different">different</b>, <b data-ui="compare.state.onlyLeft">only left</b> or <b data-ui="compare.state.onlyRight">only right</b>. The changed words are on the right; a click on one highlights the place. If a page says <b data-ui="compare.state.failed">failed</b>, <b data-ui="compare.retry">Try again</b> compares it again.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="swap"></span></td><td><b data-ui="compare.swap">Swap left and right</b></td><td>Swaps the two files.</td></tr>
+          <tr><td><span data-icon="pages"></span></td><td><b data-ui="compare.level.pages">Pages</b></td><td>Compares how the pages look.</td></tr>
+          <tr><td><span data-icon="tree"></span></td><td><b data-ui="compare.level.structure">Structure</b></td><td>Compares the <a href="#compare-structure">structured fields</a>.</td></tr>
+          <tr><td><span data-icon="sheetSides"></span></td><td><b data-ui="compare.sideBySide">Side by side</b></td><td>Both pages side by side, differences are outlined.</td></tr>
+          <tr><td><span data-icon="laidOver"></span></td><td><b data-ui="compare.overlay">Overlay</b></td><td>Both pages on top of each other: red is only on the left, blue only on the right, orange has changed.</td></tr>
+          <tr><td><span data-icon="diffUp"></span></td><td><b data-ui="compare.previousDifference">Previous page with differences</b></td><td>Back to the last page with a difference.</td></tr>
+          <tr><td><span data-icon="diffDown"></span></td><td><b data-ui="compare.nextDifference">Next page with differences</b></td><td>On to the next page with a difference.</td></tr>
+          <tr><td></td><td><b data-ui="compare.onlyDifferences">Only differences</b></td><td>Hides pages that are the same from the list.</td></tr>
+        </tbody>
+      </table></div>
+      <figure>
+        <a href="../assets/screenshots/compare-overlay.webp"><img src="../assets/screenshots/compare-overlay.webp" width="2520" height="1575" loading="lazy" alt="Overlaid page, changed amounts are highlighted in color"></a>
+        <figcaption>Overlay: what is the same is gray, differences are colored.</figcaption>
+      </figure>
+    </section>
+    <section id="tolerance">
+      <h3>Accuracy</h3>
+      <p>The slider <b data-ui="compare.tolerance">Accuracy</b> sets by how many millimetres content may be shifted without counting as a difference, from <b data-ui="compare.exact">exact</b> to 2 mm. neoAFP reports changed words and page sizes at every setting.</p>
+      <p class="note">The more tolerant the setting, the more likely small changes in graphics and images go unnoticed.</p>
+      <p>A test print “TEST” drawn with lines never counts, even if only one of the files has it. So you can compare a test run with the real output. If the word is turned, slanted, or contained as text or as an image, it is compared like other content.</p>
+    </section>
+    <section id="compare-areas">
+      <h3>Excluding areas</h3>
+      <figure>
+        <a href="../assets/screenshots/compare-excluded-areas.webp"><img src="../assets/screenshots/compare-excluded-areas.webp" width="2520" height="1575" loading="lazy" alt="A hatched area over the bill date, its measurements on the right"></a>
+        <figcaption>The bill date does not count.</figcaption>
+      </figure>
+      <p>Print date, time or page counters always differ. Exclude them:</p>
+      <ol>
+        <li>Click <span data-icon="ignoreArea"></span> <b data-ui="compare.areas">Excluded areas</b>.</li>
+        <li>Draw a rectangle on a page, or click <b data-ui="compare.area.add">Add area</b> and enter the measurements.</li>
+        <li>Under <b data-ui="compare.area.pages">Applies to</b>, choose whether the area applies to all pages, only to the first page of each document or to all others.</li>
+      </ol>
+      <p>Move areas with the mouse or the arrow keys; the handles or <kbd>Shift</kbd> with the arrow keys change the size. <kbd>Delete</kbd> or <span data-icon="trash"></span> <b data-ui="compare.area.delete">Delete area</b> deletes them.</p>
+      <p>All areas belong to a template. Templates are kept in the browser, up to 50 with up to 100 areas each. In the list beside the button, choose which one applies, or <b data-ui="compare.template.none">No template</b>.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="plus"></span></td><td><b data-ui="compare.template.new">New template</b></td><td>Creates an empty template.</td></tr>
+          <tr><td><span data-icon="edit"></span></td><td><b data-ui="compare.template.rename">Rename template</b></td><td>Changes the name.</td></tr>
+          <tr><td><span data-icon="copy"></span></td><td><b data-ui="compare.template.duplicate">Duplicate template</b></td><td>Makes a copy, for example for similar output.</td></tr>
+          <tr><td><span data-icon="trash"></span></td><td><b data-ui="compare.template.delete">Delete template</b></td><td>Deletes the template with its areas.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="compare-structure">
+      <h3>Comparing the structure</h3>
+      <figure>
+        <a href="../assets/screenshots/compare-structure.webp"><img src="../assets/screenshots/compare-structure.webp" width="2520" height="1575" loading="lazy" alt="List of the differing structured fields, both values of the selected field on the right"></a>
+        <figcaption>A changed text in both versions.</figcaption>
+      </figure>
+      <p>The level <b data-ui="compare.level.structure">Structure</b> lists structured fields that were added, removed or changed. For the selected entry, both values are on the right. <b data-ui="compare.structure.show.left">Show left in the structure view</b> and <b data-ui="compare.structure.show.right">Show right in the structure view</b> open the field in the file.</p>
+      <p>Under <b data-ui="compare.structure.kinds">Kinds of differences</b>, hide what does not interest you. <b data-ui="compare.structure.kind.encoding">Encoding only</b> means that the content is the same and only divided into fields in another way. Excluded areas do not apply here.</p>
+    </section>
+    <section id="report">
+      <h3>Saving a report</h3>
+      <figure>
+        <a href="../assets/screenshots/compare-report.webp"><img src="../assets/screenshots/compare-report.webp" width="2520" height="1575" loading="lazy" alt="Report in the browser with a table of the changed words and pictures of the pages"></a>
+        <figcaption>A report as an HTML file with pictures.</figcaption>
+      </figure>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="download"></span></td><td><b data-ui="compare.report.save">Save report</b></td><td>Saves the result with settings, summary and all differences.</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li><b data-ui="compare.report.html">HTML (for the browser)</b>: a single file, with pictures of up to 50 differing pages if you like.</li>
+        <li><b data-ui="compare.report.markdown">Markdown (for tickets and notes)</b>: plain text with tables.</li>
+      </ul>
+      <p class="note">The report contains texts and values from the files. Mind who you give it to.</p>
+      <p>If you save before all pages have been compared, the report says that it is incomplete.</p>
+    </section>
+    </section>
+    <section id="export">
+      <h2>Exporting</h2>
+      <p>In the <b data-ui="mode.pages">Pages</b> view, <span data-icon="download"></span> <b data-ui="export.label">Export</b> opens a list.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td></td><td><b data-ui="export.pdf">Pages as PDF</b></td><td>All pages, the current one or a range as PDF.</td></tr>
+          <tr><td></td><td><b data-ui="export.png">Page as PNG image</b></td><td>The current page as an image at 300 dpi.</td></tr>
+          <tr><td></td><td><b data-ui="export.tiff">Page as TIFF image</b></td><td>The same as TIFF.</td></tr>
+          <tr><td></td><td><b data-ui="export.text">Page text as text file</b></td><td>The text of the current page in reading order.</td></tr>
+        </tbody>
+      </table></div>
+    <section id="pdf">
+      <h3>PDF</h3>
+      <figure>
+        <a href="../assets/screenshots/export-pdf.webp"><img src="../assets/screenshots/export-pdf.webp" width="2520" height="1575" loading="lazy" alt="Dialog “Export as PDF” with page range and PDF/A"></a>
+        <figcaption>Choosing a page range and PDF/A-2b.</figcaption>
+      </figure>
+      <p>In the PDF, text can be searched and copied, lines, graphics and bar codes stay sharp, and the fonts are embedded. Under <b data-ui="export.pdf.range">Page range</b>, enter pages such as <code>1-3, 7</code>. The check box <b data-ui="export.pdf.archive">PDF/A-2b for long-term archiving</b> makes a file for the archive.</p>
+      <ul>
+        <li>Every AFP page becomes a PDF page. The PDF does not reproduce sheets with several pages (N-up) and medium overlays.</li>
+        <li>The PDF shows what neoAFP shows: changes not saved yet, placeholders and substitute fonts too. A hidden test print is left out.</li>
+        <li>Pages of embedded PDFs keep their text and lines. Where that is not possible, for example with encrypted PDFs, they are included as images at 300 dpi. The message after saving names the pages.</li>
+      </ul>
+    </section>
+    </section>
+    <section id="log">
+      <h2>Log Viewer</h2>
+      <p>The <b data-ui="details.log">Log Viewer</b> collects what neoAFP noticed while reading: missing resources, skipped files, damaged or unsupported content. If a message is about a place in the file, it gives the offset.</p>
+      <div class="table"><table class="tools">
+        <tbody>
+          <tr><td><span data-icon="log"></span></td><td><b data-ui="panel.diagnostics">Log Viewer</b></td><td>Opens and closes the Log Viewer. The button in the status bar shows the number of messages.</td></tr>
+          <tr><td><span data-icon="error"></span></td><td><b data-ui="severity.error">Error</b></td><td>Show or hide errors.</td></tr>
+          <tr><td><span data-icon="warning"></span></td><td><b data-ui="severity.warning">Warning</b></td><td>Show or hide warnings.</td></tr>
+          <tr><td><span data-icon="info"></span></td><td><b data-ui="severity.info">Info</b></td><td>Show or hide infos.</td></tr>
+        </tbody>
+      </table></div>
+      <p>On the <b data-ui="details.tab.page">Page</b> tab of the details, the link <b data-ui="details.messages">… messages</b> under <b data-ui="details.section.pageLog">Messages of this page</b> leads to the messages of the current page. <b data-ui="diagnostics.showAll">Show all messages</b> ends this restriction.</p>
+    </section>
+    <section id="keys">
+      <h2>Keyboard</h2>
+      <p>On a Mac, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd> and <kbd>⌥</kbd> instead of <kbd>Alt</kbd>. Press <kbd>F2</kbd> together with <kbd>fn</kbd>; <kbd>Delete</kbd> is <kbd>fn</kbd> + <kbd>⌫</kbd>, <kbd>Page Down</kbd> is <kbd>fn</kbd> + <kbd>↓</kbd>.</p>
+      <h3>Pages</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>Page Down</kbd> or <kbd>Alt</kbd> + <kbd>→</kbd></th><td>Next page</td></tr>
+          <tr><th scope="row"><kbd>Page Up</kbd> or <kbd>Alt</kbd> + <kbd>←</kbd></th><td>Previous page</td></tr>
+          <tr><th scope="row"><kbd>Space</kbd>, <kbd>Shift</kbd> + <kbd>Space</kbd></th><td>One window forward or back</td></tr>
+          <tr><th scope="row"><kbd>Enter</kbd>, <kbd>Shift</kbd> + <kbd>Enter</kbd> in the search field</th><td>Next or previous hit</td></tr>
+          <tr><th scope="row"><kbd>Ctrl</kbd> + <kbd>A</kbd>, <kbd>Ctrl</kbd> + <kbd>C</kbd></th><td>Select the page, copy the selection</td></tr>
+          <tr><th scope="row"><kbd>Esc</kbd></th><td>End inspecting, the color picker or the selection</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Color picker</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>Arrow keys</kbd>, with <kbd>Shift</kbd> in steps of ten</th><td>Move the point</td></tr>
+          <tr><th scope="row"><kbd>Tab</kbd>, <kbd>Shift</kbd> + <kbd>Tab</kbd></th><td>Next or previous element at this place</td></tr>
+          <tr><th scope="row"><kbd>Enter</kbd></th><td>Copy the color</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Tables and structure</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd>, <kbd>End</kbd></th><td>Choose an entry</td></tr>
+          <tr><th scope="row"><kbd>Enter</kbd></th><td>Open the page; while editing, change the TLE</td></tr>
+          <tr><th scope="row"><kbd>→</kbd>, <kbd>←</kbd> in the structure tree</th><td>Open or close a branch</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Editing</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>F2</kbd></th><td>Change a TLE, NOP or field; in the search field, the text at the hit</td></tr>
+          <tr><th scope="row"><kbd>Delete</kbd></th><td>Delete a TLE, NOP or field</td></tr>
+          <tr><th scope="row"><kbd>Enter</kbd>, <kbd>Esc</kbd></th><td>Confirm or cancel the entry</td></tr>
+          <tr><th scope="row"><kbd>Tab</kbd>, <kbd>Shift</kbd> + <kbd>Tab</kbd></th><td>Save the TLE and go to the next or previous cell</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Comparison</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd>, <kbd>End</kbd> in the list of pages</th><td>Choose a page</td></tr>
+          <tr><th scope="row"><kbd>Arrow keys</kbd> on an area</th><td>Move the area; with <kbd>Shift</kbd>, change its size</td></tr>
+          <tr><th scope="row"><kbd>Delete</kbd></th><td>Delete the area</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Preview of a resource</h3>
+      <div class="table"><table class="keys">
+        <tbody>
+          <tr><th scope="row"><kbd>←</kbd>, <kbd>→</kbd></th><td>Previous or next resource</td></tr>
+          <tr><th scope="row"><kbd>+</kbd>, <kbd>−</kbd></th><td>Zoom</td></tr>
+          <tr><th scope="row"><kbd>Esc</kbd></th><td>Close</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <section id="help">
+      <h2>Questions and problems</h2>
+      <details><summary>The text looks wrong, or there are hatched boxes on the page.</summary><p>Fonts, overlays or page segments are missing. Their names are in the details under <b data-ui="details.missing">Missing resources</b>. Open the folder that contains them.</p></details>
+      <details><summary>Special characters in TLEs or NOPs are wrong.</summary><p>Choose another code page in the toolbar of the view. EBCDIC 037 and 1140 are common in US print data, 285 and 1146 in the UK, 273 and 1141 in Germany.</p></details>
+      <details><summary>The file is reported as damaged by a text-mode transfer.</summary><p>The characters were converted when the file was transferred from the mainframe. Transfer it again in binary mode.</p></details>
+      <details><summary>The file is not supported.</summary><p>Line data, mixed-mode files and page definitions are not part of MO:DCA. neoAFP cannot show them.</p></details>
+      <details><summary>Front and back are not right.</summary><p>Check in the details under <b data-ui="details.section.formdef">Form definition</b> which form definition is used. If it is kept in a file of its own, open that file too.</p></details>
+      <details><summary>A file cannot be chosen in the comparison.</summary><p>It has unsaved changes. Save it as a copy or discard the changes. Then you can compare the copy with the original.</p></details>
+      <details><summary>The comparison finds differences on every page.</summary><p>Often it is a date or a page counter. <a href="#compare-areas">Exclude these areas</a>, or set the <a href="#tolerance">accuracy</a> to be more tolerant.</p></details>
+      <details><summary>The colors look different from the print.</summary><p>neoAFP does not apply color profiles. The <a href="#colors">color picker</a> shows the exact value from the file.</p></details>
+      <details><summary>My templates or settings are gone.</summary><p>They are kept in the storage of the browser. They are not there in a private window, in another browser or after the website data was deleted.</p></details>
+    <section id="formats">
+      <h3>Supported formats</h3>
+      <p>neoAFP reads documents and resources in MO:DCA with text (PTOCA), images (IOCA, IM), graphics (GOCA), bar codes (BCOCA) and AFP fonts (FOCA), as well as TrueType and OpenType fonts and embedded PDF, SVG, JPEG, JPEG 2000, PNG, GIF, TIFF, BMP and PCX objects.</p>
+      <p>Not possible are, for example, line data, embedded PostScript or PCL, and images compressed with ABIC. The full list is in the <a href="https://github.com/tpannes/neoAFP#supported-formats" target="_blank" rel="noopener">project description on GitHub</a>.</p>
+    </section>
+    </section>
+    <section id="terms">
+      <h2>Terms</h2>
+      <div class="table"><table class="terms">
+        <tbody>
+          <tr><th scope="row">AFP, MO:DCA</th><td>Advanced Function Presentation, a format for printing large volumes. MO:DCA describes how the files are built.</td></tr>
+          <tr><th scope="row">Structured field</th><td>The building block of an AFP file: length, identifier and data. Everything in the file is in such fields.</td></tr>
+          <tr><th scope="row">Triplet</th><td>A piece of information inside a structured field, for example a name or a color.</td></tr>
+          <tr><th scope="row">Page group</th><td>Pages that belong together, usually the letter to one person.</td></tr>
+          <tr><th scope="row">TLE</th><td>Tag Logical Element, an index value with a name and a value.</td></tr>
+          <tr><th scope="row">NOP</th><td>No Operation, a comment that has no effect on printing.</td></tr>
+          <tr><th scope="row">Overlay</th><td>A form laid onto the page, such as a letterhead.</td></tr>
+          <tr><th scope="row">Page segment</th><td>A reusable piece of content, such as a logo or a signature.</td></tr>
+          <tr><th scope="row">Form definition</th><td>Decides how pages are put on paper: one or both sides, trays, copies, N-up.</td></tr>
+          <tr><th scope="row">Medium map</th><td>One set of such settings in the form definition. A file can switch between them.</td></tr>
+          <tr><th scope="row">Medium overlay</th><td>An overlay that belongs to the sheet, not to the page.</td></tr>
+          <tr><th scope="row">N-up</th><td>Several pages on one side of a sheet.</td></tr>
+          <tr><th scope="row">Coded font</th><td>Connects a character set with a code page. Its name usually begins with <code>X</code>.</td></tr>
+          <tr><th scope="row">Character set</th><td>The shapes of the characters. Its name usually begins with <code>C</code>.</td></tr>
+          <tr><th scope="row">Code page</th><td>Assigns bytes to characters. Its name usually begins with <code>T</code>.</td></tr>
+          <tr><th scope="row">EBCDIC</th><td>Character encoding of IBM mainframes.</td></tr>
+          <tr><th scope="row">Object container</th><td>Wrapper for other formats such as PDF, JPEG or TrueType.</td></tr>
+          <tr><th scope="row">inline, external</th><td>Inline means that the resource is in the AFP file itself. External means that it is kept in a file of its own.</td></tr>
+          <tr><th scope="row">AFP Tagging</th><td>Information about headings, paragraphs, tables and images for accessible documents.</td></tr>
+          <tr><th scope="row">XMP</th><td>Metadata such as title, language and creation date.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+  </main>
+  </div>
+</body>
+</html>
