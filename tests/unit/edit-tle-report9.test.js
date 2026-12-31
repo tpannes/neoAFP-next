@@ -15,6 +15,7 @@ import { decodeOid, parseTriplets } from '../../src/lib/modca/registry/triplets.
 import { scanFields } from '../../src/lib/modca/reader.js';
 import { iddBilevelColor } from '../../src/lib/ioca/ioca.js';
 import { fieldData } from '../../src/lib/modca/access.js';
+import { outsideCharacterSet } from '../../src/lib/meta/owner.js';
 
 const P = 'PAGE0001';
 const Q = 'PAGE0002';
@@ -121,9 +122,11 @@ test('03, F-01, F-07: the character set in force at the text, inherited ones too
   const after = await open(pg(attr(cg(101))));
   await after.set('NEW');
   assert.equal(await unchecked(after), false, 'a declaration after the text does not apply to it');
+  // GCSGID 695 is known: 697 with the euro sign in place of the currency sign.
   const euro = await open(pg(tag(cg(695, 1140))));
-  await euro.set('€');
-  assert.equal(await unchecked(euro), true);
+  await euro.set('Grüße für 100 €');
+  assert.deepEqual([(await euro.info()).problems, await unchecked(euro)], [[], false]);
+  assert.deepEqual(['€', 'ÿ', '\u00a0', '¤', 'Š'].map((c) => outsideCharacterSet({ gcsgid: 695 }, `A${c}`)), [null, null, null, '¤', 'Š']);
   for (const decl of [cg(697, 1140), cg(697, 1141)]) await assert.rejects((await open(pg(tag(decl)))).set('100 €'), (err) => err.reason === 'characterSet');
   const latin = await open(pg(tag(cg(697, 1141))));
   await latin.set('Grüße');

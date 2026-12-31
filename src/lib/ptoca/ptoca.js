@@ -193,6 +193,39 @@ export function labToRgb(l, a, b) {
   return `#${lin.map((c) => Math.round(Math.max(0, Math.min(255, gamma(c)))).toString(16).padStart(2, '0')).join('')}`;
 }
 
+/**
+ * Tells whether text data goes on in the next Presentation Text Data field: "a control sequence or
+ * chain of control sequences, or a sequence of single- or multi-byte code points can start in one
+ * PTX and continue or terminate in a following PTX" (PTOCA "Presentation Text Data (PTX)"). A field
+ * that begins with an escape sequence always starts anew, so damaged data does not swallow it.
+ * @param {Uint8Array} d Data of a field.
+ * @param {Uint8Array} next Data of the field after it.
+ * @returns {boolean} True when both are to be read as one.
+ */
+export function textGoesOn(d, next) {
+  if (!d.length || !next.length || (next[0] === 0x2b && next[1] === 0xd3)) return false;
+  let pos = 0;
+  let chained = false;
+  while (pos < d.length) {
+    if (!chained) {
+      // Code points standing free up to the end of the field may go on.
+      while (pos < d.length && !(d[pos] === 0x2b && d[pos + 1] === 0xd3)) pos++;
+      if (pos >= d.length) return true;
+      pos += 2;
+    }
+    const length = d[pos];
+    const type = d[pos + 1];
+    if (!(length >= 2) || pos + length > d.length) return true;
+    chained = (type & 0x01) === 1;
+    pos += length;
+    if ((type & 0xfe) === 0x6a) { // UCT: its code points follow and end the chain
+      pos += u(d, pos - length + 4, 2);
+      chained = false;
+    }
+  }
+  return chained || pos > d.length;
+}
+
 /** Control sequences that continue a GLC chain: GIR, GAR, GOR, UCT (function types, unchained). */
 const GLC_CHAIN = new Set([0x8a, 0x8c, 0x8e, 0x6a]);
 

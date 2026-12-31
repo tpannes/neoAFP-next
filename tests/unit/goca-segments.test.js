@@ -101,3 +101,19 @@ test('after a partial arc the current position is its end', () => {
   const slice = run([radius, GBAR, order(0xe3, xy(200, 100), xy(200, 100), arc(3, 0, 0, 90)), GCLINE(200, 100), GEAR])[0];
   assert.equal(slice.commands.filter(([c]) => c === 'M').length, 1);
 });
+
+test('unchained segments are ignored: they draw nothing and change nothing', () => {
+  const UNCHAINED = 0x80;
+  const red = attr(0x0a, 0x02);
+  const drawn = [begin(), attr(0x19, 0x03), GLINE(10, 10, 50, 50)];
+  const alone = run(drawn);
+  assert.equal(alone.length, 1);
+  // Also an appended one, and a pattern defined in it.
+  for (const flag2 of [UNCHAINED, UNCHAINED | APPEND]) {
+    const ignored = [begin(flag2), red, GLINE(0, 0, 99, 99), GBAR, GLINE(0, 0, 9, 0, 9, 9), GEAR];
+    assert.deepEqual(run([...ignored, ...drawn]), alone);
+    assert.deepEqual(run([...drawn, ...ignored]), alone);
+    // What is appended after it goes on with the last segment that was drawn.
+    assert.deepEqual(run([...drawn, ...ignored, begin(APPEND), GCLINE(7, 7)]), run([...drawn, begin(APPEND), GCLINE(7, 7)]));
+  }
+});

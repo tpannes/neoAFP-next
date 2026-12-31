@@ -95,16 +95,28 @@ test('form definition diagram: tumble duplex 2-up shows the back upside down, nu
   const [r] = await ws.getResources();
   const model = await ws.getFormDefinitionDiagram(r.id, 'M1TUMBLE');
   const labels = model.items.filter((i) => i.type === 'glyphRun').map((i) => [i.text, i.rotation]);
-  assert.deepEqual(labels, [['1', 0], ['2', 0], ['3', 180], ['4', 180]]);
+  // 2-up turns the medium presentation space (MO:DCA Figure 62), tumble the back once more.
+  assert.deepEqual(labels, [['1', 270], ['2', 270], ['3', 90], ['4', 90]]);
+  const y = model.items.filter((i) => i.type === 'glyphRun').map((i) => i.y > 16838 / 2);
+  assert.deepEqual(y, [true, false, false, true], 'page 1 in the lower half, page 3 in the upper one');
   assert.ok(model.widthUnits > 2 * 11906, 'front and back side by side');
 });
 
-test('page areas: one page from its position, N-up as equal partitions', () => {
-  const sheet = { width: 1000, height: 2000 };
-  assert.deepEqual(pageAreas(1, [{ x: 100, y: 200, rotation: 90 }], sheet), [{ x: 100, y: 200, width: 900, height: 1800, rotation: 90 }]);
-  assert.deepEqual(pageAreas(2, [{ x: 0, y: 0, rotation: 90 }], sheet).map((a) => [a.x, a.y, a.width, a.height, a.rotation]),
-    [[0, 0, 1000, 1000, 90], [0, 1000, 1000, 1000, 90]]);
-  assert.deepEqual(pageAreas(4, [], sheet).map((a) => [a.x, a.y]), [[0, 0], [500, 0], [0, 1000], [500, 1000]]);
+test('page areas: one page from its position, N-up as the partitions of the sheet model', () => {
+  const mediumSize = { width: 1000, height: 2000 };
+  const areas = (map, back) => pageAreas({ pagePositions: [], mediumSize, ...map }, back).map((a) => [a.number, a.x, a.y, a.width, a.height, a.rotation]);
+  const sides = [{ x: 100, y: 200, rotation: 90, side: 'front' }, { x: 0, y: 50, rotation: 0, side: 'back' }];
+  assert.deepEqual(areas({ nUp: 1, pagePositions: sides }), [[1, 100, 200, 900, 1800, 90]]);
+  assert.deepEqual(areas({ nUp: 1, pagePositions: sides }, true), [[2, 0, 50, 1000, 1950, 0]]);
+  // MO:DCA Figure 62, cut sheet: Portrait has partition 1 below, Landscape at the right end of the Xm axis's side.
+  assert.deepEqual(areas({ nUp: 2 }), [[1, 0, 1000, 1000, 1000, 270], [2, 0, 0, 1000, 1000, 270]]);
+  assert.deepEqual(areas({ nUp: 2, pagePositions: [{ x: 9, y: 9, rotation: 90, side: 'front' }] }, true), [[3, 0, 1000, 1000, 1000, 0], [4, 0, 0, 1000, 1000, 0]]);
+  assert.deepEqual(areas({ nUp: 2, mediumOrientation: 1, mediumSize: { width: 2000, height: 1000 } }), [[1, 1000, 0, 1000, 1000, 90], [2, 0, 0, 1000, 1000, 90]]);
+  assert.deepEqual(areas({ nUp: 4 }).map((a) => a.slice(0, 3)), [[1, 0, 0], [2, 500, 0], [3, 0, 1000], [4, 500, 1000]]);
+  // Explicit placement: the repeating groups name partition and side, in page order.
+  const group = (partition, side) => ({ x: 0, y: 0, rotation: 0, side, partition });
+  const explicit = { nUp: 2, pagePositions: [group(2, 'front'), group(1, 'back'), group(1, 'front')] };
+  assert.deepEqual([areas(explicit), areas(explicit, true)].map((l) => l.map((a) => [a[0], a[2]])), [[[1, 0], [3, 1000]], [[2, 1000]]]);
 });
 
 test('character grid of the fixture font and its glyph bitmaps', async () => {

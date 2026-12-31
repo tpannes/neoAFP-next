@@ -65,7 +65,7 @@ export async function resourceRenderModel(ctx, file, record, translate) {
   if (record.type === 'truetypeFont') return fontSample(ctx, record);
   if (row < 0) return null;
   if (record.type === 'codedFont') return codedFontSample(ctx, file, record);
-  if (record.type === 'formDefinition') return formDefinitionDiagram(ctx, file, row, null, translate);
+  if (record.type === 'formDefinition') return formDefinitionDiagram(ctx, file, row, null);
   if (record.type === 'overlay') {
     const env = await readEnvironment(file, row);
     const items = await renderContent(ctx, file, row, env, { x: 0, y: 0 });

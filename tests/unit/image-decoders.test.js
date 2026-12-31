@@ -1,7 +1,7 @@
 /**
  * Image decoders and color conversion (T051): TIFF LZW and PackBits data written by libtiff from
  * a known bitmap; ABIC is not supported (research R6, T281) and must be reported; YCbCr against Pillow,
- * CIELab (D65) against the standard sRGB values, CMYK with the simple subtractive conversion of
+ * CIELab (IOCA relative to D50, TIFF to D65) against the standard sRGB values, CMYK with the simple subtractive conversion of
  * the spec assumptions (no ICC color management).
  */
 import { test } from 'node:test';
@@ -10,6 +10,7 @@ import { decodeLzw } from '../../src/lib/ioca/decoders/lzw.js';
 import { decodePackBits } from '../../src/lib/ioca/decoders/packbits.js';
 import { toRgba, labPixel } from '../../src/lib/ioca/color.js';
 import { decodePart } from '../../src/lib/ioca/ioca.js';
+import { readTiff } from '../../src/lib/objcontainer/tiff.js';
 import { H, LZW, PACKBITS, YCBCR_REFERENCE, expectedBits } from '../helpers/codec-samples.js';
 
 test('TIFF LZW and PackBits decode to the source bitmap', () => {
@@ -32,11 +33,40 @@ test('YCbCr matches Pillow within one step', () => {
   }
 });
 
-test('CIELab (D65) gives the standard sRGB values', () => {
-  close(labPixel(100, 0, 0), [255, 255, 255], 1, 'white');
-  close(labPixel(0, 0, 0), [0, 0, 0], 1, 'black');
-  close(labPixel(53.24, 80.09, 67.2), [255, 0, 0], 2, 'sRGB red');
-  close(labPixel(32.3, 79.19, -107.86), [0, 0, 255], 2, 'sRGB blue');
+test('CIELab gives the standard sRGB values, relative to D50 and to D65', () => {
+  for (const d65 of [false, true]) {
+    close(labPixel(100, 0, 0, d65), [255, 255, 255], 1, 'white');
+    close(labPixel(0, 0, 0, d65), [0, 0, 0], 1, 'black');
+  }
+  close(labPixel(54.29, 80.8, 69.89), [255, 0, 0], 2, 'sRGB red, D50');
+  close(labPixel(29.57, 68.3, -112.03), [0, 0, 255], 2, 'sRGB blue, D50');
+  close(labPixel(53.24, 80.09, 67.2, true), [255, 0, 0], 2, 'sRGB red, D65');
+  close(labPixel(32.3, 79.19, -107.86, true), [0, 0, 255], 2, 'sRGB blue, D65');
+});
+
+test('IOCA CIELab images are relative to D50, TIFF CIELab images to D65, TIFF ICCLab to D50', () => {
+  // The same values in all three: L* 60, a* 40, b* -50.
+  const lab = [153, 168, 78];
+  const part = { x: 0, y: 0, width: 1, height: 1, compression: 0x03, bitOrder: 0, ideSize: 24, bands: null, space: 'lab', componentSizes: [8, 8, 8], data: Uint8Array.from(lab), bandData: new Map(), mask: null };
+  const rgb = (rgba) => [...rgba.subarray(0, 3)];
+  const d50 = rgb(Uint8ClampedArray.from(labPixel(60, 40, -50)));
+  const d65 = rgb(Uint8ClampedArray.from(labPixel(60, 40, -50, true)));
+  assert.notDeepEqual(d50, d65);
+  assert.deepEqual(rgb(decodePart(part).rgba), d50, 'IOCA');
+  const tiff = (photometric, data) => {
+    const entries = [[256, 1], [257, 1], [258, 8], [259, 1], [262, photometric], [273, 200], [277, 3], [278, 1], [279, 3]];
+    const out = new Uint8Array(203);
+    const v = new DataView(out.buffer);
+    out.set([0x4d, 0x4d]);
+    v.setUint16(2, 42);
+    v.setUint32(4, 8);
+    v.setUint16(8, entries.length);
+    entries.forEach(([tag, value], i) => { v.setUint16(10 + i * 12, tag); v.setUint16(12 + i * 12, 3); v.setUint32(14 + i * 12, 1); v.setUint16(18 + i * 12, value); });
+    out.set(data, 200);
+    return rgb(readTiff(out).rgba);
+  };
+  assert.deepEqual(tiff(8, [153, 40, 206]), d65, 'TIFF CIELab, a* and b* signed');
+  assert.deepEqual(tiff(9, lab), d50, 'TIFF ICCLab');
 });
 
 test('CMYK uses the simple subtractive conversion', () => {

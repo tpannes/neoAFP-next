@@ -358,7 +358,8 @@ export function splitKeys(session, field) {
  * (two-byte fonts), not before a UTF-8 continuation byte, and not before a UTF-16 low surrogate.
  * Where the characters of a run are known (the text just written, in its font), only their
  * boundaries are used there (test report on 3.0.0-beta.18 F-15: EBCDIC small letters are
- * X'81'–X'A9').
+ * X'81'–X'A9'). In another run without such a place over the whole room, the bytes cannot be UTF-8
+ * (its characters begin with other bytes), so there every even distance is a character boundary.
  * @param {Uint8Array} d Data.
  * @param {number} room Largest part.
  * @param {{start: number, lengths: number[]}|null} [known] A run whose characters are known:
@@ -368,6 +369,15 @@ export function splitKeys(session, field) {
  */
 export function splitText(d, room, known = null) {
   const cuts = new Set([d.length]);
+  const notUtf8 = [];
+  /** Adds the places between the characters of an unknown font from `from` to before `to`. */
+  const between = (from, to) => {
+    for (let k = from; k < to; k += 2) {
+      if (d[k] >= 0xdc && d[k] <= 0xdf) continue;
+      if ((d[k] & 0xc0) === 0x80) notUtf8.push(k);
+      else cuts.add(k);
+    }
+  };
   for (const p of textPieces(d)) {
     if (p.kind === 'other' && d[p.start] === 0x2b && d[p.start + 1] === 0xd3) cuts.add(p.start);
     if (p.kind === 'codePoints' && known && p.start <= known.start && known.start < p.end) {
@@ -375,20 +385,19 @@ export function splitText(d, room, known = null) {
       cuts.add(p.start);
       let at = known.start;
       for (const n of known.lengths) cuts.add((at += n));
-      for (let k = p.start + 2; k < known.start; k += 2) if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
-      for (let k = at + 2 - ((at - p.start) % 2); k < p.end; k += 2) if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
+      between(p.start + 2, known.start);
+      between(at + 2 - ((at - p.start) % 2), p.end);
       cuts.add(known.start);
     } else if (p.kind === 'codePoints') {
       cuts.add(p.start);
-      for (let k = p.start + 2; k < p.end; k += 2) {
-        if ((d[k] & 0xc0) !== 0x80 && !(d[k] >= 0xdc && d[k] <= 0xdf)) cuts.add(k);
-      }
+      between(p.start + 2, p.end);
     }
   }
   const places = [...cuts].sort((a, b) => a - b);
   const parts = [];
   for (let start = 0; start < d.length;) {
-    const end = places.findLast((c) => c > start && c - start <= room);
+    const fits = (c) => c > start && c - start <= room;
+    const end = places.findLast(fits) ?? notUtf8.findLast(fits);
     if (end === undefined) throw new TooLongError('Presentation Text Data', d.length, room);
     parts.push(d.subarray(start, end));
     start = end;

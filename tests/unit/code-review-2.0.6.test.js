@@ -146,7 +146,7 @@ test('11: invalid UTF-8 lead bytes become U+FFFD', () => {
 
 test('12: ICCLab values are relative to D50', () => {
   // sRGB red as D50 Lab.
-  labPixel(54.29, 80.8, 69.89, true).forEach((v, i) => assert.ok(Math.abs(v - [255, 0, 0][i]) <= 2, `${v}`));
-  // CIELab without white point stays D65 (T419).
-  labPixel(53.24, 80.09, 67.2).forEach((v, i) => assert.ok(Math.abs(v - [255, 0, 0][i]) <= 2, `${v}`));
+  labPixel(54.29, 80.8, 69.89).forEach((v, i) => assert.ok(Math.abs(v - [255, 0, 0][i]) <= 2, `${v}`));
+  // TIFF CIELab is relative to D65 (T419, T491).
+  labPixel(53.24, 80.09, 67.2, true).forEach((v, i) => assert.ok(Math.abs(v - [255, 0, 0][i]) <= 2, `${v}`));
 });

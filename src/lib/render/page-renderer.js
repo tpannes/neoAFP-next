@@ -10,13 +10,13 @@
  * page (FR-040, FR-080).
  */
 
-import { fieldData, childRows, mergeSegments } from '../modca/access.js';
+import { fieldData, childRows, mergeSegments, concat } from '../modca/access.js';
 import {
   decodePGD, decodePTD, decodeMCF1, decodeMCF2, decodeMDR, decodeInclude, decodeOBP, decodeOBD, decodeBeginName, encryptionOf,
 } from '../modca/structures.js';
 import { toPageUnits } from '../modca/bytes.js';
 import { OID_METADATA } from '../objcontainer/object-types.js';
-import { runPtoca, extendedColor, COLOR_OF_MEDIUM, textToSpace } from '../ptoca/ptoca.js';
+import { runPtoca, textGoesOn, extendedColor, COLOR_OF_MEDIUM, textToSpace } from '../ptoca/ptoca.js';
 import { extendedColorSpec, colorSpecField } from './color-spec.js';
 import { placeItems } from './transform.js';
 import { decodeIncludePage, findIncludedPage } from './include-page.js';
@@ -389,14 +389,23 @@ async function renderText(r, file, row, env, origin) {
   const parts = [];
   /** Field row of each part (the Presentation Text Data field; the descriptor for initial text). */
   const partRows = [];
-  /** Physical PTX fields of each part with their start in it (more than one: a segmented PTX). */
+  /** Physical PTX fields of each part with their start in it, if it comes from more than one. */
   const partSegments = [];
   if (ptd?.initialText?.length) { parts.push(ptd.initialText); partRows.push(row); partSegments.push(null); }
   // A PTX split over several fields (segmentation flag X'20', split at any byte) is one parameter
   // string: its parts are joined before the text is read (MO:DCA "Structured Field Segmentation").
+  // So are fields whose text goes on in the next one without that flag (PTOCA, see textGoesOn).
   const ptxFields = [];
   for (const child of childRows(index, row)) if (index.id[child] === ID.PTX && !isHidden(env, file, child)) ptxFields.push({ row: child, id: ID.PTX, data: await fieldData(file, child) });
+  const firstText = parts.length;
   for (const m of mergeSegments(ptxFields, index)) {
+    const before = parts.length - 1;
+    if (before >= firstText && textGoesOn(parts[before], m.data)) {
+      const start = parts[before].length;
+      partSegments[before] = [...(partSegments[before] ?? [{ row: partRows[before], start: 0 }]), ...m.segments.map((x) => ({ row: x.row, start: x.start + start }))];
+      parts[before] = concat([parts[before], m.data]);
+      continue;
+    }
     parts.push(m.data);
     partRows.push(m.row);
     partSegments.push(m.segments.length > 1 ? m.segments : null);

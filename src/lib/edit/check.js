@@ -192,7 +192,7 @@ function textCodePages(bytes, scope) {
 
 /**
  * Counts the written TLEs with text under a declared character set neoAFP cannot check (other
- * than 640, 697 and X'FFFF'): the value of a changed TLE, name and value of a new one, each in
+ * than 640, 695, 697 and X'FFFF'): the value of a changed TLE, name and value of a new one, each in
  * the code page in force at it, inherited ones too (TLE test report on 2.0.5 finding 03, code
  * review on 2.0.5 F-07).
  * @param {object} file File record.
